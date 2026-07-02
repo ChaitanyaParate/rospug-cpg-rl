@@ -1,0 +1,10 @@
+overlap_time: 0.2
+swing_time: 0.18
+clearance_time: 0.02
+z_clearance: 0.04
+stance_x: 0.0
+stance_y: 0.0
+height: -0.13
+x_shift: 0.005
+roll: 0.0
+pitch: 0.0

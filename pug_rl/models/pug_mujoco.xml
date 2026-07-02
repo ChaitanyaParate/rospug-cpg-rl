@@ -1,0 +1,6 @@
+<mujoco>
+  <!-- meshdir: where MuJoCo looks for .STL mesh files -->
+  <!-- balanceinertia: auto-fixes degenerate inertia tensors from the URDF -->
+  <compiler meshdir="/root/pug_ws/src/pug_description/meshes" balanceinertia="true" discardvisual="false"/>
+  <include file="pug_clean.urdf"/>
+</mujoco>

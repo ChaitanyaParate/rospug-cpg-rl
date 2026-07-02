@@ -1,0 +1,40 @@
+services:
+  rospug_dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: rospug-rl:latest
+    container_name: rospug_dev
+    stdin_open: true
+    tty: true
+
+    # ── Display (Gazebo GUI) ──────────────────────────────────
+    environment:
+      - DISPLAY=${DISPLAY}
+      - QT_X11_NO_MITSHM=1
+      - NVIDIA_VISIBLE_DEVICES=all          # GPU access (NVIDIA only)
+      - NVIDIA_DRIVER_CAPABILITIES=all
+
+    # ── GPU Access ────────────────────────────────────────────
+    # Comment out the 'deploy' block if no GPU available
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+    # ── Volumes ───────────────────────────────────────────────
+    volumes:
+      # X11 socket for GUI (Gazebo, MuJoCo viewer)
+      - /tmp/.X11-unix:/tmp/.X11-unix:rw
+
+      # Entire workspace (source code + build artifacts)
+      - .:/root/pug_ws
+
+    # ── Networking ────────────────────────────────────────────
+    network_mode: host   # Required for ROS multi-machine communication
+
+    # ── Shared memory (Gazebo needs this) ─────────────────────
+    shm_size: "1gb"

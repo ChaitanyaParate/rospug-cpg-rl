@@ -1,0 +1,32 @@
+# ROS build artifacts
+build/
+devel/
+logs/
+install/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+*.pyo
+*.pyd
+
+# VSCode
+.vscode/
+
+# Catkin
+.catkin_workspace
+
+# OS
+.DS_Store
+*.swp
+*.swo
+
+# MuJoCo / compiled assets
+*.so
+*.dylib
+*.dll
+
+# Word docs (optional - remove if you want to track it)
+*.docx

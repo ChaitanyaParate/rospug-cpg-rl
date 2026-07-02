@@ -1,0 +1,85 @@
+<mujoco model="pug">
+  <compiler angle="radian"/>
+
+  <asset>
+    <mesh name="base_link" file="base_link.STL"/>
+    <mesh name="lidy_Link" file="lidy_Link.STL"/>
+    <mesh name="joint_Link_2" file="joint_Link_2.STL"/>
+    <mesh name="thigh_Link_2" file="thigh_Link_2.STL"/>
+    <mesh name="calf_Link_2" file="calf_Link_2.STL"/>
+    <mesh name="joint_Link_4" file="joint_Link_4.STL"/>
+    <mesh name="thigh_Link_4" file="thigh_Link_4.STL"/>
+    <mesh name="calf_Link_4" file="calf_Link_4.STL"/>
+    <mesh name="joint_Link_1" file="joint_Link_1.STL"/>
+    <mesh name="thigh_Link_1" file="thigh_Link_1.STL"/>
+    <mesh name="calf_Link_1" file="calf_Link_1.STL"/>
+    <mesh name="joint_Link_3" file="joint_Link_3.STL"/>
+    <mesh name="thigh_Link_3" file="thigh_Link_3.STL"/>
+    <mesh name="calf_Link_3" file="calf_Link_3.STL"/>
+  </asset>
+
+  <worldbody>
+    <geom pos="0 0 0.10947" quat="1 0 0 0" type="mesh" mesh="base_link"/>
+    <geom pos="0.0985053 3.11681e-05 0.204878" quat="1 0 0 0" type="mesh" mesh="lidy_Link"/>
+    <body name="joint_Link_2" pos="0.078609 0.024279 0.129021" quat="0.500934 0.495947 0.504072 0.499012">
+      <inertial pos="0.015286 0.00256703 0.0105251" quat="0.755002 -0.0367957 0.00225547 0.654686" mass="0.0477326" diaginertia="1.36645e-05 1.1787e-05 6.71936e-06"/>
+      <joint name="lf_joint" pos="0 0 0" axis="-0.00617111 0 0.999981" range="-2 2" actuatorfrcrange="-6 6"/>
+      <geom type="mesh" mesh="joint_Link_2"/>
+      <body name="thigh_Link_2" pos="0.050886 0.00035627 0.00031403" quat="0.656234 -0.272071 0.65031 -0.269131">
+        <inertial pos="0.0142156 0.0028575 -0.000443774" quat="0.504661 0.495947 0.503644 0.495678" mass="0.0423978" diaginertia="2.33072e-05 2.22759e-05 6.03949e-06"/>
+        <joint name="lf_thigh" pos="0 0 0" axis="0 0 1" range="-2 2" actuatorfrcrange="-6 6"/>
+        <geom type="mesh" mesh="thigh_Link_2"/>
+        <body name="calf_Link_2" pos="0.083 0 0" quat="-3.67321e-06 2.56426e-11 -6.981e-06 1">
+          <inertial pos="0.0015856 0.0544835 -0.000183982" quat="0.495015 0.50553 -0.494593 0.504755" mass="0.00991965" diaginertia="1.16264e-05 1.15055e-05 4.9409e-07"/>
+          <joint name="lf_calf" pos="0 0 0" axis="-1.3962e-05 0 1" range="-2 2" actuatorfrcrange="-6 6"/>
+          <geom type="mesh" mesh="calf_Link_2"/>
+        </body>
+      </body>
+    </body>
+    <body name="joint_Link_4" pos="-0.099775 0.024279 0.129021" quat="0.500724 0.499273 0.500728 0.499273">
+      <inertial pos="0.0233421 0.0057849 0.0134338" quat="0.75112 -0.213447 -0.143077 0.608102" mass="0.038712" diaginertia="1.28549e-05 9.95728e-06 7.73005e-06"/>
+      <joint name="lb_joint" pos="0 0 0" axis="0 0 1" range="-2 2" actuatorfrcrange="-6 6"/>
+      <geom type="mesh" mesh="joint_Link_4"/>
+      <body name="thigh_Link_4" pos="0.0509011 0.000447101 0" quat="0.654469 -0.273451 0.652081 -0.26774">
+        <inertial pos="0.0114501 0.00583451 -0.000400437" quat="0.503939 0.500735 0.499031 0.496263" mass="0.0460112" diaginertia="1.65069e-05 1.50218e-05 3.76927e-06"/>
+        <joint name="lb_thigh" pos="0 0 0" axis="0 4.01883e-05 1" range="-2 2" actuatorfrcrange="-6 6"/>
+        <geom type="mesh" mesh="thigh_Link_4"/>
+        <body name="calf_Link_4" pos="0.0829998 0 0" quat="1.55371e-06 0 0 -1">
+          <inertial pos="0.00158601 0.0544835 -0.00018394" quat="0.49501 0.505521 -0.494601 0.50476" mass="0.00991965" diaginertia="1.16264e-05 1.15055e-05 4.9409e-07"/>
+          <joint name="lb_calf" pos="0 0 0" axis="-4.01882e-05 0 1" range="-2 2" actuatorfrcrange="-6 6"/>
+          <geom type="mesh" mesh="calf_Link_4"/>
+        </body>
+      </body>
+    </body>
+    <body name="joint_Link_1" pos="0.078609 -0.024287 0.129021" quat="0.50046 0.499538 -0.500464 -0.499538">
+      <inertial pos="0.0192752 0.00267372 -0.0104217" quat="0.759375 0.0365175 -0.00381255 0.649617" mass="0.0439102" diaginertia="1.31166e-05 1.13264e-05 6.34099e-06"/>
+      <joint name="rf_joint" pos="0 0 0" axis="0 0 1" range="-2 2" actuatorfrcrange="-6 6"/>
+      <geom type="mesh" mesh="joint_Link_1"/>
+      <body name="thigh_Link_1" pos="0.0508877 0 0" quat="0.270601 -0.653285 0.270598 -0.653276">
+        <inertial pos="0.0114508 -0.00583409 -0.000402372" quat="0.496266 0.499025 0.500726 0.503952" mass="0.0460112" diaginertia="1.65068e-05 1.50217e-05 3.76925e-06"/>
+        <joint name="rf_thigh" pos="0 0 0" axis="0 -1.39621e-05 1" range="-2 2" actuatorfrcrange="-6 6"/>
+        <geom type="mesh" mesh="thigh_Link_1"/>
+        <body name="calf_Link_1" pos="0.0830004 0 0" quat="0.707105 4.93636e-06 4.93638e-06 0.707108">
+          <inertial pos="0.0544835 0.00158539 -0.000184007" quat="0.00773962 0.706944 -0.00688425 0.707193" mass="0.00991965" diaginertia="1.16264e-05 1.15055e-05 4.9409e-07"/>
+          <joint name="rf_calf" pos="0 0 0" axis="0 0 1" range="-2 2" actuatorfrcrange="-6 6"/>
+          <geom type="mesh" mesh="calf_Link_1"/>
+        </body>
+      </body>
+    </body>
+    <body name="joint_Link_3" pos="-0.099775 -0.024287 0.129021" quat="0.499637 0.500361 -0.49964 -0.500361">
+      <inertial pos="0.0187644 0.00353949 -0.0122274" quat="0.755468 0.0810423 0.0379869 0.649043" mass="0.034473" diaginertia="1.02625e-05 8.40979e-06 5.74371e-06"/>
+      <joint name="rb_joint" pos="0 0 0" axis="0 0 1" range="-2 2" actuatorfrcrange="-6 6"/>
+      <geom type="mesh" mesh="joint_Link_3"/>
+      <body name="thigh_Link_3" pos="0.050902 0.00035826 0" quat="0.270033 -0.655388 0.265457 -0.653514">
+        <inertial pos="0.0115007 -0.00573451 -0.000400046" quat="0.500803 0.490226 0.494535 0.514111" mass="0.0460111" diaginertia="1.71903e-05 1.54247e-05 4.04989e-06"/>
+        <joint name="rb_thigh" pos="0 0 0" axis="-3.9836e-05 -4.0537e-05 1" range="-2 2" actuatorfrcrange="-6 6"/>
+        <geom type="mesh" mesh="thigh_Link_3"/>
+        <body name="calf_Link_3" pos="0.082997 0.00072404 0" quat="0.704023 0 0 0.710177">
+          <inertial pos="0.0544835 0.00158539 -0.000184007" quat="0.00773963 0.706944 -0.00688425 0.707193" mass="0.00991965" diaginertia="1.16264e-05 1.15055e-05 4.9409e-07"/>
+          <joint name="rb_calf" pos="0 0 0" axis="0 0 1" range="-2 2" actuatorfrcrange="-6 6"/>
+          <geom type="mesh" mesh="calf_Link_3"/>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+</mujoco>

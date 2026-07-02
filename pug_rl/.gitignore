@@ -1,0 +1,7 @@
+models/pug_raw.urdf
+models/pug.urdf
+logs/
+__pycache__/
+*.pyc
+*.pt
+*.zip
