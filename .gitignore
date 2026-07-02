@@ -1,32 +1,53 @@
-# ROS build artifacts
+# ── ROS build artifacts ───────────────────────────────────────────────────────
 build/
 devel/
 logs/
 install/
-
-# Python
-__pycache__/
-*.py[cod]
-*.egg-info/
-.eggs/
-*.pyo
-*.pyd
-
-# VSCode
-.vscode/
-
-# Catkin
 .catkin_workspace
 
-# OS
-.DS_Store
-*.swp
-*.swo
+# ── Python ────────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.egg-info/
+.eggs/
+*.egg
 
-# MuJoCo / compiled assets
+# ── MuJoCo debug dumps & compiled assets ─────────────────────────────────────
+MJDATA.TXT
+MJMODEL.TXT
+MUJOCO_LOG.TXT
+mjmodel.mjb
+mjmodel.xml
 *.so
 *.dylib
 *.dll
 
-# Word docs (optional - remove if you want to track it)
-*.docx
+# ── RL training outputs ───────────────────────────────────────────────────────
+pug_rl/runs/
+pug_rl/checkpoints/
+pug_rl/logs/
+pug_rl/envs/
+
+# ── Scratch / temp files ──────────────────────────────────────────────────────
+code.txt
+*.tmp
+
+# ── Documentation PDFs (large binaries) ──────────────────────────────────────
+*.pdf
+
+# ── Editor / OS ───────────────────────────────────────────────────────────────
+.vscode/
+.idea/
+.DS_Store
+*.swp
+*.swo
+
+# ── Docker ────────────────────────────────────────────────────────────────────
+# (docker-compose.yml IS tracked — remove this line if you want to ignore it)
+# docker-compose.override.yml
+
+# ── Papers / references (optional: remove to track them) ─────────────────────
+papers/
+

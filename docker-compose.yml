@@ -12,7 +12,7 @@ services:
     environment:
       - DISPLAY=${DISPLAY}
       - QT_X11_NO_MITSHM=1
-      - NVIDIA_VISIBLE_DEVICES=all          # GPU access (NVIDIA only)
+      - NVIDIA_VISIBLE_DEVICES=all # GPU access (NVIDIA only)
       - NVIDIA_DRIVER_CAPABILITIES=all
 
     # ── GPU Access ────────────────────────────────────────────
@@ -23,7 +23,7 @@ services:
           devices:
             - driver: nvidia
               count: all
-              capabilities: [gpu]
+              capabilities: [ gpu ]
 
     # ── Volumes ───────────────────────────────────────────────
     volumes:
@@ -34,7 +34,7 @@ services:
       - .:/root/pug_ws
 
     # ── Networking ────────────────────────────────────────────
-    network_mode: host   # Required for ROS multi-machine communication
+    network_mode: host # Required for ROS multi-machine communication
 
     # ── Shared memory (Gazebo needs this) ─────────────────────
     shm_size: "1gb"
