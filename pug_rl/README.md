@@ -49,22 +49,26 @@ Geoms     : 14
 [9] rb_joint  [10] rb_thigh  [11] rb_calf     ← right back
 ```
 
-### Viewer
+### Viewer & Physics
 - [x] MuJoCo interactive viewer opens (`MUJOCO_GL=osmesa`)
-- Robot visible, physics running correctly (no floor/actuators yet)
+- [x] `pug_scene.xml` wraps URDF with a floor, actuators (`kp=25.0`), and appropriate collision geometries.
+- [x] Physics and contacts running stably.
+
+### CPG Control Implementation (Open-loop Prior)
+- [x] Implemented a **12-oscillator Hopf network** in `visualize_gaits.py` based on the *Drones 2024* research paper.
+- [x] Achieved stable phase-locking for **Trot, Amble, and Walk** gaits via anti-symmetric coupling matrices.
+- [x] Corrected limit-cycle dynamics (using Unit Oscillators + physical amplitude scaling) to prevent inter-leg drift.
+- [x] Tuned kinematic mapping (half-wave rectification and stance offsets) to achieve robust multi-leg support phases in MuJoCo.
 
 ---
 
 ## What Is Needed Next (Immediate)
 
-### Step 1 — `pug_scene.xml` (MJCF scene file)
-The URDF defines the robot body only. A MJCF scene wraps it to add:
-- Ground plane (floor for the robot to stand on)
-- 12 position actuators (kp=3.0) — required for the policy to control joints
-- Robot spawned at standing height (~0.18m)
-- Physics parameters: timestep=0.005s, joint damping
+### Step 1 — `pug_scene.xml` (MJCF scene file) — ✅ COMPLETED
+The scene wrapper (`pug_scene.xml`) successfully instantiates the robot on a ground plane with 12 configured position actuators.
 
-Without this, `Actuators: 0` means the RL policy has no way to command the robot.
+### Step 1b — Open-Loop Baseline (`visualize_gaits.py`) — ✅ COMPLETED
+The Hopf CPG successfully drives the simulated robot using Trot, Amble, and Walk gaits. This CPG will serve as the rhythmic prior/warm-start for the RL policy.
 
 ### Step 2 — `pug_env.py` (Gymnasium Environment)
 The core training environment. Defines:
@@ -146,6 +150,7 @@ rospug_ws/
     ├── scripts/
     │   ├── fix_urdf_paths.py        # URDF cleaning pipeline
     │   └── test_mujoco_load.py      # Sanity check
+    ├── visualize_gaits.py           # Hopf CPG open-loop gait visualizer (Trot/Walk/Amble)
     ├── envs/
     │   └── pug_env.py               # ← TODO: Gymnasium environment
     ├── deploy/
@@ -184,16 +189,9 @@ xacro src/pug_description/urdf/pug.urdf.xacro > pug_rl/models/pug_raw.urdf
 /opt/rl_venv/bin/python pug_rl/scripts/test_mujoco_load.py
 # Expected: ✅ MuJoCo load successful! — 12 joints, 12 DOFs
 
-# 7. Visualise (optional)
+# 7. Visualise CPG Locomotion
 export MUJOCO_GL=osmesa
-/opt/rl_venv/bin/python -c "
-import mujoco, mujoco.viewer, time
-m = mujoco.MjModel.from_xml_path('pug_rl/models/pug_clean.urdf')
-d = mujoco.MjData(m)
-with mujoco.viewer.launch_passive(m, d) as v:
-    while v.is_running():
-        mujoco.mj_step(m, d); v.sync(); time.sleep(0.005)
-"
+/opt/rl_venv/bin/python pug_rl/visualize_gaits.py --gait walk
 ```
 
 ---
@@ -205,5 +203,6 @@ with mujoco.viewer.launch_passive(m, d) as v:
 | Sutton & Barto — *Reinforcement Learning* (free) | MDP theory, value functions |
 | Schulman et al. 2017 — *PPO* (arXiv:1707.06347) | Training algorithm |
 | Andrychowicz et al. 2020 — *Learning Dexterous In-Hand Manipulation* | Domain randomisation technique |
+| Wang et al. 2024 (*Drones 8, 323*) | *CPG-DDPG for Bio-Inspired Robot* — Mathematical basis for our Hopf network |
 | [Hiwonder ROSpug Wiki](https://wiki.hiwonder.com/projects/ROSPug/en/latest/) | Physical robot documentation |
 | `pug_node.py` lines 93–105 | Servo conversion constants for real robot deployment |

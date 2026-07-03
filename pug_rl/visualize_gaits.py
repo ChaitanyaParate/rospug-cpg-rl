@@ -1,40 +1,23 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""
-visualize_gaits.py
-==================
-Visualizes all 3 ROSpug gaits (Trot, Amble, Walk) in MuJoCo.
-
-Strategy: the base body is held fixed (floating) so only leg patterns
-          are shown clearly — no balance/falling issues.
-
-Run inside Docker:
-  export MUJOCO_GL=osmesa
-  /opt/rl_venv/bin/python pug_rl/visualize_gaits.py
-
-Controls:
-  n / Space  → next gait
-  Backspace  → restart current gait
-  Ctrl+C     → quit
-"""
-
-import os
-import sys
-import time
 import math
+import time
 import argparse
-import threading
-from typing import Tuple
+import numpy as np
 import mujoco
 import mujoco.viewer
-import numpy as np
 
-# ── Model ────────────────────────────────────────────────────────────────────
-MODEL_PATH = os.path.join(os.path.dirname(__file__), "models", "pug_scene.xml")
+# ═══════════════════════════════════════════════════════════════════════════════
+# Configuration & Globals
+# ═══════════════════════════════════════════════════════════════════════════════
+MODEL_PATH = "pug_rl/models/pug_scene.xml"
+CTRL_RATE  = 500             # Hz
+DT         = 1.0 / CTRL_RATE
 
-# ── Actuator indices (matches pug_scene.xml order) ───────────────────────────
-# ctrl: [lf_joint, lf_thigh, lf_calf, lb_joint, lb_thigh, lb_calf,
-#        rf_joint, rf_thigh, rf_calf, rb_joint, rb_thigh, rb_calf]
+# Verified: at all joints=0, feet are at z=0.349 when body is at z=0.35.
+SPAWN_HEIGHT = 0.016         # m — just enough clearance for feet to settle
+FALL_HEIGHT  = -0.005        # m — body below ground = truly fallen
+FALL_ANGLE   = math.radians(60)
+
+# Joint index mapping [Hip, Thigh, Calf]
 IDX = {
     'lf': (0, 1, 2),
     'lb': (3, 4, 5),
@@ -42,369 +25,344 @@ IDX = {
     'rb': (9, 10, 11),
 }
 
-# ── Spawn / reset pose ───────────────────────────────────────────────────────
-# Verified: at all joints=0, feet are at z=0.349 when body is at z=0.35.
-# For feet to touch ground (z=0.012=foot_radius): spawn = 0.35-(0.349-0.012) = 0.013m
-SPAWN_HEIGHT = 0.016         # m — just enough clearance for feet to settle
-FALL_HEIGHT  = -0.005        # m — body below ground = truly fallen
-FALL_ANGLE   = 1.3           # rad (~75°)
-
-# Standing pose: all joints at 0 — robot is perfectly symmetric and level
-# Verified: roll=0°, pitch=0°, all 4 feet symmetric at this config
-STAND = {
-    'lf': (0.0, 0.0, 0.0),
-    'lb': (0.0, 0.0, 0.0),
-    'rf': (0.0, 0.0, 0.0),
-    'rb': (0.0, 0.0, 0.0),
-}
-
-# ── Motion amplitudes (deltas from zero-joint standing pose) ─────────────────
-# Verified by foot_scan2.py (all joints start at 0):
-#
-#   THIGH: foot_x change per leg:
-#     lf: -0.6 → x=+0.162  (negative thigh = FORWARD) → THIGH_SIGN = -1
-#     lb: -0.6 → x=-0.017 vs 0.0 → x=-0.088  (negative = FORWARD) → THIGH_SIGN = -1
-#     rf: +0.6 → x=+0.162  (positive thigh = FORWARD) → THIGH_SIGN = +1
-#     rb: +0.6 → x=-0.017 vs 0.0 → x=-0.088  (positive = FORWARD) → THIGH_SIGN = +1
-#
-#   CALF: foot_z change (higher z = foot lifted off ground):
-#     lf: calf=-1.5 → z=0.486 vs 0.0 → z=0.349  (NEGATIVE = lift) → CALF_SIGN = -1
-#     lb: same as lf                                               → CALF_SIGN = -1
-#     rf: calf=+1.5 → z=0.486 vs 0.0 → z=0.349  (POSITIVE = lift) → CALF_SIGN = +1
-#     rb: same as rf                                               → CALF_SIGN = +1
-
-THIGH_AMP  = 0.25   # rad — fore-aft swing amplitude
-CALF_LIFT  = 0.40   # rad — knee lift during swing
-
+# Sign conventions (verified against foot_scan):
+#   THIGH: negative → forward for LF/LB; positive → forward for RF/RB
+#   CALF : negative → lift for LF/LB;    positive → lift for RF/RB
+HIP_SIGN   = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
 THIGH_SIGN = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
-CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}  # FIXED: lift = opposite per side
-HIP_SHIFT  = 0.0
+CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
 
+# Physical output scaling (applied to the unit CPG output)
+HIP_AMP    = 0.00   # rad lateral hip CoM shift (disabled)
+THIGH_AMP  = 0.25   # rad fore-aft swing
+CALF_AMP   = 0.50   # rad raw sine amplitude
+CALF_STANCE_OFFSET = 0.15  # cuts off bottom of sine wave for a 60% stance phase
 
 # ── Gait definitions ──────────────────────────────────────────────────────────
-# Parameters directly from the Hiwonder documentation PDF
 GAITS = [
     {
-        'name': 'Trot',
-        'color': '\033[92m',   # green
-        'type': 'Dynamic',
-        'description': 'Diagonal pairs lift/land together: (LF+RB) ↔ (RF+LB)',
-        'doc_call':   'gait_pub.publish(0.2, 0.18, 0.02, 0.04)',
-        'overlap_time':    0.20,
-        'swing_time':      0.18,
-        'clearance_time':  0.00,   # must be 0 for Trot
-        'phase_offsets':   {'lf': 0.0, 'rb': 0.0, 'rf': 0.5, 'lb': 0.5},
+        'name': 'Trot',   'beta': 1,
+        'color': '\033[92m', 'type': 'Dynamic',
+        'description': 'Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG β=1',
+        'period': 1.00,
     },
     {
-        'name': 'Amble',
-        'color': '\033[93m',   # yellow
-        'type': 'Quasi-static',
-        'description': 'Overlapping sequential legs: RF→LB→LF→RB (2 legs can swing)',
-        'doc_call':   'gait_pub.publish(0.2, 0.15, 0.05, 0.04)',
-        'overlap_time':    0.20,
-        'swing_time':      0.15,
-        'clearance_time':  0.05,   # 0 < clearance < swing
-        'phase_offsets':   {'rf': 0.00, 'lb': 0.25, 'lf': 0.50, 'rb': 0.75},
+        'name': 'Amble',  'beta': 2,
+        'color': '\033[93m', 'type': 'Static',
+        'description': 'Sequential lateral: RF → LB → LF → RB — Hopf CPG β=2',
+        'period': 1.40,
     },
     {
-        'name': 'Walk',
-        'color': '\033[94m',   # blue
-        'type': 'Static',
-        'description': 'Strictly sequential: RF→LB→LF→RB (always 3 legs on ground)',
-        'doc_call':   'gait_pub.publish(0.24, 0.12, 0.05, 0.04)',
-        'overlap_time':    0.24,
-        'swing_time':      0.12,
-        'clearance_time':  0.05,
-        'phase_offsets':   {'rf': 0.00, 'lb': 0.25, 'lf': 0.50, 'rb': 0.75},
-    },
+        'name': 'Walk',   'beta': 3,
+        'color': '\033[94m', 'type': 'Static',
+        'description': 'Sequential lateral (same as Amble but slower) — Hopf CPG β=3',
+        'period': 1.44,
+    }
 ]
 
-GAIT_DURATION = 10.0   # seconds to show each gait before auto-advancing
+# ═══════════════════════════════════════════════════════════════════════════════
+# CPG Controller (Drones 2024: Hopf Oscillator Network)
+# ═══════════════════════════════════════════════════════════════════════════════
 
-# ── Gait period computation ───────────────────────────────────────────────────
-def compute_period(gait: dict) -> Tuple[float, float]:
-    """
-    Returns (period_seconds, swing_ratio) for one leg's phase cycle.
+# Global joint lists
+_HIP_J   = [0, 3, 6, 9]
+_THIGH_J = [1, 4, 7, 10]
+_CALF_J  = [2, 5, 8, 11]
 
-    Trot  (2-phase): T = 2 * (swing + overlap)
-    Walk/Amble (4-phase): T = 4 * (swing + overlap)
+# Fixed parameters (paper §2.2 — fixed across all β)
+CPG_ALPHA   = 10.0   # limit-cycle convergence speed (α — lower = more stable Euler)
+CPG_K_INTER = 0.15   # inter-leg coupling gain
+CPG_K_INTRA = 0.5    # intra-leg thigh↔calf coupling gain
+
+# The CPG must run as a unit oscillator (A=1.0) for stable coupling.
+# Different intrinsic amplitudes without normalized coupling causes chaotic phase drift.
+CPG_A = np.ones(12)
+CPG_B = np.zeros(12)
+
+
+def _build_phi(beta: int) -> np.ndarray:
     """
-    if gait['clearance_time'] == 0.0:
-        # Trot: 2 phases
-        T = 2.0 * (gait['swing_time'] + gait['overlap_time'])
-        swing_ratio = gait['swing_time'] / T
+    Construct the antisymmetric phase-coupling matrix φ (12x12).
+    beta=1 (Trot), beta=2 (Amble), beta=3 (Walk).
+    """
+    phi = np.zeros((12, 12))
+
+    # Thigh indices
+    LF_t, LB_t, RF_t, RB_t = 1, 4, 7, 10
+
+    # ── Inter-leg coupling (thighs only) ─────────────────────────────────────
+    if beta == 1:
+        # Trot: LF+RB in-phase (0), RF+LB in-phase (0). Diagonal pairs out-of-phase (π).
+        phase = {LF_t: 0.0, LB_t: np.pi, RF_t: np.pi, RB_t: 0.0}
+        thighs = [LF_t, LB_t, RF_t, RB_t]
+        inter = {(i, j): phase[j] - phase[i] for i in thighs for j in thighs if i < j}
     else:
-        # Walk / Amble: 4 phases, each leg's 'slot' = T/4
-        T = 4.0 * (gait['swing_time'] + gait['overlap_time'])
-        swing_ratio = gait['swing_time'] / (T / 4.0)   # fraction of its slot
-        swing_ratio = min(swing_ratio, 0.99)
-    return T, swing_ratio
+        # Amble / Walk: sequential RF(0)→LB(π/2)→LF(π)→RB(3π/2)
+        # φ[i,j] = ψⱼ - ψᵢ  (j leads i by this amount, pulling i forward)
+        phase = {LF_t: np.pi, LB_t: np.pi/2, RF_t: 0.0, RB_t: 3*np.pi/2}
+        thighs = [LF_t, LB_t, RF_t, RB_t]
+        inter = {(i, j): phase[j] - phase[i]
+                 for i in thighs for j in thighs if i < j}
 
+    for (i, j), p in inter.items():
+        phi[i, j] =  p
+        phi[j, i] = -p   # antisymmetric
 
-# ── Per-leg trajectory ────────────────────────────────────────────────────────
-def leg_ctrl(normalized_phase: float, swing_ratio: float, leg: str) -> Tuple[float, float, float]:
+    # ── Intra-leg coupling (thigh↔calf and hip↔thigh, same leg) ──────────────
+    # Calf in-phase with thigh (φ=0): lifts when thigh swings forward
+    # Hip leads thigh by π/2: CoM shifts before leg lifts
+    for h, t, c in [(0, 1, 2), (3, 4, 5), (6, 7, 8), (9, 10, 11)]:
+        phi[t, c] = 0.0
+        phi[c, t] = 0.0
+        phi[h, t] = np.pi/2
+        phi[t, h] = -np.pi/2
+
+    return phi
+
+class CPGController:
     """
-    Returns (hip_delta, thigh_delta, calf_delta) to ADD to STAND[leg] baseline.
-    normalized_phase: 0..1 (position within leg's full gait cycle)
-    swing_ratio:      fraction of cycle that is swing
+    12-oscillator Hopf network based on Eq(1) and (2) of the Drones paper.
+    x_i, y_i are the state variables. y_i is mapped to the joint angle.
     """
-    is_swing = normalized_phase < swing_ratio
-    full_angle = 2.0 * math.pi * normalized_phase
-    tsign = THIGH_SIGN[leg]
+    def __init__(self, beta: int):
+        self.x = np.zeros(12)
+        self.y = np.zeros(12)
+        self.set_gait(beta)
 
-    # Thigh: sinusoidal delta — forward during first half-cycle, backward second
-    thigh_delta = tsign * THIGH_AMP * math.sin(full_angle)
+    def set_gait(self, beta: int):
+        self.beta = beta
+        
+        # Look up period T from GAITS dict, compute ω = 2π / T
+        gait = next(g for g in GAITS if g['beta'] == beta)
+        T = gait['period']
+        self.omega = np.full(12, 2 * np.pi / T)
+        
+        # Precompute coupling matrices to vectorise the ODE update
+        self.phi = _build_phi(beta)
+        self._cos_inter = np.cos(self.phi) * CPG_K_INTER
+        self._sin_inter = np.sin(self.phi) * CPG_K_INTER
 
-    # Calf lift delta: bell-shaped during swing, 0 during stance
-    if is_swing:
-        sp = normalized_phase / swing_ratio   # 0..1 during swing
-        calf_delta = CALF_LIFT * math.sin(math.pi * sp)
-    else:
-        calf_delta = 0.0
+        # Scale down intra-leg coupling gain
+        scale = CPG_K_INTRA / max(CPG_K_INTER, 1e-9)
+        for h, t, c in [(0, 1, 2), (3, 4, 5), (6, 7, 8), (9, 10, 11)]:
+            self._cos_inter[t, c] *= scale
+            self._cos_inter[c, t] *= scale
+            self._sin_inter[t, c] *= scale
+            self._sin_inter[c, t] *= scale
+            self._cos_inter[h, t] *= scale
+            self._cos_inter[t, h] *= scale
+            self._sin_inter[h, t] *= scale
+            self._sin_inter[t, h] *= scale
 
-    return 0.0, thigh_delta, calf_delta
+        np.fill_diagonal(self._cos_inter, 0.0)   # no self-coupling
+        np.fill_diagonal(self._sin_inter, 0.0)
+
+        self._init_state(beta)
+
+    def _init_state(self, beta: int):
+        """
+        Seed oscillators with gait-appropriate relative phases ON the limit cycle.
+        """
+        self.x[:] = 0.0
+        self.y[:] = 0.0
+
+        # Seed ON the limit cycle so oscillators start in the correct phase basin
+        LF_h, LB_h, RF_h, RB_h = 0, 3, 6, 9
+        LF_t, LB_t, RF_t, RB_t = 1, 4, 7, 10
+        LF_c, LB_c, RF_c, RB_c = 2, 5, 8, 11
+
+        if beta == 1:   # Trot
+            ph = {LF_t: 0.0, RB_t: 0.0, RF_t: np.pi, LB_t: np.pi}
+            calf_ph = {LF_c: 0.0, RB_c: 0.0, RF_c: np.pi, LB_c: np.pi}
+            hip_ph = {LF_h: np.pi/2, RB_h: np.pi/2, RF_h: 3*np.pi/2, LB_h: 3*np.pi/2}
+        else:           # Amble / Walk
+            ph = {RF_t: 0.0, LB_t: np.pi/2, LF_t: np.pi, RB_t: 3*np.pi/2}
+            calf_ph = {RF_c: 0.0, LB_c: np.pi/2, LF_c: np.pi, RB_c: 3*np.pi/2}
+            hip_ph = {RF_h: np.pi/2, LB_h: np.pi, LF_h: 3*np.pi/2, RB_h: 0.0}
+
+        for idx, p0 in {**ph, **calf_ph, **hip_ph}.items():
+            r0 = CPG_A[idx]   # seed AT the limit-cycle amplitude
+            self.x[idx] = r0 * np.cos(p0)
+            self.y[idx] = r0 * np.sin(p0)
+
+    def step(self, dt: float) -> np.ndarray:
+        """
+        Euler integration of the 12-oscillator network.
+        Returns the new 'y' state vector (representing joint angles).
+        """
+        x = self.x
+        y = self.y
+        b = CPG_B
+        A = CPG_A
+        omega = self.omega
+        alpha = CPG_ALPHA
+
+        # Precompute terms
+        Y  = y - b                      # centred state
+        r2 = x**2 + Y**2               # squared radius
+
+        # Hopf core dynamics — CCW form, coupling as k·exp(iφ)·zⱼ
+        dx = alpha * (A**2 - r2) * x  - omega * Y
+        dy = alpha * (A**2 - r2) * Y  + omega * x   # ← +ω·x (CCW)
+
+        # Coupling: k·exp(iφ)·zⱼ  ↔  (cos(φ)·xⱼ − sin(φ)·Yⱼ) + i·(sin(φ)·xⱼ + cos(φ)·Yⱼ)
+        dx += self._cos_inter @ x - self._sin_inter @ Y
+        dy += self._sin_inter @ x + self._cos_inter @ Y   # ← +cos for ẏ (CCW coupling)
+
+        self.x = x + dx * dt
+        self.y = y + dy * dt
+
+        return self.y.copy()
+
+    def reset(self):
+        """Re-initialise state to seeded starting phases."""
+        self._init_state(self.beta)
 
 
+# ═══════════════════════════════════════════════════════════════════════════════
+# Robot helpers
+# ═══════════════════════════════════════════════════════════════════════════════
 
-# ── Reset helper ─────────────────────────────────────────────────────────────
-def reset_robot(model, data, x=0.0, y=0.0):
-    """Respawn robot at (x,y) with calibrated standing pose."""
+def reset_robot(model, data, x: float = 0.0, y: float = 0.0):
     mujoco.mj_resetData(model, data)
-    data.qpos[0] = x;   data.qpos[1] = y
+    data.qpos[0] = x
+    data.qpos[1] = y
     data.qpos[2] = SPAWN_HEIGHT
-    data.qpos[3] = 1.0; data.qpos[4] = 0.0
-    data.qpos[5] = 0.0; data.qpos[6] = 0.0
-    for leg, (i_hip, i_thigh, i_calf) in IDX.items():
-        j, t, c = STAND[leg]
-        data.qpos[7 + i_hip]   = j
-        data.qpos[7 + i_thigh] = t
-        data.qpos[7 + i_calf]  = c
-        data.ctrl[i_hip]   = j
-        data.ctrl[i_thigh] = t
-        data.ctrl[i_calf]  = c
+    data.qpos[3:7] = [1.0, 0.0, 0.0, 0.0]
     mujoco.mj_forward(model, data)
 
 
-# ── Controller ────────────────────────────────────────────────────────────────
 class GaitVisualizer:
-    def __init__(self, initial_idx: int = 0, pinned: bool = False):
-        self.gait_idx  = initial_idx
-        self.gait_t    = 0.0
-        self.global_t  = 0.0
-        self._pinned   = pinned
-        self._print_header()
-
-    def _print_header(self):
-        g = GAITS[self.gait_idx]
-        period, swing_ratio = compute_period(g)
-        print("\n" + "═" * 60)
-        print(f"  {g['color']}GAIT {self.gait_idx+1}/3 — {g['name'].upper()}\033[0m  [{g['type']}]")
-        print(f"  {g['description']}")
-        print(f"  ROS call : {g['doc_call']}")
-        print(f"  Period   : {period:.3f}s  │  swing_ratio: {swing_ratio:.2f}")
-        if self._pinned:
-            print(f"  Running indefinitely  (Ctrl+C to quit)")
-        else:
-            print(f"  Auto-advance in {GAIT_DURATION:.0f}s  (Ctrl+C to quit)")
-        print("═" * 60)
+    def __init__(self, gait_idx: int = 0):
+        self.gait_idx = gait_idx
+        self.gait = GAITS[self.gait_idx]
+        self.cpg = CPGController(beta=self.gait['beta'])
+        
+        self.state = "SETTLING"
+        self.state_time = 0.0
 
     def next_gait(self):
         self.gait_idx = (self.gait_idx + 1) % len(GAITS)
-        self.gait_t   = 0.0
-        self._print_header()
+        self.gait = GAITS[self.gait_idx]
+        self.cpg.set_gait(beta=self.gait['beta'])
+        self.state = "SETTLING"
+        self.state_time = 0.0
 
     def needs_reset(self, data) -> bool:
-        """True if robot has fallen over or sunk through floor."""
         base_z = data.qpos[2]
-        # Extract roll & pitch from quaternion (w,x,y,z stored as qpos[3:7])
-        qw, qx, qy, qz = data.qpos[3], data.qpos[4], data.qpos[5], data.qpos[6]
+        qw, qx, qy, qz = data.qpos[3:7]
         roll  = math.atan2(2*(qw*qx + qy*qz), 1 - 2*(qx*qx + qy*qy))
-        pitch = math.asin(max(-1, min(1, 2*(qw*qy - qz*qx))))
+        pitch = math.asin(max(-1.0, min(1.0, 2*(qw*qy - qz*qx))))
         return (base_z < FALL_HEIGHT or
                 abs(roll) > FALL_ANGLE or
                 abs(pitch) > FALL_ANGLE)
 
-    def step(self, model, data, dt: float) -> np.ndarray:
-        self.gait_t   += dt
-        self.global_t += dt
+    def print_gait_info(self):
+        print("\n" + "═" * 62)
+        print(f"  {self.gait['color']}GAIT {self.gait_idx + 1}/{len(GAITS)} — {self.gait['name'].upper()}  [{self.gait['type']}]\033[0m")
+        print(f"  {self.gait['description']}")
+        print(f"  β={self.gait['beta']}  T={self.gait['period']:.2f}s  ω={self.cpg.omega[0]:.2f} rad/s")
+        print(f"  CPG: α={CPG_ALPHA}  A_thigh={CPG_A[1]:.2f}  A_calf={CPG_A[2]:.2f}")
+        print("  Running indefinitely (Ctrl+C to quit)")
+        print("═" * 62)
 
-        # Auto-advance only when not pinned to a specific gait
-        if not getattr(self, '_pinned', False) and self.gait_t >= GAIT_DURATION:
-            self.next_gait()
+    def step(self, model, data):
+        self.state_time += DT
 
-        g = GAITS[self.gait_idx]
-        period, swing_ratio = compute_period(g)
-        ctrl = np.zeros(model.nu)
+        if self.state == "SETTLING":
+            if self.state_time > 0.5:
+                print(f"  Standing z={data.qpos[2]:.3f}m → starting CPG")
+                self.state = "RUNNING"
+                self.state_time = 0.0
+                self.cpg.reset()
+            return np.zeros(model.nu)
 
-        # Compute per-leg swing state for CoM shifting
-        phases = {}
-        for leg in IDX:
-            off = g['phase_offsets'][leg]
-            phases[leg] = (self.gait_t / period + off) % 1.0
+        elif self.state == "RUNNING":
+            theta = self.cpg.step(DT)
 
-        # CoM lateral shift signal: weighted sum of which legs are swinging
-        # When LF+RB swing → CoM should shift RIGHT (+Y = positive hip for LF)
-        # When RF+LB swing → CoM should shift LEFT  (−Y = negative hip for LF)
-        # Use a smooth sinusoid based on the main gait phase
-        main_phase = (self.gait_t / period) % 1.0
-        # For trot: lf/rb at phase 0, rf/lb at phase 0.5
-        # CoM shift follows cos of the gait phase: positive when lf/rb swing, negative when rf/lb swing
-        com_shift = HIP_SHIFT * math.cos(2.0 * math.pi * main_phase)
-        # For LF/LB (left side): positive com_shift spreads feet out → body leans left (bad)
-        # Actually: to shift CoM RIGHT, we need LF foot to move RIGHT (+y) → lf_joint increases
-        # and RF foot to move RIGHT (+y for rf too) → rf_joint also should change
-        # Hip joint increases → foot moves in +Y (left for LF, but right for RF since mounted opposite)
-        # Let's use a simpler approach: directly tilt the body via hip joints
-        # When LF+RB are swinging: tuck LF hip in (→ -y foot) to shift CoM toward RF+LB side
-        lf_rb_swing = (phases['lf'] < swing_ratio)  # True when LF+RB diagonal is swinging
-        hip_com_sign = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}  # tuck swing-side in
+            ctrl = np.zeros(model.nu)
+            for leg, (i_hip, i_thigh, i_calf) in IDX.items():
+                hs = HIP_SIGN[leg]
+                ts = THIGH_SIGN[leg]
+                cs = CALF_SIGN[leg]
+                # Hip: lateral balance shift
+                ctrl[i_hip]   = hs * (HIP_AMP * theta[i_hip])
+                # Thigh: fore-aft swing
+                ctrl[i_thigh] = ts * (THIGH_AMP * theta[i_thigh])
+                # Calf: knee flexion (rectified with stance offset for 60% stance duty cycle)
+                # Max lift will be CALF_AMP - CALF_STANCE_OFFSET = 0.50 - 0.15 = 0.35 rad
+                ctrl[i_calf]  = cs * max(0.0, CALF_AMP * theta[i_calf] - CALF_STANCE_OFFSET)
 
-        for leg, (i_hip, i_thigh, i_calf) in IDX.items():
-            j0, t0, c0 = STAND[leg]
-            raw_phase = phases[leg]
-            hip_d, thigh_delta, calf_delta = leg_ctrl(raw_phase, swing_ratio, leg)
-
-            # CoM shift: smoothly shift based on gait phase
-            hip_shift = hip_com_sign[leg] * com_shift
-
-            ctrl[i_hip]   = j0 + hip_shift
-            ctrl[i_thigh] = t0 + thigh_delta
-            ctrl[i_calf]  = c0 + CALF_SIGN[leg] * calf_delta
-
-        return ctrl
+            return ctrl
+        
+        return np.zeros(model.nu)
 
 
-
-# ── Main ──────────────────────────────────────────────────────────────────────
 def main():
-    parser = argparse.ArgumentParser(
-        description='ROSpug gait visualizer',
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=(
-            'Examples:\n'
-            '  python visualize_gaits.py              # auto-cycle all 3 gaits\n'
-            '  python visualize_gaits.py --gait trot  # trot only\n'
-            '  python visualize_gaits.py --gait amble # amble only\n'
-            '  python visualize_gaits.py --gait walk  # walk only\n'
-            '  python visualize_gaits.py --gait 0     # by index (0=Trot, 1=Amble, 2=Walk)'
-        )
-    )
-    parser.add_argument(
-        '--gait', '-g',
-        type=str,
-        default=None,
-        metavar='NAME|INDEX',
-        help='Gait to run: trot / amble / walk  (or 0 / 1 / 2). '
-             'Omit to auto-cycle all 3.'
-    )
+    parser = argparse.ArgumentParser(description="Visualize Hopf CPG gaits for ROSpug")
+    parser.add_argument("--gait", type=str, choices=["trot", "amble", "walk", "all"], 
+                        default="walk", help="Gait to visualize")
     args = parser.parse_args()
-
-    # Resolve gait selection
-    gait_names_lower = [g['name'].lower() for g in GAITS]
-    pinned_idx = None   # None = auto-cycle
-
-    if args.gait is not None:
-        g = args.gait.strip().lower()
-        if g.isdigit():
-            idx = int(g)
-            if 0 <= idx < len(GAITS):
-                pinned_idx = idx
-            else:
-                print(f"[ERROR] Gait index {idx} out of range (0-{len(GAITS)-1})")
-                sys.exit(1)
-        elif g in gait_names_lower:
-            pinned_idx = gait_names_lower.index(g)
-        else:
-            print(f"[ERROR] Unknown gait '{args.gait}'. Choose from: trot, amble, walk (or 0/1/2)")
-            sys.exit(1)
-    if not os.path.exists(MODEL_PATH):
-        print(f"[ERROR] Model not found: {MODEL_PATH}")
-        sys.exit(1)
 
     print(f"Loading: {MODEL_PATH}")
     model = mujoco.MjModel.from_xml_path(MODEL_PATH)
-    data  = mujoco.MjData(model)
+    data = mujoco.MjData(model)
 
-    print(f"  Joints    : {model.njnt}")
-    print(f"  Actuators : {model.nu}")
+    # Override physics for stiff, stable control (lost in the rewrite!)
+    if model.nu > 0:
+        model.actuator_gainprm[:, 0] = 25.0
+        model.actuator_biasprm[:, 1] = -25.0
+    model.dof_damping[:] = 0.8
+    model.opt.timestep = DT
 
-    if pinned_idx is not None:
-        gait_label = GAITS[pinned_idx]['name']
-        print(f"\nGait visualizer — {gait_label.upper()} only")
-        print("  Auto-resets if robot falls | Ctrl+C to quit\n")
-    else:
-        print(f"\nGait visualizer — auto-cycle (Trot → Amble → Walk)")
-        print("  10s per gait | Auto-resets if robot falls | Ctrl+C to quit\n")
+    print(f"  Joints: {model.njnt}  Actuators: {model.nu}")
+    if model.nu > 0:
+        print(f"  Actuator kp={model.actuator_gainprm[0][0]}  damping={model.dof_damping[0]}")
 
-    # ── Boost actuator gains for visualization stability ──────────────────
-    # XML has kp=2.0 (designed for RL training).
-    # For visualization with open-loop gait commands we need stiffer servos.
-    # model.actuator_gainprm[:,0] is kp for position actuators.
-    model.actuator_gainprm[:, 0] = 25.0    # position gain
-    model.actuator_biasprm[:, 1] = -25.0   # velocity damping term
-    model.dof_damping[6:] = 0.8             # joint damping (skip 6-DOF base)
-    print(f"  Actuator kp=25.0, damping=0.8 for visualization")
-
-    viz = GaitVisualizer(
-        initial_idx=pinned_idx if pinned_idx is not None else 0,
-        pinned=pinned_idx is not None,
-    )
+    gait_idx = 0
+    if args.gait != "all":
+        gait_idx = next(i for i, g in enumerate(GAITS) if g['name'].lower() == args.gait)
+    
+    viz = GaitVisualizer(gait_idx=gait_idx)
     reset_robot(model, data)
+    viz.print_gait_info()
 
-    # Settle into standing pose before gait starts
-    print("  Settling into standing pose (0.5s)...")
-    for _ in range(250):
-        for leg, (i_hip, i_thigh, i_calf) in IDX.items():
-            j, t, c = STAND[leg]
-            data.ctrl[i_hip] = j; data.ctrl[i_thigh] = t; data.ctrl[i_calf] = c
-        mujoco.mj_step(model, data)
-    print(f"  Standing z={data.qpos[2]:.3f}m  → starting gaits\n")
+    # Launch viewer asynchronously
+    viewer = mujoco.viewer.launch_passive(model, data)
+    
+    reset_count = 0
+    last_print = time.time()
 
-    with mujoco.viewer.launch_passive(model, data) as viewer:
-        viewer.cam.distance  = 1.2
-        viewer.cam.elevation = -25
-        viewer.cam.azimuth   = 150
-
-        prev_time   = time.time()
-        reset_count = 0
-
+    try:
         while viewer.is_running():
-            now = time.time()
-            dt  = now - prev_time
-            prev_time = now
-            dt = min(dt, 0.05)
+            step_start = time.time()
 
-            # Fall detection → reset in-place at current XY
-            if viz.needs_reset(data):
-                reset_count += 1
-                rx, ry = float(data.qpos[0]), float(data.qpos[1])
-                print(f"  [reset #{reset_count}] at x={rx:.2f} y={ry:.2f} — respawning")
-                reset_robot(model, data)
-                # Re-settle
-                for _ in range(100):
-                    for leg, (i_hip, i_thigh, i_calf) in IDX.items():
-                        j, t, c = STAND[leg]
-                        data.ctrl[i_hip]=j; data.ctrl[i_thigh]=t; data.ctrl[i_calf]=c
-                    mujoco.mj_step(model, data)
-                viz.gait_t = 0.0
-
-            ctrl = viz.step(model, data, dt)
+            ctrl = viz.step(model, data)
             data.ctrl[:] = ctrl
-
             mujoco.mj_step(model, data)
 
-            # Camera follows robot (track base XY)
-            viewer.cam.lookat[0] = float(data.qpos[0])
-            viewer.cam.lookat[1] = float(data.qpos[1])
-            viewer.cam.lookat[2] = float(data.qpos[2])
+            if viz.needs_reset(data):
+                reset_count += 1
+                bx, by = data.qpos[0], data.qpos[1]
+                print(f"  [reset #{reset_count}] at ({bx:.2f}, {by:.2f})")
+                reset_robot(model, data, x=0, y=0)
+                viz.state = "SETTLING"
+                viz.state_time = 0.0
+
+            if args.gait == "all" and viz.state == "RUNNING" and viz.state_time > 8.0:
+                viz.next_gait()
+                viz.print_gait_info()
 
             viewer.sync()
 
-            elapsed = time.time() - now
-            sleep_t = model.opt.timestep - elapsed
-            if sleep_t > 0:
-                time.sleep(sleep_t)
-
+            time_until_next_step = DT - (time.time() - step_start)
+            if time_until_next_step > 0:
+                time.sleep(time_until_next_step)
+                
+    except KeyboardInterrupt:
+        pass
+    finally:
+        viewer.close()
 
 if __name__ == "__main__":
     main()
