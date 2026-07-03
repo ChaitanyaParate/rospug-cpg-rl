@@ -9,7 +9,7 @@ import mujoco.viewer
 # Configuration & Globals
 # ═══════════════════════════════════════════════════════════════════════════════
 MODEL_PATH = "pug_rl/models/pug_scene.xml"
-CTRL_RATE  = 500             # Hz
+CTRL_RATE  = 1000            # Hz
 DT         = 1.0 / CTRL_RATE
 
 # Verified: at all joints=0, feet are at z=0.349 when body is at z=0.35.
@@ -80,12 +80,13 @@ CPG_A = np.ones(12)
 CPG_B = np.zeros(12)
 
 
-def _build_phi(beta: int) -> np.ndarray:
+def _build_phi(beta: int):
     """
     Construct the antisymmetric phase-coupling matrix φ (12x12).
     beta=1 (Trot), beta=2 (Amble), beta=3 (Walk).
     """
     phi = np.zeros((12, 12))
+    adj = np.zeros((12, 12))
 
     # Thigh indices
     LF_t, LB_t, RF_t, RB_t = 1, 4, 7, 10
@@ -107,17 +108,21 @@ def _build_phi(beta: int) -> np.ndarray:
     for (i, j), p in inter.items():
         phi[i, j] =  p
         phi[j, i] = -p   # antisymmetric
+        adj[i, j] = 1
+        adj[j, i] = 1
 
-    # ── Intra-leg coupling (thigh↔calf and hip↔thigh, same leg) ──────────────
-    # Calf in-phase with thigh (φ=0): lifts when thigh swings forward
-    # Hip leads thigh by π/2: CoM shifts before leg lifts
+    # ── Intra-leg coupling (thigh↔calf, same leg) ──────────────
+    # Calf leads thigh by π/2:
+    # This ensures thigh swings purely forward during the entire swing phase (calf > 0)
+    # and purely backward during the entire stance phase (calf < 0), preventing reverse-slip.
+    # Hip is explicitly decoupled to prevent it from pulling the thigh limit cycle
     for h, t, c in [(0, 1, 2), (3, 4, 5), (6, 7, 8), (9, 10, 11)]:
-        phi[t, c] = 0.0
-        phi[c, t] = 0.0
-        phi[h, t] = np.pi/2
-        phi[t, h] = -np.pi/2
+        phi[t, c] = -np.pi/2
+        phi[c, t] = np.pi/2
+        adj[t, c] = 1
+        adj[c, t] = 1
 
-    return phi
+    return phi, adj
 
 class CPGController:
     """
@@ -138,9 +143,10 @@ class CPGController:
         self.omega = np.full(12, 2 * np.pi / T)
         
         # Precompute coupling matrices to vectorise the ODE update
-        self.phi = _build_phi(beta)
-        self._cos_inter = np.cos(self.phi) * CPG_K_INTER
-        self._sin_inter = np.sin(self.phi) * CPG_K_INTER
+        # Multiply by adj to prevent cos(0)=1 from densely coupling all unrelated joints!
+        self.phi, self.adj = _build_phi(beta)
+        self._cos_inter = self.adj * np.cos(self.phi) * CPG_K_INTER
+        self._sin_inter = self.adj * np.sin(self.phi) * CPG_K_INTER
 
         # Scale down intra-leg coupling gain
         scale = CPG_K_INTRA / max(CPG_K_INTER, 1e-9)
@@ -149,10 +155,7 @@ class CPGController:
             self._cos_inter[c, t] *= scale
             self._sin_inter[t, c] *= scale
             self._sin_inter[c, t] *= scale
-            self._cos_inter[h, t] *= scale
-            self._cos_inter[t, h] *= scale
-            self._sin_inter[h, t] *= scale
-            self._sin_inter[t, h] *= scale
+            # Hip coupling removed
 
         np.fill_diagonal(self._cos_inter, 0.0)   # no self-coupling
         np.fill_diagonal(self._sin_inter, 0.0)
@@ -308,11 +311,7 @@ def main():
     model = mujoco.MjModel.from_xml_path(MODEL_PATH)
     data = mujoco.MjData(model)
 
-    # Override physics for stiff, stable control (lost in the rewrite!)
-    if model.nu > 0:
-        model.actuator_gainprm[:, 0] = 25.0
-        model.actuator_biasprm[:, 1] = -25.0
-    model.dof_damping[:] = 0.8
+    # Physics are now correctly defined in the XML (source of truth)
     model.opt.timestep = DT
 
     print(f"  Joints: {model.njnt}  Actuators: {model.nu}")
@@ -332,6 +331,7 @@ def main():
     
     reset_count = 0
     last_print = time.time()
+    last_render = time.time()
 
     try:
         while viewer.is_running():
@@ -353,11 +353,14 @@ def main():
                 viz.next_gait()
                 viz.print_gait_info()
 
-            viewer.sync()
+            # Throttle render calls to 60 FPS to prevent locking the physics thread
+            if time.time() - last_render >= 1.0 / 60.0:
+                viewer.sync()
+                last_render = time.time()
 
-            time_until_next_step = DT - (time.time() - step_start)
-            if time_until_next_step > 0:
-                time.sleep(time_until_next_step)
+            # Accurate sub-millisecond pacing (time.sleep is quantized to ~2ms on Linux)
+            while time.time() - step_start < DT:
+                pass
                 
     except KeyboardInterrupt:
         pass
