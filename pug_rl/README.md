@@ -1,6 +1,6 @@
-# ROSpug RL — Reinforcement Learning Locomotion
+# ROSpug RL — Technical Reference
 
-> Learning to walk from scratch using MuJoCo and PPO, then transferring to the Hiwonder ROSpug quadruped robot.
+> Detailed documentation for the MuJoCo simulation, CPG controller, turning strategies, and RL pipeline design.
 
 ---
 
@@ -11,7 +11,7 @@
 | Robot | Hiwonder ROSpug (12-DOF quadruped) |
 | Robot onboard | Jetson Nano, Ubuntu 18.04, ROS Melodic |
 | Dev machine | Acer Predator PT315-52, GTX 1650 Ti |
-| Training machine | RTX 3060 12GB VRAM |
+| Servos | Hiwonder 30 kg·cm (≈ 2.94 N·m) |
 
 ---
 
@@ -23,25 +23,17 @@
   - Python 3.8 venv at `/opt/rl_venv/` with MuJoCo, PyTorch CUDA 12.6, Stable-Baselines3, TensorBoard
   - Reproducible via `docker compose up --build -d`
 
-### Model Pipeline
-- [x] URDF exported from xacro: `pug_rl/models/pug_raw.urdf`
-- [x] `fix_urdf_paths.py` — strips ROS-only elements that MuJoCo rejects:
-  - 12× `<transmission>` (ros_control hardware interface)
-  - 16× `<gazebo>` (Gazebo-specific physics params)
-  - 37× `<material>` (color palette definitions)
-  - Symlinks all 14 `.STL` mesh files next to the URDF
-- [x] `pug_clean.urdf` loads successfully in MuJoCo
+### MuJoCo Model (`pug_scene.xml`)
+- [x] URDF exported from xacro and stripped of ROS-only elements (transmissions, Gazebo tags)
+- [x] `pug_scene.xml` is the **single source of truth** for all physics parameters
+- [x] **Actuators**: `kp=25.0`, position controllers, all 12 joints
+- [x] **Torque limits**: `±2.9 N·m` on all joints (matches physical Hiwonder 30 kg·cm servo spec)
+- [x] **Joint damping**: `0.8 N·m·s/rad` applied only to hinge joints via `<default>` — floating-base DOFs are correctly undamped
+- [x] **Foot friction**: `friction="0.8 0.02 0.01"` on all 4 foot geoms (prevents MuJoCo's element-wise max from overriding with defaults)
+- [x] **Timestep**: `0.001 s` (1000 Hz) — chosen to keep the actuator natural frequency (≈1468 rad/s for the calf at kp=25) safely below the Nyquist limit (3141 rad/s)
 
-### Confirmed Model Properties
-```
-Bodies    : 13  (12 links + world)
-Joints    : 12  (3 per leg × 4 legs, all revolute)
-DOFs      : 12
-Actuators : 0   ← to be added in scene MJCF
-Geoms     : 14
-```
+### Joint Layout
 
-### Joint Ordering (index → name)
 ```
 [0] lf_joint   [1] lf_thigh   [2] lf_calf     ← left front
 [3] lb_joint   [4] lb_thigh   [5] lb_calf     ← left back
@@ -49,116 +41,119 @@ Geoms     : 14
 [9] rb_joint  [10] rb_thigh  [11] rb_calf     ← right back
 ```
 
-### Viewer & Physics
-- [x] MuJoCo interactive viewer opens (`MUJOCO_GL=osmesa`)
-- [x] `pug_scene.xml` wraps URDF with a floor, actuators (`kp=25.0`), and appropriate collision geometries.
-- [x] Physics and contacts running stably.
-
-### CPG Control Implementation (Open-loop Prior)
-- [x] Implemented a **12-oscillator Hopf network** in `visualize_gaits.py` based on the *Drones 2024* research paper.
-- [x] Achieved stable phase-locking for **Trot, Amble, and Walk** gaits via anti-symmetric coupling matrices.
-- [x] Corrected limit-cycle dynamics (using Unit Oscillators + physical amplitude scaling) to prevent inter-leg drift.
-- [x] Tuned kinematic mapping (half-wave rectification and stance offsets) to achieve robust multi-leg support phases in MuJoCo.
+Forward direction is **+X**. Oscillator indices match joint indices.
 
 ---
 
-## What Is Needed Next (Immediate)
+## CPG Controller (`visualize_gaits.py`)
 
-### Step 1 — `pug_scene.xml` (MJCF scene file) — ✅ COMPLETED
-The scene wrapper (`pug_scene.xml`) successfully instantiates the robot on a ground plane with 12 configured position actuators.
+### Architecture
 
-### Step 1b — Open-Loop Baseline (`visualize_gaits.py`) — ✅ COMPLETED
-The Hopf CPG successfully drives the simulated robot using Trot, Amble, and Walk gaits. This CPG will serve as the rhythmic prior/warm-start for the RL policy.
+A **12-oscillator Hopf network** based on Wang et al. 2024 (*Drones 8, 323*).
 
-### Step 2 — `pug_env.py` (Gymnasium Environment)
-The core training environment. Defines:
+Each oscillator `i` follows:
 
-| Component | Details |
+```
+ẋᵢ = αᵢ(Aᵢ² − rᵢ²)xᵢ − ωᵢyᵢ + Σⱼ kᵢⱼ[cos(φᵢⱼ)xⱼ − sin(φᵢⱼ)yⱼ]
+ẏᵢ = αᵢ(Aᵢ² − rᵢ²)yᵢ + ωᵢxᵢ + Σⱼ kᵢⱼ[sin(φᵢⱼ)xⱼ + cos(φᵢⱼ)yⱼ]
+```
+
+All oscillators run as **unit oscillators** (`A=1`). Physical amplitude is applied downstream during the joint command mapping, which prevents chaotic phase drift from amplitude mismatches in the coupling ODE.
+
+### Key Design Decisions
+
+| Decision | Rationale |
 |---|---|
-| **Observation** (48-dim) | base RPY (3) + ang vel (3) + lin vel (3) + joint pos (12) + joint vel (12) + prev action (12) + cmd vel (3) |
-| **Action** (12-dim) | Target joint positions in radians, scaled by 0.25 |
-| **Reward** | Velocity tracking + alive bonus − torque − smoothness − foot slip |
-| **Termination** | height < 5cm OR roll/pitch > 60° OR 1000 steps |
-| **Reset** | Randomised standing pose + domain randomisation |
+| Unit oscillator (`A=1`) | Decouples phase synchronisation from physical amplitude; prevents chaotic limit-cycle drift |
+| Binary adjacency matrix `adj` | Prevents `cos(φ=0)=1` from densely coupling unconnected joints |
+| Hip oscillators **decoupled by default** | Hip nodes are not in the coupling graph unless `--turn-strategy aa` is active; prevents them from perturbing the thigh limit cycle |
+| Calf leads thigh by `π/2` | Verified by fitting `a·cos(ωt)+b·sin(ωt)` to state trajectories; calf peak occurs 1/4 cycle before thigh peak, ensuring the thigh swings purely forward during swing phase and purely backward during stance phase |
+| Half-wave rectification on calf | `ctrl_calf = max(0, A·θ_calf − offset)` creates a ~60% stance duty cycle |
 
-### Step 3 — `train.py` (PPO Training)
-3-phase curriculum using Stable-Baselines3 PPO:
+### Gaits
 
-| Phase | Steps | Command velocity | Notes |
+| Gait | β | Period | Phase pattern |
 |---|---|---|---|
-| Stand | 0–3M | 0 | Learn to stay upright |
-| Walk | 3–15M | slow (0.3 m/s) | Learn basic locomotion |
-| Trot | 15–50M | full (0.8 m/s) | Add domain randomisation |
+| Trot | 1 | 1.0 s | LF+RB in-phase, RF+LB anti-phase (diagonal pairs) |
+| Amble | 2 | 1.26 s | Sequential: RF(0°) → LB(90°) → LF(180°) → RB(270°) |
+| Walk | 3 | 1.44 s | Sequential lateral (same as Amble, slower frequency) |
 
-Monitor with TensorBoard:
+### Verified Performance (Trot, headless, 10 s, no resets)
+
+```
+T=1s  X=0.02m | T=5s  X=0.41m | T=10s X=0.96m
+Net: ~9.5 cm forward/gait cycle, linear and monotonic
+```
+
+---
+
+## Turning Strategies
+
+Both strategies are implemented as **additive modifiers** to the CPG output. The base gait is not modified when `--turn-strategy none` (default).
+
+### Strategy 1: AA-amp (Adductor/Abductor Amplification)
+
+Activates the hip oscillators and drives them in-phase with the thighs. Front and rear legs get opposite-sign hip commands, creating a lateral pivot.
+
+```
+a_l,AA = -λ · Δψ_yaw,des · AA_MAX · ramp(t)
+
+where λ = +1 for {LF, RF}, λ = -1 for {LH, RH}
+and AA_MAX = 0.15 rad (verified stable upper bound)
+and ramp(t) = min(1.0, t / 2.0)   # 2-second linear ramp-in
+```
+
+- **Turning radius**: ~medium arc, forward speed maintained
+- **Headless result** (10 s, `--turn-rate 1.0`): **−56° yaw**, 0 resets
+- **Best for**: smooth turning on flat terrain, preserving forward speed
+
+### Strategy 2: ASL (Asymmetric Stride Length)
+
+Shortens the stride amplitude of the inside legs while keeping outside legs at full stride — equivalent to a differential drive.
+
+```
+A_l,inside *= (1.0 − min(0.7, |Δψ|) · ramp(t))
+```
+
+- **Turning radius**: very small (can approach on-spot rotation)
+- **Headless result** (10 s, `--turn-rate 1.0`): **+81.5° yaw**, 0 resets
+- **Best for**: sharp turns, uneven terrain (no lateral foot movement)
+- **Trade-off**: higher forward speed loss than AA
+
+### Usage
+
 ```bash
-/opt/rl_venv/bin/tensorboard --logdir pug_rl/logs --host 0.0.0.0
-# open: http://localhost:6006
+rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy aa  --turn-rate  1.0   # left
+rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy aa  --turn-rate -1.0   # right
+rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy asl --turn-rate  1.0   # sharp left
 ```
 
 ---
 
-## Future Aims (4-Month Roadmap)
+## Physics Validation
 
-### Month 1 — Foundations *(current)*
-- [x] Docker environment
-- [x] URDF → MuJoCo pipeline
-- [x] Physics sanity check
-- [ ] Read: Sutton & Barto Ch. 3 (MDP), PPO paper (Schulman 2017)
-- [ ] `pug_scene.xml` with floor + actuators
-- [ ] `pug_env.py` skeleton that runs without errors
-
-### Month 2 — Environment
-- [ ] Full observation/action/reward implementation
-- [ ] Domain randomisation on reset (friction, mass, noise)
-- [ ] `env.step()` verified with random actions (robot should survive >10 steps)
-- [ ] Unit tests for reward components
-
-### Month 3 — Training
-- [ ] Phase 1 training (Stand): `ep_len_mean` > 500 steps
-- [ ] Phase 2 training (Walk): robot moves forward consistently
-- [ ] Phase 3 training (Trot): robot achieves target velocity
-- [ ] TensorBoard logging: episode reward, episode length, entropy
-
-### Month 4 — Sim-to-Real Transfer
-- [ ] Gazebo validation (test policy in ROS simulation)
-- [ ] Connect to physical robot via WiFi (AP mode: `HW*`, pw: `hiwonder`)
-- [ ] Implement servo conversion layer:
-  - Policy outputs: radians
-  - Robot expects: servo units (0–1000, center=500)
-  - Conversion: `servo = angle_rad × (1000/π) + 500` (with per-joint sign flips)
-- [ ] Incremental hardware testing (action scale 0.1 → 1.0)
-- [ ] Real vs sim joint trajectory comparison
-
----
-
-## Repository Structure
+### Actuator Natural Frequency Check
 
 ```
-rospug_ws/
-├── Dockerfile                        # Full environment image
-├── docker-compose.yml               # GPU + X11 + volume mounts
-├── docker-entrypoint.sh             # Auto-sources ROS + workspace
-├── src/
-│   └── pug_description/             # Robot URDF, meshes, xacro files
-│       └── meshes/                  # 14× .STL files
-└── pug_rl/                          # RL project
-    ├── models/
-    │   ├── pug_raw.urdf             # Raw xacro output
-    │   ├── pug_clean.urdf           # MuJoCo-compatible (ROS elements stripped)
-    │   └── meshes/ → symlink        # Points to src/pug_description/meshes/
-    ├── scripts/
-    │   ├── fix_urdf_paths.py        # URDF cleaning pipeline
-    │   └── test_mujoco_load.py      # Sanity check
-    ├── visualize_gaits.py           # Hopf CPG open-loop gait visualizer (Trot/Walk/Amble)
-    ├── envs/
-    │   └── pug_env.py               # ← TODO: Gymnasium environment
-    ├── deploy/
-    │   ├── policy_runner_gazebo.py  # ← TODO: Test in Gazebo
-    │   └── policy_runner_robot.py  # ← TODO: Deploy on real robot
-    ├── train.py                     # ← TODO: PPO training script
-    └── logs/                        # TensorBoard + saved policies
+Calf link inertia (I_zz) = 1.16×10⁻⁵ kg·m²
+kp = 25.0 N·m/rad
+ω_n = √(kp / I) = √(25 / 1.16×10⁻⁵) ≈ 1468 rad/s
+
+Timestep = 0.001 s → Nyquist = π / dt = 3141 rad/s
+Safety margin: 3141 / 1468 ≈ 2.1×  ✅
 ```
+
+Domain randomisation can safely sample `kp` up to ~90 N·m/rad before hitting the Nyquist limit.
+
+### Friction
+
+MuJoCo takes the **element-wise maximum** of contacting geoms' friction unless a `<pair>` or priority is set. Friction is therefore set explicitly on all four foot geoms:
+
+```xml
+<geom name="lf_foot" ... friction="0.8 0.02 0.01"/>
+```
+
+Sliding = 0.8, Torsional = 0.02, Rolling = 0.01 — consistent across all feet.
 
 ---
 
@@ -166,8 +161,7 @@ rospug_ws/
 
 ```bash
 # 1. Clone
-git clone <repo_url>
-cd rospug_ws
+git clone <repo_url> && cd rospug_ws
 
 # 2. Allow X11 for GUI
 xhost +local:docker
@@ -180,19 +174,39 @@ docker exec -it rospug_dev bash
 catkin_make -DCATKIN_BLACKLIST_PACKAGES="pug_peripherals"
 source devel/setup.bash
 
-# 5. Export URDF and prepare for MuJoCo
-mkdir -p pug_rl/models
-xacro src/pug_description/urdf/pug.urdf.xacro > pug_rl/models/pug_raw.urdf
-/opt/rl_venv/bin/python pug_rl/scripts/fix_urdf_paths.py
-
-# 6. Verify
-/opt/rl_venv/bin/python pug_rl/scripts/test_mujoco_load.py
-# Expected: ✅ MuJoCo load successful! — 12 joints, 12 DOFs
-
-# 7. Visualise CPG Locomotion
-export MUJOCO_GL=osmesa
-/opt/rl_venv/bin/python pug_rl/visualize_gaits.py --gait walk
+# 5. Visualise
+rl-python pug_rl/visualize_gaits.py --gait trot
 ```
+
+---
+
+## Next Steps
+
+### Step 2 — `pug_env.py` (Gymnasium Environment)
+
+| Component | Details |
+|---|---|
+| **Observation** (60-dim) | base RPY (3) + ang vel (3) + lin vel (3) + joint pos (12) + joint vel (12) + prev action (12) + cmd vel (3) + **lidar (12)** |
+| **Action** (12-dim) | Residual joint position offsets added on top of CPG output, scaled by 0.25 |
+| **Reward** | Velocity tracking + alive bonus − torque penalty − smoothness − foot slip |
+| **Termination** | height < 5 cm OR roll/pitch > 60° OR 1000 steps |
+| **Reset** | Randomised standing pose + domain randomisation (friction, mass, kp noise) |
+
+> **Note on LiDAR Processing:** The 12-ray simulated LiDAR is mounted flat (horizontal) to perfectly match the real hardware. During walking, pitching of the robot will cause rays to hit the floor. The environment does *not* artificially tilt the rays. Instead, the raw LiDAR data is passed to the neural network alongside the **IMU orientation (Roll and Pitch)**. The RL agent naturally learns sensor fusion—correlating the IMU pitch with the LiDAR returns to distinguish between walls and the floor, exactly as a real autonomous system must.
+
+### Step 3 — PPO Residual Training
+
+| Phase | Steps | Command velocity | Notes |
+|---|---|---|---|
+| Stand | 0–3M | 0 | Learn to stay upright |
+| Walk | 3–15M | 0.3 m/s | Learn basic CPG-guided locomotion |
+| Trot | 15–50M | 0.8 m/s | Add domain randomisation |
+
+### Step 4 — Sim-to-Real Transfer
+
+- Validate policy in Gazebo
+- Connect to physical robot via WiFi (`HW*`, pw: `hiwonder`)
+- Servo conversion: `servo_unit = angle_rad × (1000/π) + 500` (with per-joint sign flips from `pug_node.py:93–105`)
 
 ---
 
@@ -200,9 +214,9 @@ export MUJOCO_GL=osmesa
 
 | Resource | Purpose |
 |---|---|
-| Sutton & Barto — *Reinforcement Learning* (free) | MDP theory, value functions |
+| Wang et al. 2024 — *Drones 8, 323* | Mathematical basis for the 12-oscillator Hopf CPG network |
+| Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies (§4.4) |
 | Schulman et al. 2017 — *PPO* (arXiv:1707.06347) | Training algorithm |
-| Andrychowicz et al. 2020 — *Learning Dexterous In-Hand Manipulation* | Domain randomisation technique |
-| Wang et al. 2024 (*Drones 8, 323*) | *CPG-DDPG for Bio-Inspired Robot* — Mathematical basis for our Hopf network |
+| Andrychowicz et al. 2020 — *Learning Dexterous Manipulation* | Domain randomisation technique |
+| Sutton & Barto — *Reinforcement Learning* | MDP theory, value functions |
 | [Hiwonder ROSpug Wiki](https://wiki.hiwonder.com/projects/ROSPug/en/latest/) | Physical robot documentation |
-| `pug_node.py` lines 93–105 | Servo conversion constants for real robot deployment |

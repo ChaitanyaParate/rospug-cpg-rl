@@ -1,3 +1,5 @@
+import os
+os.environ["QT_X11_NO_MITSHM"] = "1"
 import math
 import time
 import argparse
@@ -80,7 +82,7 @@ CPG_A = np.ones(12)
 CPG_B = np.zeros(12)
 
 
-def _build_phi(beta: int):
+def _build_phi(beta: int, enable_hip: bool = False):
     """
     Construct the antisymmetric phase-coupling matrix φ (12x12).
     beta=1 (Trot), beta=2 (Amble), beta=3 (Walk).
@@ -121,6 +123,12 @@ def _build_phi(beta: int):
         phi[c, t] = np.pi/2
         adj[t, c] = 1
         adj[c, t] = 1
+        if enable_hip:
+            # Couple hip perfectly in-phase with thigh for AA turning
+            phi[h, t] = 0.0
+            phi[t, h] = 0.0
+            adj[h, t] = 1
+            adj[t, h] = 1
 
     return phi, adj
 
@@ -129,7 +137,8 @@ class CPGController:
     12-oscillator Hopf network based on Eq(1) and (2) of the Drones paper.
     x_i, y_i are the state variables. y_i is mapped to the joint angle.
     """
-    def __init__(self, beta: int):
+    def __init__(self, beta: int, enable_hip: bool = False):
+        self.enable_hip = enable_hip
         self.x = np.zeros(12)
         self.y = np.zeros(12)
         self.set_gait(beta)
@@ -144,7 +153,7 @@ class CPGController:
         
         # Precompute coupling matrices to vectorise the ODE update
         # Multiply by adj to prevent cos(0)=1 from densely coupling all unrelated joints!
-        self.phi, self.adj = _build_phi(beta)
+        self.phi, self.adj = _build_phi(beta, self.enable_hip)
         self._cos_inter = self.adj * np.cos(self.phi) * CPG_K_INTER
         self._sin_inter = self.adj * np.sin(self.phi) * CPG_K_INTER
 
@@ -236,13 +245,18 @@ def reset_robot(model, data, x: float = 0.0, y: float = 0.0):
 
 
 class GaitVisualizer:
-    def __init__(self, gait_idx: int = 0):
+    def __init__(self, gait_idx: int = 0, turn_strategy: str = "none", turn_rate: float = 0.0):
         self.gait_idx = gait_idx
+        self.turn_strategy = turn_strategy
+        self.turn_rate = max(-1.0, min(1.0, turn_rate))
         self.gait = GAITS[self.gait_idx]
-        self.cpg = CPGController(beta=self.gait['beta'])
+        
+        enable_hip = (self.turn_strategy == 'aa' and self.turn_rate != 0.0)
+        self.cpg = CPGController(beta=self.gait['beta'], enable_hip=enable_hip)
         
         self.state = "SETTLING"
         self.state_time = 0.0
+        self.turn_elapsed = 0.0  # seconds since CPG started, used for ramp-in
 
     def next_gait(self):
         self.gait_idx = (self.gait_idx + 1) % len(GAITS)
@@ -266,6 +280,10 @@ class GaitVisualizer:
         print(f"  {self.gait['description']}")
         print(f"  β={self.gait['beta']}  T={self.gait['period']:.2f}s  ω={self.cpg.omega[0]:.2f} rad/s")
         print(f"  CPG: α={CPG_ALPHA}  A_thigh={CPG_A[1]:.2f}  A_calf={CPG_A[2]:.2f}")
+        
+        if self.turn_strategy != "none" and self.turn_rate != 0.0:
+            print(f"  TURNING: {self.turn_strategy.upper()} strategy, rate={self.turn_rate:+.2f}")
+            
         print("  Running indefinitely (Ctrl+C to quit)")
         print("═" * 62)
 
@@ -281,6 +299,9 @@ class GaitVisualizer:
             return np.zeros(model.nu)
 
         elif self.state == "RUNNING":
+            self.turn_elapsed += DT
+            # Ramp turn command in over 2 seconds to avoid sudden destabilisation
+            turn_scale = min(1.0, self.turn_elapsed / 2.0)
             theta = self.cpg.step(DT)
 
             ctrl = np.zeros(model.nu)
@@ -288,10 +309,32 @@ class GaitVisualizer:
                 hs = HIP_SIGN[leg]
                 ts = THIGH_SIGN[leg]
                 cs = CALF_SIGN[leg]
+                
+                curr_hip_amp = HIP_AMP
+                curr_thigh_amp = THIGH_AMP
+                
+                # Apply turning strategies
+                if self.turn_strategy == 'aa' and self.turn_rate != 0.0:
+                    # Oncilla AA-amp: fore legs splay opposite to hind legs
+                    # λ=+1 → LF/RF splay outward; λ=-1 → LB/RB splay inward
+                    # Max safe hip cmd for 10s stability = 0.15 rad (~8.5° lateral splay)
+                    AA_MAX = 0.15  # rad — safe upper bound
+                    lam = 1.0 if leg in ['lf', 'rf'] else -1.0
+                    # Invert turn_rate so that positive means LEFT turn (matching ASL)
+                    curr_hip_amp = -lam * self.turn_rate * AA_MAX * turn_scale
+                    
+                elif self.turn_strategy == 'asl' and self.turn_rate != 0.0:
+                    # Scale inside-leg stride down; clamp so it never goes below 30% of full stride
+                    reduction = min(0.7, abs(self.turn_rate)) * turn_scale
+                    if self.turn_rate > 0 and leg in ['lf', 'lb']:  # turn left → shorten left
+                        curr_thigh_amp *= (1.0 - reduction)
+                    elif self.turn_rate < 0 and leg in ['rf', 'rb']:  # turn right → shorten right
+                        curr_thigh_amp *= (1.0 - reduction)
+
                 # Hip: lateral balance shift
-                ctrl[i_hip]   = hs * (HIP_AMP * theta[i_hip])
+                ctrl[i_hip]   = hs * (curr_hip_amp * theta[i_hip])
                 # Thigh: fore-aft swing
-                ctrl[i_thigh] = ts * (THIGH_AMP * theta[i_thigh])
+                ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh])
                 # Calf: knee flexion (rectified with stance offset for 60% stance duty cycle)
                 # Max lift will be CALF_AMP - CALF_STANCE_OFFSET = 0.50 - 0.15 = 0.35 rad
                 ctrl[i_calf]  = cs * max(0.0, CALF_AMP * theta[i_calf] - CALF_STANCE_OFFSET)
@@ -305,6 +348,10 @@ def main():
     parser = argparse.ArgumentParser(description="Visualize Hopf CPG gaits for ROSpug")
     parser.add_argument("--gait", type=str, choices=["trot", "amble", "walk", "all"], 
                         default="walk", help="Gait to visualize")
+    parser.add_argument("--turn-strategy", type=str, choices=["none", "asl", "aa"], 
+                        default="none", help="Turning strategy to test")
+    parser.add_argument("--turn-rate", type=float, default=0.0, 
+                        help="Turn rate from -1.0 (right) to 1.0 (left)")
     args = parser.parse_args()
 
     print(f"Loading: {MODEL_PATH}")
@@ -322,7 +369,7 @@ def main():
     if args.gait != "all":
         gait_idx = next(i for i, g in enumerate(GAITS) if g['name'].lower() == args.gait)
     
-    viz = GaitVisualizer(gait_idx=gait_idx)
+    viz = GaitVisualizer(gait_idx=gait_idx, turn_strategy=args.turn_strategy, turn_rate=args.turn_rate)
     reset_robot(model, data)
     viz.print_gait_info()
 
@@ -358,9 +405,9 @@ def main():
                 viewer.sync()
                 last_render = time.time()
 
-            # Accurate sub-millisecond pacing (time.sleep is quantized to ~2ms on Linux)
+            # Accurate sub-millisecond pacing without starving X11/Render threads
             while time.time() - step_start < DT:
-                pass
+                time.sleep(0)
                 
     except KeyboardInterrupt:
         pass

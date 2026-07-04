@@ -47,6 +47,20 @@
       <geom pos="0 0 0.10947"               quat="1 0 0 0" type="mesh" mesh="base_link"/>
       <geom pos="0.0985053 3.11681e-05 0.204878" quat="1 0 0 0" type="mesh" mesh="lidy_Link"/>
 
+      <!-- ── Simulated LiDAR sites (12 rays at 30° increments) ── -->
+      <site name="lidar_ray_0"  pos="0.0985 0.0 0.2049" zaxis="1.000 0.000 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+      <site name="lidar_ray_1"  pos="0.0985 0.0 0.2049" zaxis="0.866 0.500 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+      <site name="lidar_ray_2"  pos="0.0985 0.0 0.2049" zaxis="0.500 0.866 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+      <site name="lidar_ray_3"  pos="0.0985 0.0 0.2049" zaxis="0.000 1.000 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+      <site name="lidar_ray_4"  pos="0.0985 0.0 0.2049" zaxis="-0.500 0.866 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+      <site name="lidar_ray_5"  pos="0.0985 0.0 0.2049" zaxis="-0.866 0.500 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+      <site name="lidar_ray_6"  pos="0.0985 0.0 0.2049" zaxis="-1.000 0.000 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+      <site name="lidar_ray_7"  pos="0.0985 0.0 0.2049" zaxis="-0.866 -0.500 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+      <site name="lidar_ray_8"  pos="0.0985 0.0 0.2049" zaxis="-0.500 -0.866 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+      <site name="lidar_ray_9"  pos="0.0985 0.0 0.2049" zaxis="0.000 -1.000 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+      <site name="lidar_ray_10" pos="0.0985 0.0 0.2049" zaxis="0.500 -0.866 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+      <site name="lidar_ray_11" pos="0.0985 0.0 0.2049" zaxis="0.866 -0.500 0" type="sphere" size="0.005" rgba="1 0 0 0"/>
+
       <!-- ── Left-Front leg ─────────────────────────────────────── -->
       <body name="joint_Link_2" pos="0.078609 0.024279 0.129021" quat="0.500934 0.495947 0.504072 0.499012">
         <inertial pos="0.015286 0.00256703 0.0105251" quat="0.755002 -0.0367957 0.00225547 0.654686"
@@ -132,6 +146,25 @@
       </body>
 
     </body><!-- /base_link -->
+      <!-- Warehouse Obstacles -->
+    <geom name="wall_north" type="box" size="15.0 0.1 1.0" pos="0 12 0.45" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="wall_south" type="box" size="15.0 0.1 1.0" pos="0 -12 0.45" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="wall_east" type="box" size="0.1 12.0 1.0" pos="15 0 0.45" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="wall_west" type="box" size="0.1 12.0 1.0" pos="-15 0 0.45" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="mid_wall_left" type="box" size="6.5 0.1 1.0" pos="-8.5 0 0.45" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="mid_wall_right" type="box" size="6.5 0.1 1.0" pos="8.5 0 0.45" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="mid_vertical_top" type="box" size="0.1 2.0 1.0" pos="0 10 0.45" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="mid_vertical_upper" type="box" size="0.1 2.5 1.0" pos="0 3.5 0.45" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="mid_vertical_lower" type="box" size="0.1 2.5 1.0" pos="0 -3.5 0.45" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="mid_vertical_bottom" type="box" size="0.1 2.0 1.0" pos="0 -10 0.45" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="blocker_tl" type="box" size="2.5 0.1 0.75" pos="-7 5.5 0.2" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="blocker_tr" type="box" size="2.5 0.1 0.75" pos="7 8.8 0.2" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="blocker_bl" type="box" size="2.5 0.1 0.75" pos="-7 -8.8 0.2" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="blocker_br" type="box" size="2.5 0.1 0.75" pos="7 -5.5 0.2" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="shelf_red" type="box" size="1.0 0.5 0.5" pos="-10 8 -0.05" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="shelf_blue" type="box" size="1.0 0.5 0.5" pos="10 8 -0.05" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="shelf_green" type="box" size="1.0 0.5 0.5" pos="-10 -8 -0.05" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
+    <geom name="shelf_yellow" type="box" size="1.0 0.5 0.5" pos="10 -8 -0.05" euler="0 0 0" rgba="0.4 0.5 0.6 1" contype="1" conaffinity="1"/>
   </worldbody>
 
   <actuator>
@@ -148,5 +181,20 @@
     <position name="rb_thigh_act"  joint="rb_thigh"  kp="25.0" ctrlrange="-1.20 1.20" forcerange="-2.9 2.9"/>
     <position name="rb_calf_act"   joint="rb_calf"   kp="25.0" ctrlrange="-1.50 1.50" forcerange="-2.9 2.9"/>
   </actuator>
+
+  <sensor>
+    <rangefinder site="lidar_ray_0"  name="lidar_0" />
+    <rangefinder site="lidar_ray_1"  name="lidar_1" />
+    <rangefinder site="lidar_ray_2"  name="lidar_2" />
+    <rangefinder site="lidar_ray_3"  name="lidar_3" />
+    <rangefinder site="lidar_ray_4"  name="lidar_4" />
+    <rangefinder site="lidar_ray_5"  name="lidar_5" />
+    <rangefinder site="lidar_ray_6"  name="lidar_6" />
+    <rangefinder site="lidar_ray_7"  name="lidar_7" />
+    <rangefinder site="lidar_ray_8"  name="lidar_8" />
+    <rangefinder site="lidar_ray_9"  name="lidar_9" />
+    <rangefinder site="lidar_ray_10" name="lidar_10" />
+    <rangefinder site="lidar_ray_11" name="lidar_11" />
+  </sensor>
 
 </mujoco>
