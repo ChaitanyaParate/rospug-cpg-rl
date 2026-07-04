@@ -49,7 +49,7 @@ Forward direction is **+X**. Oscillator indices match joint indices.
 
 ### Architecture
 
-A **12-oscillator Hopf network** based on Wang et al. 2024 (*Drones 8, 323*).
+Coupled Hopf oscillator concept adapted from Su et al. 2024 (*Drones 8, 323*).
 
 Each oscillator `i` follows:
 
@@ -214,7 +214,7 @@ rl-python pug_rl/visualize_gaits.py --gait trot
 
 | Resource | Purpose |
 |---|---|
-| Wang et al. 2024 — *Drones 8, 323* | Mathematical basis for the 12-oscillator Hopf CPG network |
+| Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept adapted for 12-oscillator quadruped leg-phase network |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies (§4.4) |
 | Schulman et al. 2017 — *PPO* (arXiv:1707.06347) | Training algorithm |
 | Andrychowicz et al. 2020 — *Learning Dexterous Manipulation* | Domain randomisation technique |
