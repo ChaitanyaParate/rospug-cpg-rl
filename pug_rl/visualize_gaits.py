@@ -17,7 +17,8 @@ DT         = 1.0 / CTRL_RATE
 # Verified: at all joints=0, feet are at z=0.349 when body is at z=0.35.
 SPAWN_HEIGHT = 0.016         # m — just enough clearance for feet to settle
 FALL_HEIGHT  = -0.005        # m — body below ground = truly fallen
-FALL_ANGLE   = math.radians(60)
+FALL_PITCH   = math.radians(25)
+FALL_ROLL    = math.radians(20)
 
 # Joint index mapping [Hip, Thigh, Calf]
 IDX = {
@@ -271,8 +272,8 @@ class GaitVisualizer:
         roll  = math.atan2(2*(qw*qx + qy*qz), 1 - 2*(qx*qx + qy*qy))
         pitch = math.asin(max(-1.0, min(1.0, 2*(qw*qy - qz*qx))))
         return (base_z < FALL_HEIGHT or
-                abs(roll) > FALL_ANGLE or
-                abs(pitch) > FALL_ANGLE)
+                abs(roll) > FALL_ROLL or
+                abs(pitch) > FALL_PITCH)
 
     def print_gait_info(self):
         print("\n" + "═" * 62)
@@ -426,7 +427,9 @@ def main():
                 if len(data.sensordata) >= 25:
                     accel = data.sensordata[0:3]
                     gyro = data.sensordata[3:6]
-                    lidar = data.sensordata[13:25]
+                    lidar = data.sensordata[13:25].copy()
+                    lidar[lidar == -1.0] = 13.4
+                    lidar = np.clip(lidar, 0.1, 13.4)
                     lidar_str = " ".join([f"{v:.1f}" for v in lidar])
                     print(f"  [Sensors] Accel: [{accel[0]:.2f} {accel[1]:.2f} {accel[2]:.2f}] "
                           f"| Gyro: [{gyro[0]:.2f} {gyro[1]:.2f} {gyro[2]:.2f}] "

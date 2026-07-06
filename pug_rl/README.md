@@ -202,10 +202,10 @@ rl-python pug_rl/visualize_gaits.py --gait trot
 | **Observation** (60-dim) | base RPY (3) + ang vel (3) + lin vel (3) + joint pos (12) + joint vel (12) + prev action (12) + cmd vel (3) + **lidar (12)** |
 | **Action** (12-dim) | Residual joint position offsets added on top of CPG output, scaled by 0.25 |
 | **Reward** | Velocity tracking + alive bonus − torque penalty − smoothness − foot slip |
-| **Termination** | height < 5 cm OR roll/pitch > 60° OR 1000 steps |
+| **Termination** | height < 5 cm OR pitch > 25° OR roll > 20° OR 1000 steps |
 | **Reset** | Randomised standing pose + domain randomisation (friction, mass, kp noise) |
 
-> **Note on LiDAR Processing:** The 12-ray simulated LiDAR is mounted flat (horizontal) to perfectly match the real hardware. During walking, pitching of the robot will cause rays to hit the floor. The environment does *not* artificially tilt the rays. Instead, the raw LiDAR data is passed to the neural network alongside the **IMU orientation (Roll and Pitch)**. The RL agent naturally learns sensor fusion—correlating the IMU pitch with the LiDAR returns to distinguish between walls and the floor, exactly as a real autonomous system must.
+> **Note on LiDAR Processing:** The robot is equipped with the MS200 pulsed TOF Lidar. The 12-ray simulated LiDAR is mounted flat (horizontal) to perfectly match the real hardware. During walking, pitching of the robot will cause rays to hit the floor. The environment does *not* artificially tilt the rays. Instead, the raw LiDAR data (clipped to the MS200's physical bounds: min 0.1m, max 13.4m) is passed to the neural network alongside the **IMU orientation (Roll and Pitch)**. The RL agent naturally learns sensor fusion—correlating the IMU pitch with the LiDAR returns to distinguish between walls and the floor, exactly as a real autonomous system must.
 
 ### Step 3 — PPO Residual Training
 

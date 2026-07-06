@@ -62,6 +62,7 @@ rospug_ws/
 |---|---|
 | Robot | Hiwonder ROSpug (12-DOF quadruped) |
 | Onboard compute | Jetson Nano, Ubuntu 18.04, ROS Melodic |
+| Perception | MS200 pulsed TOF Lidar (13.4m max range, 0.1m min, 7-15Hz) |
 | Dev machine | Acer Predator PT315-52, GTX 1650 Ti |
 
 ---

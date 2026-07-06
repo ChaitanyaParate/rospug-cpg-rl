@@ -194,18 +194,18 @@
     <framelinvel objtype="site" objname="imu_site" name="imu_vel"/>
     
     <!-- LiDAR -->
-    <rangefinder site="lidar_ray_0"  name="lidar_0" />
-    <rangefinder site="lidar_ray_1"  name="lidar_1" />
-    <rangefinder site="lidar_ray_2"  name="lidar_2" />
-    <rangefinder site="lidar_ray_3"  name="lidar_3" />
-    <rangefinder site="lidar_ray_4"  name="lidar_4" />
-    <rangefinder site="lidar_ray_5"  name="lidar_5" />
-    <rangefinder site="lidar_ray_6"  name="lidar_6" />
-    <rangefinder site="lidar_ray_7"  name="lidar_7" />
-    <rangefinder site="lidar_ray_8"  name="lidar_8" />
-    <rangefinder site="lidar_ray_9"  name="lidar_9" />
-    <rangefinder site="lidar_ray_10" name="lidar_10" />
-    <rangefinder site="lidar_ray_11" name="lidar_11" />
+    <rangefinder site="lidar_ray_0"  name="lidar_0" cutoff="13.4" />
+    <rangefinder site="lidar_ray_1"  name="lidar_1" cutoff="13.4" />
+    <rangefinder site="lidar_ray_2"  name="lidar_2" cutoff="13.4" />
+    <rangefinder site="lidar_ray_3"  name="lidar_3" cutoff="13.4" />
+    <rangefinder site="lidar_ray_4"  name="lidar_4" cutoff="13.4" />
+    <rangefinder site="lidar_ray_5"  name="lidar_5" cutoff="13.4" />
+    <rangefinder site="lidar_ray_6"  name="lidar_6" cutoff="13.4" />
+    <rangefinder site="lidar_ray_7"  name="lidar_7" cutoff="13.4" />
+    <rangefinder site="lidar_ray_8"  name="lidar_8" cutoff="13.4" />
+    <rangefinder site="lidar_ray_9"  name="lidar_9" cutoff="13.4" />
+    <rangefinder site="lidar_ray_10" name="lidar_10" cutoff="13.4" />
+    <rangefinder site="lidar_ray_11" name="lidar_11" cutoff="13.4" />
   </sensor>
 
 </mujoco>
