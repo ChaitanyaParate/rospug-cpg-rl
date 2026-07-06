@@ -142,6 +142,7 @@ class CPGController:
         self.x = np.zeros(12)
         self.y = np.zeros(12)
         self.set_gait(beta)
+        self._init_state(beta)
 
     def set_gait(self, beta: int):
         self.beta = beta
@@ -168,8 +169,7 @@ class CPGController:
 
         np.fill_diagonal(self._cos_inter, 0.0)   # no self-coupling
         np.fill_diagonal(self._sin_inter, 0.0)
-
-        self._init_state(beta)
+        # Removed self._init_state(beta) here to allow the ODE to smoothly transition!
 
     def _init_state(self, beta: int):
         """
@@ -262,7 +262,7 @@ class GaitVisualizer:
         self.gait_idx = (self.gait_idx + 1) % len(GAITS)
         self.gait = GAITS[self.gait_idx]
         self.cpg.set_gait(beta=self.gait['beta'])
-        self.state = "SETTLING"
+        # Do not reset to SETTLING. Stay in RUNNING so the CPG smoothly interpolates.
         self.state_time = 0.0
 
     def needs_reset(self, data) -> bool:
@@ -412,7 +412,7 @@ def main():
                 viz.state = "SETTLING"
                 viz.state_time = 0.0
 
-            if args.gait == "all" and viz.state == "RUNNING" and viz.state_time > 8.0:
+            if args.gait == "all" and viz.state == "RUNNING" and viz.state_time > 4.0:
                 viz.next_gait()
                 viz.print_gait_info()
 
@@ -420,6 +420,18 @@ def main():
             if time.time() - last_render >= 1.0 / 60.0:
                 viewer.sync()
                 last_render = time.time()
+                
+            # Print sensor data every 1 second
+            if time.time() - last_print >= 1.0:
+                if len(data.sensordata) >= 25:
+                    accel = data.sensordata[0:3]
+                    gyro = data.sensordata[3:6]
+                    lidar = data.sensordata[13:25]
+                    lidar_str = " ".join([f"{v:.1f}" for v in lidar])
+                    print(f"  [Sensors] Accel: [{accel[0]:.2f} {accel[1]:.2f} {accel[2]:.2f}] "
+                          f"| Gyro: [{gyro[0]:.2f} {gyro[1]:.2f} {gyro[2]:.2f}] "
+                          f"| LiDAR (12): [{lidar_str}]")
+                last_print = time.time()
 
             # Accurate sub-millisecond pacing without starving X11/Render threads
             while time.time() - step_start < DT:
