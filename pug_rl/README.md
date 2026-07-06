@@ -120,12 +120,25 @@ A_l,inside *= (1.0 − min(0.7, |Δψ|) · ramp(t))
 - **Best for**: sharp turns, uneven terrain (no lateral foot movement)
 - **Trade-off**: higher forward speed loss than AA
 
+### Strategy 3: Tank (Skid-Steer Spin)
+
+Inverts the stride direction of the inside legs so they walk backward, while adding AA hip splay to allow the feet to step in an arc (preventing lateral friction binding). This produces true on-the-spot rotation with zero forward velocity.
+
+```
+A_thigh,inside *= (1.0 − 2.0 · |Δψ| · ramp(t))
+A_hip = -λ · Δψ_yaw,des · AA_MAX · ramp(t)
+```
+
+- **Turning radius**: 0 (spins perfectly in place)
+- **Headless result** (10 s, `--turn-rate 1.0`): **+105.8° yaw**, **-0.013m X displacement**, 0 resets
+- **Best for**: turning in tight spaces (e.g., inside the warehouse maze)
+
 ### Usage
 
 ```bash
-rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy aa  --turn-rate  1.0   # left
-rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy aa  --turn-rate -1.0   # right
-rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy asl --turn-rate  1.0   # sharp left
+rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy aa   --turn-rate  1.0   # left
+rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy asl  --turn-rate -1.0   # right
+rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy tank --turn-rate  1.0   # spin in place left
 ```
 
 ---

@@ -25,10 +25,11 @@ rl-python pug_rl/visualize_gaits.py --gait walk
 # Visualise with turning
 rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy aa --turn-rate 1.0
 rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy asl --turn-rate -0.5
+rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy tank --turn-rate 1.0
 ```
 
 Available `--gait` options: `trot`, `amble`, `walk`, `all`  
-Available `--turn-strategy` options: `none`, `aa`, `asl`  
+Available `--turn-strategy` options: `none`, `aa`, `asl`, `tank`  
 `--turn-rate`: `-1.0` (right) → `0.0` (straight) → `+1.0` (left)
 
 ---
@@ -73,7 +74,7 @@ rospug_ws/
 | URDF → MuJoCo pipeline | ✅ Done |
 | Physics sanity (kp, damping, torque limits) | ✅ Done |
 | Hopf CPG open-loop gait (Trot / Amble / Walk) | ✅ Done |
-| Turning manoeuvres (AA-amp & ASL strategies) | ✅ Done |
+| Turning manoeuvres (AA-amp, ASL, & Tank spin) | ✅ Done |
 | Gymnasium `pug_env.py` | 🔲 Next |
 | PPO residual policy training | 🔲 Planned |
 | Sim-to-real transfer | 🔲 Planned |

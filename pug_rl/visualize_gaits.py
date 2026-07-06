@@ -330,6 +330,22 @@ class GaitVisualizer:
                         curr_thigh_amp *= (1.0 - reduction)
                     elif self.turn_rate < 0 and leg in ['rf', 'rb']:  # turn right → shorten right
                         curr_thigh_amp *= (1.0 - reduction)
+                        
+                elif self.turn_strategy == 'tank' and self.turn_rate != 0.0:
+                    # Tank / Skid-steer turn: invert the stride of the inside legs to spin in place
+                    # Because reversing the stride flips the hip-phase relationship, we invert the rate to keep +1.0 = left
+                    tank_rate = -self.turn_rate
+                    
+                    if tank_rate > 0 and leg in ['lf', 'lb']:  # turn left → reverse left
+                        curr_thigh_amp *= (1.0 - 2.0 * tank_rate * turn_scale)
+                    elif tank_rate < 0 and leg in ['rf', 'rb']:  # turn right → reverse right
+                        curr_thigh_amp *= (1.0 - 2.0 * abs(tank_rate) * turn_scale)
+                        
+                    # Pure skid-steer binds up the legs due to lateral friction. 
+                    # We must also apply AA-style hip splay so the legs step in an arc!
+                    AA_MAX = 0.15
+                    lam = 1.0 if leg in ['lf', 'rf'] else -1.0
+                    curr_hip_amp = -lam * tank_rate * AA_MAX * turn_scale
 
                 # Hip: lateral balance shift
                 ctrl[i_hip]   = hs * (curr_hip_amp * theta[i_hip])
@@ -348,7 +364,7 @@ def main():
     parser = argparse.ArgumentParser(description="Visualize Hopf CPG gaits for ROSpug")
     parser.add_argument("--gait", type=str, choices=["trot", "amble", "walk", "all"], 
                         default="walk", help="Gait to visualize")
-    parser.add_argument("--turn-strategy", type=str, choices=["none", "asl", "aa"], 
+    parser.add_argument("--turn-strategy", type=str, choices=["none", "asl", "aa", "tank"], 
                         default="none", help="Turning strategy to test")
     parser.add_argument("--turn-rate", type=float, default=0.0, 
                         help="Turn rate from -1.0 (right) to 1.0 (left)")
