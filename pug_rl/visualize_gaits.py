@@ -427,10 +427,32 @@ def main():
                 if len(data.sensordata) >= 25:
                     accel = data.sensordata[0:3]
                     gyro = data.sensordata[3:6]
-                    lidar = data.sensordata[13:25].copy()
-                    lidar[lidar == -1.0] = 13.4
-                    lidar = np.clip(lidar, 0.1, 13.4)
-                    lidar_str = " ".join([f"{v:.1f}" for v in lidar])
+                    
+                    # 5. Read LiDAR data (12 rays) and simulate ROS Driver Filters
+                    lidar_data = data.sensordata[13:25].copy()
+                    
+                    for i in range(12):
+                        # AngularBoundsFilterInPlace: Mask out the rear 130 degrees (Rays 4, 5, 6, 7, 8)
+                        # This perfectly mimics the 2.0 to 4.28 rad blind spot in laser_filter.yaml
+                        if 4 <= i <= 8:
+                            lidar_data[i] = 12.0 # Will be mapped to max range below
+                            continue
+                            
+                        # Simulate the physical <3m accuracy hole
+                        # If the object is close (< 3.0m), the MS200 has unspecified variance.
+                        # We inject distance-dependent noise: the closer it is, the noisier it gets.
+                        if 0 < lidar_data[i] < 3.0:
+                            # Noise scales inversely with distance (closer = more noise)
+                            # Max noise std dev of 0.15m at 0.2m distance, tapering to 0.0m at 3.0m
+                            noise_std = max(0.0, 0.15 * (1.0 - (lidar_data[i] / 3.0)))
+                            lidar_data[i] += np.random.normal(0, noise_std)
+
+                        # LaserScanRangeFilter: The ROS driver hard clips bounds to [0.2, 12.0]
+                        if lidar_data[i] < 0.2:
+                            lidar_data[i] = 12.0 # In RL, '0' or 'out of range' is mapped to max safe distance
+                        elif lidar_data[i] > 12.0:
+                            lidar_data[i] = 12.0
+                    lidar_str = " ".join([f"{v:.1f}" for v in lidar_data])
                     print(f"  [Sensors] Accel: [{accel[0]:.2f} {accel[1]:.2f} {accel[2]:.2f}] "
                           f"| Gyro: [{gyro[0]:.2f} {gyro[1]:.2f} {gyro[2]:.2f}] "
                           f"| LiDAR (12): [{lidar_str}]")
