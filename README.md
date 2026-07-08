@@ -41,6 +41,9 @@ Available `--gait` options: `trot`, `amble`, `walk`, `all`
 Available `--turn-strategy` options: `none`, `aa`, `asl`, `tank`  
 `--turn-rate`: `-1.0` (right) → `0.0` (straight) → `+1.0` (left)
 
+IMU stabilisation is active by default (`k_pitch=1.5`, `k_roll=-0.4`).  
+Override with `--k-pitch <val>` and `--k-roll <val>`.
+
 ---
 
 ## Quick Start — Deployment / ROS Container
@@ -76,10 +79,9 @@ rospug_ws/
 └── pug_rl/                          # RL sub-project (see pug_rl/README.md)
     ├── models/
     │   └── pug_scene.xml            # MuJoCo scene — single source of truth for physics
-    ├── visualize_gaits.py           # Hopf CPG visualiser (Trot / Amble / Walk + turning)
-    ├── pug_env.py                   # Gymnasium environment
+    ├── visualize_gaits.py           # Hopf CPG visualiser + closed-loop IMU stabilisation
+    ├── pug_env.py                   # Gymnasium environment (in progress)
     ├── scripts/                     # Utility and diagnostic scripts
-    ├── envs/
     └── README.md                    # Detailed technical documentation
 ```
 
@@ -106,7 +108,9 @@ rospug_ws/
 | URDF → MuJoCo pipeline | ✅ Done |
 | Physics sanity (kp, damping, torque limits) | ✅ Done |
 | Hopf CPG open-loop gait (Trot / Amble / Walk) | ✅ Done |
-| Turning manoeuvres (AA-amp, ASL, & Tank spin) | ✅ Done |
+| Turning manoeuvres (AA-amp, ASL, Tank spin) | ✅ Done |
+| Closed-loop IMU roll/pitch stabilisation | ✅ Done |
+| RL action space design + experimental validation | 🔲 In Progress |
 | Training / deployment container split | ✅ Done |
 | Gymnasium `pug_env.py` | 🔲 In Progress |
 | PPO residual policy training | 🔲 Planned |
