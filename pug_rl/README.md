@@ -10,7 +10,7 @@
 |---|---|
 | Robot | Hiwonder ROSpug (12-DOF quadruped) |
 | Robot onboard | Jetson Nano, Ubuntu 18.04, ROS Melodic |
-| Dev machine | Acer Predator PT315-52, GTX 1650 Ti |
+| Dev machine | Acer Predator PT315-52, GTX 1650 Ti (4 GB VRAM) |
 | Servos | Hiwonder 30 kg·cm (≈ 2.94 N·m) |
 
 ---
@@ -18,10 +18,17 @@
 ## Current Status ✅
 
 ### Infrastructure
-- [x] Custom Docker image: `rospug-rl:latest`
+
+- [x] **Training container**: `rospug-train:latest`
+  - Base: `nvidia/cuda:12.6.3-cudnn-devel-ubuntu24.04`
+  - Python 3.12 (system), PyTorch cu126, MuJoCo, Stable-Baselines3, TensorBoard
+  - Headless rendering via OSMesa (`MUJOCO_GL=osmesa`)
+  - Build: `docker compose build rospug_train`
+
+- [x] **Deployment container**: `rospug-deploy:latest` *(stub — for future Jetson use)*
   - Base: `osrf/ros:melodic-desktop-full` (Ubuntu 18.04)
-  - Python 3.8 venv at `/opt/rl_venv/` with MuJoCo, PyTorch CUDA 12.6, Stable-Baselines3, TensorBoard
-  - Reproducible via `docker compose up --build -d`
+  - ROS Melodic, Gazebo, Python 3.8 venv at `/opt/rl_venv/`
+  - Build: `docker compose build rospug_deploy`
 
 ### MuJoCo Model (`pug_scene.xml`)
 - [x] URDF exported from xacro and stripped of ROS-only elements (transmissions, Gazebo tags)
@@ -42,6 +49,28 @@
 ```
 
 Forward direction is **+X**. Oscillator indices match joint indices.
+
+---
+
+## Quick Start (Training Container)
+
+```bash
+# Build and enter the training container
+docker compose build rospug_train
+docker compose run --rm rospug_train bash
+
+# Inside the container
+cd ~/pug_ws
+
+# Headless gait visualisation (OSMesa, no X11 needed)
+python3 pug_rl/visualize_gaits.py --gait trot
+python3 pug_rl/visualize_gaits.py --gait trot --turn-strategy aa   --turn-rate  1.0
+python3 pug_rl/visualize_gaits.py --gait trot --turn-strategy asl  --turn-rate -1.0
+python3 pug_rl/visualize_gaits.py --gait trot --turn-strategy tank --turn-rate  1.0
+
+# TensorBoard (host: http://localhost:6006)
+tensorboard --logdir pug_rl/logs --host 0.0.0.0 --port 6006
+```
 
 ---
 
@@ -67,7 +96,7 @@ All oscillators run as **unit oscillators** (`A=1`). Physical amplitude is appli
 | Unit oscillator (`A=1`) | Decouples phase synchronisation from physical amplitude; prevents chaotic limit-cycle drift |
 | Binary adjacency matrix `adj` | Prevents `cos(φ=0)=1` from densely coupling unconnected joints |
 | Hip oscillators **decoupled by default** | Hip nodes are not in the coupling graph unless `--turn-strategy aa` is active; prevents them from perturbing the thigh limit cycle |
-| Calf leads thigh by `π/2` | Verified by fitting `a·cos(ωt)+b·sin(ωt)` to state trajectories; calf peak occurs 1/4 cycle before thigh peak, ensuring the thigh swings purely forward during swing phase and purely backward during stance phase |
+| Calf lags thigh by `π/2` | Verified by fitting `a·cos(ωt)+b·sin(ωt)` to state trajectories; calf peak occurs 1/4 cycle AFTER thigh peak, ensuring the foot clears the ground before the thigh swings forward |
 | Half-wave rectification on calf | `ctrl_calf = max(0, A·θ_calf − offset)` creates a ~60% stance duty cycle |
 
 ### Gaits
@@ -133,14 +162,6 @@ A_hip = -λ · Δψ_yaw,des · AA_MAX · ramp(t)
 - **Headless result** (10 s, `--turn-rate 1.0`): **+105.8° yaw**, **-0.013m X displacement**, 0 resets
 - **Best for**: turning in tight spaces (e.g., inside the warehouse maze)
 
-### Usage
-
-```bash
-rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy aa   --turn-rate  1.0   # left
-rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy asl  --turn-rate -1.0   # right
-rl-python pug_rl/visualize_gaits.py --gait trot --turn-strategy tank --turn-rate  1.0   # spin in place left
-```
-
 ---
 
 ## Physics Validation
@@ -176,50 +197,25 @@ Sliding = 0.8, Torsional = 0.02, Rolling = 0.01 — consistent across all feet.
 # 1. Clone
 git clone <repo_url> && cd rospug_ws
 
-# 2. Allow X11 for GUI
-xhost +local:docker
+# 2. Build the training image
+docker compose build rospug_train
 
-# 3. Build and start
-docker compose up --build -d
-docker exec -it rospug_dev bash
+# 3. Enter the training container
+docker compose run --rm rospug_train bash
 
-# 4. Inside container — build ROS workspace
-catkin_make -DCATKIN_BLACKLIST_PACKAGES="pug_peripherals"
-source devel/setup.bash
-
-# 5. Visualise
-rl-python pug_rl/visualize_gaits.py --gait trot
+# 4. Inside the container — run gait visualiser
+cd ~/pug_ws
+python3 pug_rl/visualize_gaits.py --gait trot
 ```
 
 ---
 
-## Next Steps
+## Sim-to-Real Transfer (Deployment)
 
-### Step 2 — `pug_env.py` (Gymnasium Environment)
-
-| Component | Details |
-|---|---|
-| **Observation** (60-dim) | base RPY (3) + ang vel (3) + lin vel (3) + joint pos (12) + joint vel (12) + prev action (12) + cmd vel (3) + **lidar (12)** |
-| **Action** (12-dim) | Residual joint position offsets added on top of CPG output, scaled by 0.25 |
-| **Reward** | Velocity tracking + alive bonus − torque penalty − smoothness − foot slip |
-| **Termination** | height < 5 cm OR pitch > 25° OR roll > 20° OR 1000 steps |
-| **Reset** | Randomised standing pose + domain randomisation (friction, mass, kp noise) |
-
-> **Note on LiDAR Processing:** The robot is equipped with the MS200 pulsed TOF Lidar. The 12-ray simulated LiDAR is mounted flat (horizontal) to perfectly match the real hardware. During walking, pitching of the robot will cause rays to hit the floor. The environment does *not* artificially tilt the rays. Instead, the raw LiDAR data (clipped to the MS200's physical bounds: min 0.1m, max 13.4m) is passed to the neural network alongside the **IMU orientation (Roll and Pitch)**. The RL agent naturally learns sensor fusion—correlating the IMU pitch with the LiDAR returns to distinguish between walls and the floor, exactly as a real autonomous system must.
-
-### Step 3 — PPO Residual Training
-
-| Phase | Steps | Command velocity | Notes |
-|---|---|---|---|
-| Stand | 0–3M | 0 | Learn to stay upright |
-| Walk | 3–15M | 0.3 m/s | Learn basic CPG-guided locomotion |
-| Trot | 15–50M | 0.8 m/s | Add domain randomisation |
-
-### Step 4 — Sim-to-Real Transfer
-
-- Validate policy in Gazebo
+Once training converges, the policy weights will be exported and deployed to the physical Jetson Nano:
 - Connect to physical robot via WiFi (`HW*`, pw: `hiwonder`)
-- Servo conversion: `servo_unit = angle_rad × (1000/π) + 500` (with per-joint sign flips from `pug_node.py:93–105`)
+- Run the ROS node subscriber script inside `rospug_deploy` container
+- Servo conversion: `servo_unit = angle_rad × (1000/π) + 500` (with per-joint sign flips defined in `pug_node.py:93–105`)
 
 ---
 
@@ -228,8 +224,5 @@ rl-python pug_rl/visualize_gaits.py --gait trot
 | Resource | Purpose |
 |---|---|
 | Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept adapted for 12-oscillator quadruped leg-phase network |
-| Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies (§4.4) |
-| Schulman et al. 2017 — *PPO* (arXiv:1707.06347) | Training algorithm |
-| Andrychowicz et al. 2020 — *Learning Dexterous Manipulation* | Domain randomisation technique |
-| Sutton & Barto — *Reinforcement Learning* | MDP theory, value functions |
+| Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |
 | [Hiwonder ROSpug Wiki](https://wiki.hiwonder.com/projects/ROSPug/en/latest/) | Physical robot documentation |

@@ -1,0 +1,99 @@
+# ============================================================
+# ROSpug RL — Training Image
+# Base:  NVIDIA CUDA 12.6.3 + cuDNN on Ubuntu 24.04
+# Stack: Python 3.12 · PyTorch · MuJoCo · Gymnasium · SB3
+# ============================================================
+# Build:   docker compose build rospug_train
+# Run:     docker compose run --rm rospug_train bash
+# ============================================================
+FROM nvidia/cuda:12.6.3-cudnn-devel-ubuntu24.04
+
+# ── Build-time config ─────────────────────────────────────────
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    # PEP 668: allow pip to install into system Python inside Docker
+    PIP_BREAK_SYSTEM_PACKAGES=1 \
+    # MuJoCo headless rendering via OSMesa
+    MUJOCO_GL=osmesa \
+    # CUDA device visibility
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+# ── System packages ───────────────────────────────────────────
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 \
+    python3-pip \
+    python3-dev \
+    git \
+    wget \
+    curl \
+    nano \
+    # MuJoCo / OpenGL headless rendering (libgl1-mesa-glx removed in Ubuntu 24.04)
+    libosmesa6-dev \
+    libgl1 \
+    libglx-mesa0 \
+    libglfw3-dev \
+    libglew-dev \
+    patchelf \
+    # misc utilities
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+
+# ── PyTorch (CUDA 12.6 wheel) ─────────────────────────────────
+# Install torch/torchvision without dependency hash verification
+# (pytorch.org CDN has intermittent hash mismatch issues on deps).
+# --no-deps skips dependency resolution from the pytorch index;
+# we then pull deps from PyPI which has stable hashes.
+RUN pip install \
+    "torch==2.7.0+cu126" \
+    "torchvision==0.22.0+cu126" \
+    --index-url https://download.pytorch.org/whl/cu126 \
+    --no-deps && \
+    # Install torch runtime dependencies from PyPI (stable hashes)
+    pip install \
+    filelock \
+    typing-extensions \
+    sympy \
+    networkx \
+    jinja2 \
+    fsspec \
+    numpy \
+    pillow \
+    triton \
+    nvidia-cuda-nvrtc-cu12 \
+    nvidia-cuda-runtime-cu12 \
+    nvidia-cuda-cupti-cu12 \
+    nvidia-cudnn-cu12 \
+    nvidia-cublas-cu12 \
+    nvidia-cufft-cu12 \
+    nvidia-curand-cu12 \
+    nvidia-cusolver-cu12 \
+    nvidia-cusparse-cu12 \
+    nvidia-nccl-cu12 \
+    nvidia-nvtx-cu12 \
+    nvidia-nvjitlink-cu12
+
+
+# ── Core scientific stack ─────────────────────────────────────
+RUN pip install numpy scipy matplotlib imageio pyyaml
+
+# ── MuJoCo & Gymnasium ────────────────────────────────────────
+RUN pip install mujoco
+RUN pip install "gymnasium[mujoco]==0.29.1"
+
+# ── RL & monitoring ───────────────────────────────────────────
+RUN pip install "stable-baselines3[extra]"
+RUN pip install tensorboard
+
+# ── Convenience aliases ───────────────────────────────────────
+RUN echo 'alias tb="tensorboard --logdir /root/pug_ws/pug_rl/logs --host 0.0.0.0 --port 6006"' \
+        >> /root/.bashrc && \
+    echo 'alias train="python3 /root/pug_ws/pug_rl/train.py"' >> /root/.bashrc
+
+# ── Entrypoint ────────────────────────────────────────────────
+COPY docker-entrypoint-train.sh /docker-entrypoint-train.sh
+RUN chmod +x /docker-entrypoint-train.sh
+ENTRYPOINT ["/docker-entrypoint-train.sh"]
+CMD ["bash"]

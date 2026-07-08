@@ -1,7 +1,9 @@
 # ============================================================
-# ROSpug RL — Full Development Image
+# ROSpug RL — Deployment / ROS Image
 # Base: ROS Melodic (Ubuntu 18.04)
-# Adds: Python 3.10 venv with MuJoCo, PyTorch, Gymnasium, SB3
+# Purpose: ROS middleware, Gazebo, policy deployment on Jetson
+# NOTE: For RL training use Dockerfile.train instead.
+# Build:  docker compose build rospug_deploy
 # ============================================================
 FROM osrf/ros:melodic-desktop-full
 
@@ -23,7 +25,7 @@ RUN apt-get update && apt-get install -y \
     patchelf \
     && rm -rf /var/lib/apt/lists/*
 
-# ── Python 3.10 (from deadsnakes PPA) ───────────────────────
+# ── Python 3.8 (from deadsnakes PPA) ───────────────────────
 # ROS keeps Python 2.7 / 3.6. We install 3.8 in a venv so they don't conflict.
 # Python 3.8 is fully supported on Ubuntu 18.04 via deadsnakes.
 RUN add-apt-repository ppa:deadsnakes/ppa -y && \
@@ -53,11 +55,7 @@ RUN /opt/rl_venv/bin/pip install rospkg catkin_pkg
 RUN /opt/rl_venv/bin/pip install mujoco
 RUN /opt/rl_venv/bin/pip install "gymnasium==0.29.1"
 RUN /opt/rl_venv/bin/pip install tensorboard
-RUN /opt/rl_venv/bin/pip install stable-baselines3
 
-# PyTorch CUDA 12.6 — compatible with GTX 1650 Ti and RTX 3060 (driver 580 / CUDA 13.0)
-RUN /opt/rl_venv/bin/pip install torch \
-    --index-url https://download.pytorch.org/whl/cu126
 
 # Convenience aliases
 RUN echo 'alias rl-python="/opt/rl_venv/bin/python"' >> /root/.bashrc && \

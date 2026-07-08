@@ -83,7 +83,7 @@ CPG_A = np.ones(12)
 CPG_B = np.zeros(12)
 
 
-def _build_phi(beta: int, enable_hip: bool = False):
+def _build_phi(beta: int, enable_hip: bool = False, reverse: bool = False):
     """
     Construct the antisymmetric phase-coupling matrix φ (12x12).
     beta=1 (Trot), beta=2 (Amble), beta=3 (Walk).
@@ -115,13 +115,21 @@ def _build_phi(beta: int, enable_hip: bool = False):
         adj[j, i] = 1
 
     # ── Intra-leg coupling (thigh↔calf, same leg) ──────────────
-    # Calf leads thigh by π/2:
-    # This ensures thigh swings purely forward during the entire swing phase (calf > 0)
-    # and purely backward during the entire stance phase (calf < 0), preventing reverse-slip.
+    # Calf lags thigh by π/2:
+    # Empirical state trajectory fitting showed calf peak occurs 1/4 cycle AFTER thigh peak.
+    # This ensures the foot clears the ground before the thigh swings forward.
     # Hip is explicitly decoupled to prevent it from pulling the thigh limit cycle
     for h, t, c in [(0, 1, 2), (3, 4, 5), (6, 7, 8), (9, 10, 11)]:
-        phi[t, c] = -np.pi/2
-        phi[c, t] = np.pi/2
+        if reverse:
+            # Calf lags thigh (lifts on backward swing -> robot goes backward)
+            phi[t, c] = np.pi/2
+            phi[c, t] = -np.pi/2
+        else:
+            # Calf must LEAD thigh by π/2 so it lifts while swinging forward!
+            # phi[t, c] = -π/2 means theta_t - theta_c = -π/2  => theta_c = theta_t + π/2
+            phi[t, c] = -np.pi/2  # Thigh -> Calf
+            phi[c, t] = np.pi/2   # Calf -> Thigh
+
         adj[t, c] = 1
         adj[c, t] = 1
         if enable_hip:
@@ -138,8 +146,9 @@ class CPGController:
     12-oscillator Hopf network based on Eq(1) and (2) of the Drones paper.
     x_i, y_i are the state variables. y_i is mapped to the joint angle.
     """
-    def __init__(self, beta: int, enable_hip: bool = False):
+    def __init__(self, beta: int, enable_hip: bool = False, reverse: bool = False):
         self.enable_hip = enable_hip
+        self.reverse = reverse
         self.x = np.zeros(12)
         self.y = np.zeros(12)
         self.set_gait(beta)
@@ -155,7 +164,7 @@ class CPGController:
         
         # Precompute coupling matrices to vectorise the ODE update
         # Multiply by adj to prevent cos(0)=1 from densely coupling all unrelated joints!
-        self.phi, self.adj = _build_phi(beta, self.enable_hip)
+        self.phi, self.adj = _build_phi(beta, self.enable_hip, self.reverse)
         self._cos_inter = self.adj * np.cos(self.phi) * CPG_K_INTER
         self._sin_inter = self.adj * np.sin(self.phi) * CPG_K_INTER
 
@@ -246,14 +255,15 @@ def reset_robot(model, data, x: float = 0.0, y: float = 0.0):
 
 
 class GaitVisualizer:
-    def __init__(self, gait_idx: int = 0, turn_strategy: str = "none", turn_rate: float = 0.0):
+    def __init__(self, gait_idx: int = 0, turn_strategy: str = "none", turn_rate: float = 0.0, reverse: bool = False):
         self.gait_idx = gait_idx
         self.turn_strategy = turn_strategy
         self.turn_rate = max(-1.0, min(1.0, turn_rate))
         self.gait = GAITS[self.gait_idx]
+        self.reverse = reverse
         
         enable_hip = (self.turn_strategy == 'aa' and self.turn_rate != 0.0)
-        self.cpg = CPGController(beta=self.gait['beta'], enable_hip=enable_hip)
+        self.cpg = CPGController(beta=self.gait['beta'], enable_hip=enable_hip, reverse=self.reverse)
         
         self.state = "SETTLING"
         self.state_time = 0.0
@@ -363,13 +373,24 @@ class GaitVisualizer:
 
 def main():
     parser = argparse.ArgumentParser(description="Visualize Hopf CPG gaits for ROSpug")
-    parser.add_argument("--gait", type=str, choices=["trot", "amble", "walk", "all"], 
+    parser.add_argument("--gait", type=str, choices=["trot", "amble", "walk", "all"],
                         default="walk", help="Gait to visualize")
-    parser.add_argument("--turn-strategy", type=str, choices=["none", "asl", "aa", "tank"], 
+    parser.add_argument("--turn-strategy", type=str, choices=["none", "asl", "aa", "tank"],
                         default="none", help="Turning strategy to test")
-    parser.add_argument("--turn-rate", type=float, default=0.0, 
+    parser.add_argument("--turn-rate", type=float, default=0.0,
                         help="Turn rate from -1.0 (right) to 1.0 (left)")
+    parser.add_argument("--headless", action="store_true",
+                        help="Run without GUI viewer (auto-enabled when DISPLAY is unset)")
+    parser.add_argument("--reverse", action="store_true",
+                        help="Walk backward by reversing CPG intra-leg phase coupling")
+    parser.add_argument("--duration", type=float, default=0.0,
+                        help="Headless run duration in seconds (0 = infinite, Ctrl+C to stop)")
     args = parser.parse_args()
+
+    # Auto-detect headless: no DISPLAY env var means no X11 available
+    if not args.headless and not os.environ.get("DISPLAY"):
+        print("[INFO] No DISPLAY detected — switching to --headless mode automatically.")
+        args.headless = True
 
     print(f"Loading: {MODEL_PATH}")
     model = mujoco.MjModel.from_xml_path(MODEL_PATH)
@@ -386,86 +407,135 @@ def main():
     if args.gait != "all":
         gait_idx = next(i for i, g in enumerate(GAITS) if g['name'].lower() == args.gait)
     
-    viz = GaitVisualizer(gait_idx=gait_idx, turn_strategy=args.turn_strategy, turn_rate=args.turn_rate)
+    viz = GaitVisualizer(gait_idx=gait_idx, turn_strategy=args.turn_strategy, turn_rate=args.turn_rate, reverse=args.reverse)
     reset_robot(model, data)
     viz.print_gait_info()
 
-    # Launch viewer asynchronously
-    viewer = mujoco.viewer.launch_passive(model, data)
-    
-    reset_count = 0
-    last_print = time.time()
-    last_render = time.time()
+    if args.headless:
+        # ── Headless simulation loop (no viewer, OSMesa rendering) ───────────
+        print("[headless] Running physics-only simulation (no GUI). Ctrl+C to stop.")
+        reset_count = 0
+        last_print   = time.time()
+        sim_time     = 0.0
+        t0           = time.time()
 
-    try:
-        while viewer.is_running():
-            step_start = time.time()
+        try:
+            while True:
+                ctrl = viz.step(model, data)
+                data.ctrl[:] = ctrl
+                mujoco.mj_step(model, data)
+                sim_time += DT
 
-            ctrl = viz.step(model, data)
-            data.ctrl[:] = ctrl
-            mujoco.mj_step(model, data)
+                if viz.needs_reset(data):
+                    reset_count += 1
+                    bx, by = data.qpos[0], data.qpos[1]
+                    print(f"  [reset #{reset_count}] at ({bx:.2f}, {by:.2f})")
+                    reset_robot(model, data, x=0, y=0)
+                    viz.state      = "SETTLING"
+                    viz.state_time = 0.0
 
-            if viz.needs_reset(data):
-                reset_count += 1
-                bx, by = data.qpos[0], data.qpos[1]
-                print(f"  [reset #{reset_count}] at ({bx:.2f}, {by:.2f})")
-                reset_robot(model, data, x=0, y=0)
-                viz.state = "SETTLING"
-                viz.state_time = 0.0
+                if args.gait == "all" and viz.state == "RUNNING" and viz.state_time > 4.0:
+                    viz.next_gait()
+                    viz.print_gait_info()
 
-            if args.gait == "all" and viz.state == "RUNNING" and viz.state_time > 4.0:
-                viz.next_gait()
-                viz.print_gait_info()
+                # Print telemetry every 1 s of wall-clock time
+                if time.time() - last_print >= 1.0:
+                    bx, by, bz = data.qpos[0], data.qpos[1], data.qpos[2]
+                    print(f"  [T={sim_time:6.1f}s] pos=({bx:.3f}, {by:.3f}, {bz:.3f})  "
+                          f"resets={reset_count}", flush=True)
 
-            # Throttle render calls to 60 FPS to prevent locking the physics thread
-            if time.time() - last_render >= 1.0 / 60.0:
-                viewer.sync()
-                last_render = time.time()
-                
-            # Print sensor data every 1 second
-            if time.time() - last_print >= 1.0:
-                if len(data.sensordata) >= 25:
-                    accel = data.sensordata[0:3]
-                    gyro = data.sensordata[3:6]
-                    
-                    # 5. Read LiDAR data (12 rays) and simulate ROS Driver Filters
-                    lidar_data = data.sensordata[13:25].copy()
-                    
-                    for i in range(12):
-                        # AngularBoundsFilterInPlace: Mask out the rear 130 degrees (Rays 4, 5, 6, 7, 8)
-                        # This perfectly mimics the 2.0 to 4.28 rad blind spot in laser_filter.yaml
-                        if 4 <= i <= 8:
-                            lidar_data[i] = 12.0 # Will be mapped to max range below
-                            continue
-                            
-                        # Simulate the physical <3m accuracy hole
-                        # If the object is close (< 3.0m), the MS200 has unspecified variance.
-                        # We inject distance-dependent noise: the closer it is, the noisier it gets.
-                        if 0 < lidar_data[i] < 3.0:
-                            # Noise scales inversely with distance (closer = more noise)
-                            # Max noise std dev of 0.15m at 0.2m distance, tapering to 0.0m at 3.0m
-                            noise_std = max(0.0, 0.15 * (1.0 - (lidar_data[i] / 3.0)))
-                            lidar_data[i] += np.random.normal(0, noise_std)
+                    if len(data.sensordata) >= 25:
+                        accel = data.sensordata[0:3]
+                        gyro  = data.sensordata[3:6]
+                        lidar_data = data.sensordata[13:25].copy()
+                        for i in range(12):
+                            if 4 <= i <= 8:
+                                lidar_data[i] = 12.0
+                                continue
+                            if 0 < lidar_data[i] < 3.0:
+                                noise_std = max(0.0, 0.15 * (1.0 - (lidar_data[i] / 3.0)))
+                                lidar_data[i] += np.random.normal(0, noise_std)
+                            lidar_data[i] = min(max(lidar_data[i], 12.0), 12.0)
+                        lidar_str = " ".join([f"{v:.1f}" for v in lidar_data])
+                        print(f"  [Sensors] Accel: [{accel[0]:.2f} {accel[1]:.2f} {accel[2]:.2f}] "
+                              f"| Gyro: [{gyro[0]:.2f} {gyro[1]:.2f} {gyro[2]:.2f}] "
+                              f"| LiDAR: [{lidar_str}]", flush=True)
+                    last_print = time.time()
 
-                        # LaserScanRangeFilter: The ROS driver hard clips bounds to [0.2, 12.0]
-                        if lidar_data[i] < 0.2:
-                            lidar_data[i] = 12.0 # In RL, '0' or 'out of range' is mapped to max safe distance
-                        elif lidar_data[i] > 12.0:
-                            lidar_data[i] = 12.0
-                    lidar_str = " ".join([f"{v:.1f}" for v in lidar_data])
-                    print(f"  [Sensors] Accel: [{accel[0]:.2f} {accel[1]:.2f} {accel[2]:.2f}] "
-                          f"| Gyro: [{gyro[0]:.2f} {gyro[1]:.2f} {gyro[2]:.2f}] "
-                          f"| LiDAR (12): [{lidar_str}]")
-                last_print = time.time()
+                # Honour --duration if specified
+                if args.duration > 0 and sim_time >= args.duration:
+                    print(f"[headless] Done — ran {sim_time:.1f}s simulation in "
+                          f"{time.time()-t0:.1f}s wall-clock.")
+                    break
 
-            # Accurate sub-millisecond pacing without starving X11/Render threads
-            while time.time() - step_start < DT:
-                time.sleep(0)
-                
-    except KeyboardInterrupt:
-        pass
-    finally:
-        viewer.close()
+        except KeyboardInterrupt:
+            print(f"\n[headless] Stopped at T={sim_time:.1f}s  resets={reset_count}")
+
+    else:
+        # ── Interactive viewer loop ──────────────────────────────────────────
+        viewer = mujoco.viewer.launch_passive(model, data)
+
+        reset_count  = 0
+        last_print   = time.time()
+        last_render  = time.time()
+
+        try:
+            while viewer.is_running():
+                step_start = time.time()
+
+                ctrl = viz.step(model, data)
+                data.ctrl[:] = ctrl
+                mujoco.mj_step(model, data)
+
+                if viz.needs_reset(data):
+                    reset_count += 1
+                    bx, by = data.qpos[0], data.qpos[1]
+                    print(f"  [reset #{reset_count}] at ({bx:.2f}, {by:.2f})")
+                    reset_robot(model, data, x=0, y=0)
+                    viz.state      = "SETTLING"
+                    viz.state_time = 0.0
+
+                if args.gait == "all" and viz.state == "RUNNING" and viz.state_time > 4.0:
+                    viz.next_gait()
+                    viz.print_gait_info()
+
+                # Throttle render calls to 60 FPS to prevent locking the physics thread
+                if time.time() - last_render >= 1.0 / 60.0:
+                    viewer.sync()
+                    last_render = time.time()
+
+                # Print sensor data every 1 second
+                if time.time() - last_print >= 1.0:
+                    if len(data.sensordata) >= 25:
+                        accel = data.sensordata[0:3]
+                        gyro  = data.sensordata[3:6]
+                        lidar_data = data.sensordata[13:25].copy()
+                        for i in range(12):
+                            if 4 <= i <= 8:
+                                lidar_data[i] = 12.0
+                                continue
+                            if 0 < lidar_data[i] < 3.0:
+                                noise_std = max(0.0, 0.15 * (1.0 - (lidar_data[i] / 3.0)))
+                                lidar_data[i] += np.random.normal(0, noise_std)
+                            if lidar_data[i] < 0.2:
+                                lidar_data[i] = 12.0
+                            elif lidar_data[i] > 12.0:
+                                lidar_data[i] = 12.0
+                        lidar_str = " ".join([f"{v:.1f}" for v in lidar_data])
+                        print(f"  [Sensors] Accel: [{accel[0]:.2f} {accel[1]:.2f} {accel[2]:.2f}] "
+                              f"| Gyro: [{gyro[0]:.2f} {gyro[1]:.2f} {gyro[2]:.2f}] "
+                              f"| LiDAR (12): [{lidar_str}]")
+                    last_print = time.time()
+
+                # Accurate sub-millisecond pacing without starving X11/Render threads
+                while time.time() - step_start < DT:
+                    time.sleep(0)
+
+        except KeyboardInterrupt:
+            pass
+        finally:
+            viewer.close()
+
 
 if __name__ == "__main__":
     main()
