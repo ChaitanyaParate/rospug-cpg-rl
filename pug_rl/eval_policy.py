@@ -143,8 +143,6 @@ def main():
                         help="Explicit path to vecnormalize.pkl")
     parser.add_argument("--episodes", type=int, default=3,
                         help="Number of evaluation episodes")
-    parser.add_argument("--gait",     type=int, default=1, choices=[1, 2, 3],
-                        help="CPG gait beta (1=Trot, 2=Amble, 3=Walk)")
     parser.add_argument("--seed",     type=int, default=0)
     parser.add_argument("--vx",       type=float, default=None,
                         help="Fixed forward velocity command (default: random)")
@@ -187,7 +185,7 @@ def main():
 
     # ── Build env ─────────────────────────────────────────────────────────────
     def make():
-        env = PugEnv(gait_beta=args.gait, seed=args.seed, domain_rand=False)
+        env = PugEnv(seed=args.seed, domain_rand=False)
         
         # Override the reset method to lock the command velocity
         original_reset = env.reset

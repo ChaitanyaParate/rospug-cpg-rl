@@ -35,14 +35,11 @@
 - [x] URDF exported from xacro and stripped of ROS-only elements
 - [x] `pug_scene.xml` is the **single source of truth** for all physics parameters
 - [x] **Actuators**: `kp=25.0`, position controllers, all 12 joints
-- [x] **Torque limits**: `±2.9 N·m` on all joints
-- [x] **Joint damping**: `0.8 N·m·s/rad` applied only to hinge joints via `<default>`
-- [x] **Foot friction**: `friction="0.8 0.02 0.01"` on all 4 foot geoms
-- [x] **Timestep**: `0.001 s` (1000 Hz); safety margin 2.1× Nyquist ✅
-- [x] **IMU site**: `imu_site` with accelerometer, gyro, quat, linvel sensors on base_link
-- [x] **Symmetrisation**: masses, inertias, and joint axes symmetrised to eliminate CAD-export drift
-- [x] **LiDAR**: 60 rangefinders (12 sectors × 5 sub-rays), min-pooled in `pug_env.py` to 12-dim observation to match Oradar MS200 hardware behaviour
-- [x] **Tracking camera**: `<camera name="track" mode="trackcom"/>` on base_link for video rendering
+- [x] **Torque limits**: `±2.9 N·m` on all joints (matches physical Hiwonder 30 kg·cm servo spec)
+- [x] **Joint damping**: `0.8 N·m·s/rad` applied only to hinge joints via `<default>` — floating-base DOFs are correctly undamped
+- [x] **Foot friction**: `friction="0.8 0.02 0.01"` on all 4 foot geoms (prevents MuJoCo's element-wise max from overriding with defaults)
+- [x] **Timestep**: `0.001 s` (1000 Hz) — chosen to keep the actuator natural frequency (≈1468 rad/s for the calf at kp=25) safely below the Nyquist limit (3141 rad/s)
+- [x] **IMU site**: `imu_site` with accelerometer and gyro sensors mounted on base_link
 
 ### Joint Layout
 

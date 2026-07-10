@@ -62,7 +62,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from visualize_gaits import (
     CPGController, IDX,
     HIP_SIGN, THIGH_SIGN, CALF_SIGN,
-    HIP_AMP, THIGH_AMP, CALF_AMP, CALF_STANCE_OFFSET,
+    HIP_AMP, THIGH_AMP, CALF_AMP,
     FALL_HEIGHT, FALL_PITCH, FALL_ROLL,
     GAITS,
 )
@@ -97,11 +97,11 @@ OBS_ANGVEL_START = 3
 OBS_LINVEL_START = 6
 OBS_JPOS_START   = 9
 OBS_JVEL_START   = 21
-OBS_ACT_START    = 33        # 8-dim previous action
-OBS_CMD_START    = 41
-OBS_LIDAR_START  = 44
-OBS_CPG_START    = 56        # sin/cos of thigh phase × 4 legs = 8 dims
-OBS_DIM          = 64
+OBS_ACT_START    = 33        # 9-dim previous action (8 deltas + 1 alpha)
+OBS_CMD_START    = 42
+OBS_LIDAR_START  = 45
+OBS_CPG_START    = 57        # sin/cos of thigh phase × 4 legs = 8 dims
+OBS_DIM          = 65
 
 # Reward weights
 # W_ROLL = -2.0 is empirically motivated: at 5° sustained roll (the elevated
@@ -111,9 +111,11 @@ W_LIN_VEL     =  1.0
 W_FWD_VEL     =  1.5         # Bonus for running faster forward
 W_ANG_VEL     =  0.5
 W_ALIVE       =  0.01        # Almost zero alive bonus
-W_UPRIGHT     =  1.5         # Exponential bonus for being perfectly upright
-W_ROLL        = -3.0         # Strict quadratic penalty for roll
-W_PITCH       = -3.0         # Strict quadratic penalty for pitch
+W_UPRIGHT     =  2.0         # Exponential bonus for being perfectly upright
+W_ROLL        = -3.0         # Linear penalty (absolute value)
+W_PITCH       = -3.0         # Linear penalty (absolute value)
+W_YAW_DRIFT   = -1.5         # Linear penalty for accumulated heading drift
+W_LATERAL_DRIFT = -3.0       # Linear penalty for drifting sideways (vy)
 W_TORQUE      = -2e-4
 W_ACTION_RATE = -0.05
 W_FOOT_SLIP   = -0.05
@@ -165,14 +167,12 @@ class PugEnv(gym.Env):
     def __init__(
         self,
         render:      bool = False,
-        gait_beta:   int  = 1,
         seed:        int  = 0,
         domain_rand: bool = True,
     ):
         """
         Args:
             render      : Open a passive MuJoCo viewer window.
-            gait_beta   : CPG gait (1=Trot, 2=Amble, 3=Walk).
             seed        : RNG seed.
             domain_rand : Enable domain randomisation (disable for eval).
         """
@@ -191,9 +191,11 @@ class PugEnv(gym.Env):
         # Cache nominal actuator gains for DR perturbation
         self._nominal_kp = self._model.actuator_gainprm[:, 0].copy()
 
-        # ── CPG ───────────────────────────────────────────────────────────────
-        self._gait_beta = gait_beta
-        self._cpg       = CPGController(beta=gait_beta)
+        # ── CPGs (Option B: Parallel Phase-Aligned CPGs) ──────────────────────
+        self._cpg_trot = CPGController(gait_id=1)
+        self._cpg_walk = CPGController(gait_id=3)
+        self._cpg_trot_native_omega = self._cpg_trot.omega[0]
+        self._cpg_walk_native_omega = self._cpg_walk.omega[0]
 
         # ── Action latency FIFO (serial bus delay simulation) ─────────────────
         # max latency = 25 ms → 25 physics steps
@@ -209,7 +211,7 @@ class PugEnv(gym.Env):
 
         # ── Episode state ─────────────────────────────────────────────────────
         self._step_count  = 0
-        self._prev_action = np.zeros(8)    # 8-dim (Phase 1 action space)
+        self._prev_action = np.zeros(9)    # 9-dim (8 deltas + 1 mixing weight)
         self._cmd_vel     = np.zeros(3)    # (vx, vy, yaw_rate)
 
         # ── Spaces ────────────────────────────────────────────────────────────
@@ -217,8 +219,9 @@ class PugEnv(gym.Env):
         self.observation_space = spaces.Box(-obs_high, obs_high, dtype=np.float32)
 
         # Normalised actions ∈ [-1, 1]; scaled internally
+        # [0:4] delta thigh, [4:8] delta hip, [8] mixing weight alpha (Trot <-> Walk)
         self.action_space = spaces.Box(
-            low=-1.0, high=1.0, shape=(8,), dtype=np.float32
+            low=-1.0, high=1.0, shape=(9,), dtype=np.float32
         )
 
     # ── Part 4 / 10 : reset() ──────────────────────────────────────────────────
@@ -244,19 +247,24 @@ class PugEnv(gym.Env):
             self._apply_domain_rand()
 
         # Fresh CPG and episode state
-        self._cpg         = CPGController(beta=self._gait_beta)
+        self._cpg_trot    = CPGController(gait_id=1)
+        self._cpg_walk    = CPGController(gait_id=3)
         self._step_count  = 0
-        self._prev_action = np.zeros(8)
+        self._prev_action = np.zeros(9)
 
         # Fill latency buffer with neutral (zero-delta) actions
         self._latency_buf.clear()
         for _ in range(self._latency_buf.maxlen):
-            self._latency_buf.append(np.zeros(8))
+            self._latency_buf.append(np.zeros(8))  # only 8 deltas are delayed
 
         # 0.5 s physics warm-up so the robot settles before RL takes over
         for _ in range(int(0.5 * PHYS_HZ)):
-            theta = self._cpg.step(DT_PHYS)
-            self._data.ctrl[:] = self._cpg_to_joints(theta)
+            # During warm-up, use Walk gait (alpha=0) to be safe
+            self._cpg_walk.omega[:] = self._cpg_walk_native_omega
+            theta_walk = self._cpg_walk.step(DT_PHYS)
+            self._cpg_trot.step(DT_PHYS) # keep phase aligned
+            ctrl = self._cpg_to_joints(theta_walk, gait_id=3)
+            self._data.ctrl[:] = ctrl
             mujoco.mj_step(self._model, self._data)
 
         obs  = self._get_obs()
@@ -275,19 +283,34 @@ class PugEnv(gym.Env):
 
         # Decode into physical deltas
         delta_thigh = action[:4] * THIGH_DELTA_SCALE   # rad
-        delta_hip   = action[4:] * HIP_DELTA_SCALE     # rad
+        delta_hip   = action[4:8] * HIP_DELTA_SCALE     # rad
+        
+        # alpha in [0, 1] for blending. 1.0 = Trot, 0.0 = Walk.
+        alpha = (action[8] + 1.0) / 2.0
 
         # Push decoded deltas into latency FIFO
         self._latency_buf.append(np.concatenate([delta_thigh, delta_hip]))
         delayed = self._latency_buf[0]   # oldest entry = most delayed
         d_thigh_delayed = delayed[:4]
-        d_hip_delayed   = delayed[4:]
+        d_hip_delayed   = delayed[4:8]
+        
+        # Compute shared phase clock speed
+        omega_blend = alpha * self._cpg_trot_native_omega + (1.0 - alpha) * self._cpg_walk_native_omega
+        self._cpg_trot.omega[:] = omega_blend
+        self._cpg_walk.omega[:] = omega_blend
 
         terminated = False
         for _ in range(SUBSTEPS):
             # CPG steps at physics rate for smooth oscillator dynamics
-            theta = self._cpg.step(DT_PHYS)
-            ctrl  = self._cpg_to_joints(theta, d_thigh_delayed, d_hip_delayed)
+            theta_trot = self._cpg_trot.step(DT_PHYS)
+            theta_walk = self._cpg_walk.step(DT_PHYS)
+            
+            ctrl_trot = self._cpg_to_joints(theta_trot, d_thigh_delayed, d_hip_delayed, gait_id=1)
+            ctrl_walk = self._cpg_to_joints(theta_walk, d_thigh_delayed, d_hip_delayed, gait_id=3)
+            
+            # Blend
+            ctrl = alpha * ctrl_trot + (1.0 - alpha) * ctrl_walk
+            
             self._data.ctrl[:] = ctrl
             mujoco.mj_step(self._model, self._data)
             if self._is_terminated():
@@ -331,6 +354,7 @@ class PugEnv(gym.Env):
         theta:       np.ndarray,
         delta_thigh: np.ndarray | None = None,
         delta_hip:   np.ndarray | None = None,
+        gait_id:     int = 1,
     ) -> np.ndarray:
         """
         Map CPG oscillator state → 12 joint position targets.
@@ -361,11 +385,16 @@ class PugEnv(gym.Env):
             curr_thigh_amp = THIGH_AMP + delta_thigh[i]   # RL modulates amplitude
             curr_hip_amp   = delta_hip[i]                  # HIP_AMP=0; RL provides it
 
+            # Base offsets computed dynamically from gait duty factor
+            import math
+            gait = next(g for g in GAITS if g['gait_id'] == gait_id)
+            base_calf_offset = CALF_AMP * math.sin(math.pi * (gait['duty_factor'] - 0.5))
+
             # ── IMU pitch: front legs extend, rear legs retract when nose-down ─
             if leg in ('lf', 'rf'):
-                calf_offset = CALF_STANCE_OFFSET + K_PITCH * pitch
+                calf_offset = base_calf_offset + K_PITCH * pitch
             else:
-                calf_offset = CALF_STANCE_OFFSET - K_PITCH * pitch
+                calf_offset = base_calf_offset - K_PITCH * pitch
 
             # ── IMU roll: DC hip bias widens base of support on falling side ───
             # K_ROLL < 0, so positive roll → left hip_base negative, right positive.
@@ -419,9 +448,9 @@ class PugEnv(gym.Env):
         cpg_phase = []
         for leg in LEG_ORDER:
             _, i_thigh, _ = IDX[leg]
-            # Access CPG state: self._cpg.y holds the y-state array (12-dim)
-            y_state = self._cpg.y[i_thigh]
-            x_state = self._cpg.x[i_thigh]
+            # Access CPG state: self._cpg_trot.y holds the y-state array (12-dim)
+            y_state = self._cpg_trot.y[i_thigh]
+            x_state = self._cpg_trot.x[i_thigh]
             cpg_phase.extend([math.sin(math.atan2(y_state, x_state)),
                                math.cos(math.atan2(y_state, x_state))])
         obs[OBS_CPG_START:] = cpg_phase
@@ -503,8 +532,18 @@ class PugEnv(gym.Env):
         # Upright bonus: peaks at 1.0 when perfectly level, drops very sharply as it tilts
         r_upright = math.exp(-(roll**2 + pitch**2) / 0.01)
         
-        r_roll  = roll  ** 2
-        r_pitch = pitch ** 2
+        r_roll  = abs(roll)
+        r_pitch = abs(pitch)
+
+        # ── Yaw drift penalty (heading error from initial facing direction) ─────
+        # Extract current yaw from quaternion
+        q = d.qpos[3:7]  # [w, x, y, z]
+        yaw = math.atan2(2*(q[0]*q[3] + q[1]*q[2]),
+                         1 - 2*(q[2]**2 + q[3]**2))
+        r_yaw_drift = abs(yaw)
+        
+        # ── Lateral drift penalty ─────────────────────────────────────────────
+        r_lat = abs(vxy[1])
 
         # ── Torque (L2) ───────────────────────────────────────────────────────
         r_torque = float(np.sum(d.actuator_force ** 2))
@@ -532,16 +571,18 @@ class PugEnv(gym.Env):
         r_term = 1.0 if terminated else 0.0
 
         reward = (
-            W_LIN_VEL     * r_lin      +
-            W_FWD_VEL     * r_fwd      +
-            W_ANG_VEL     * r_ang      +
-            W_ALIVE       * r_alive    +
-            W_UPRIGHT     * r_upright  +
-            W_ROLL        * r_roll     +
-            W_PITCH       * r_pitch    +
-            W_TORQUE      * r_torque   +
-            W_ACTION_RATE * r_act_rate +
-            W_FOOT_SLIP   * r_slip     +
+            W_LIN_VEL     * r_lin        +
+            W_FWD_VEL     * r_fwd        +
+            W_ANG_VEL     * r_ang        +
+            W_ALIVE       * r_alive      +
+            W_UPRIGHT     * r_upright    +
+            W_ROLL        * r_roll       +
+            W_PITCH       * r_pitch      +
+            W_YAW_DRIFT   * r_yaw_drift  +
+            W_LATERAL_DRIFT * r_lat      +
+            W_TORQUE      * r_torque     +
+            W_ACTION_RATE * r_act_rate   +
+            W_FOOT_SLIP   * r_slip       +
             W_TERMINATE   * r_term
         )
 
@@ -621,7 +662,7 @@ if __name__ == "__main__":
     print("ROSpug PugEnv — sanity check")
     print("=" * 52)
 
-    env = PugEnv(render=False, gait_beta=1, seed=42, domain_rand=True)
+    env = PugEnv(render=False, seed=42, domain_rand=True)
     obs, info = env.reset(seed=42)
 
     print(f"  Obs space  : {env.observation_space.shape}   dtype={env.observation_space.dtype}")

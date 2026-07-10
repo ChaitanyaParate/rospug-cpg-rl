@@ -38,27 +38,29 @@ CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
 HIP_AMP    = 0.00   # rad lateral hip CoM shift (disabled)
 THIGH_AMP  = 0.25   # rad fore-aft swing
 CALF_AMP   = 0.50   # rad raw sine amplitude
-CALF_STANCE_OFFSET = 0.15  # cuts off bottom of sine wave for a 60% stance phase
 
 # ── Gait definitions ──────────────────────────────────────────────────────────
 GAITS = [
     {
-        'name': 'Trot',   'beta': 1,
+        'name': 'Trot',   'gait_id': 1,
         'color': '\033[92m', 'type': 'Dynamic',
-        'description': 'Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG β=1',
+        'description': 'Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG gait_id=1',
         'period': 1.00,
+        'duty_factor': 0.50, # Hildebrand 1965
     },
     {
-        'name': 'Amble',  'beta': 2,
+        'name': 'Amble',  'gait_id': 2,
         'color': '\033[93m', 'type': 'Static',
-        'description': 'Sequential lateral: RF → LB → LF → RB — Hopf CPG β=2',
+        'description': 'Sequential lateral: RF → LB → LF → RB — Hopf CPG gait_id=2',
         'period': 1.40,
+        'duty_factor': 0.60, # Hildebrand 1965
     },
     {
-        'name': 'Walk',   'beta': 3,
+        'name': 'Walk',   'gait_id': 3,
         'color': '\033[94m', 'type': 'Static',
-        'description': 'Sequential lateral (same as Amble but slower) — Hopf CPG β=3',
+        'description': 'Sequential lateral (same as Amble but slower) — Hopf CPG gait_id=3',
         'period': 1.44,
+        'duty_factor': 0.75, # Hildebrand 1965
     }
 ]
 
@@ -82,10 +84,10 @@ CPG_A = np.ones(12)
 CPG_B = np.zeros(12)
 
 
-def _build_phi(beta: int, enable_hip: bool = False, reverse: bool = False):
+def _build_phi(gait_id: int, enable_hip: bool = False, reverse: bool = False):
     """
     Construct the antisymmetric phase-coupling matrix φ (12x12).
-    beta=1 (Trot), beta=2 (Amble), beta=3 (Walk).
+    gait_id=1 (Trot), gait_id=2 (Amble), gait_id=3 (Walk).
     """
     phi = np.zeros((12, 12))
     adj = np.zeros((12, 12))
@@ -94,15 +96,15 @@ def _build_phi(beta: int, enable_hip: bool = False, reverse: bool = False):
     LF_t, LB_t, RF_t, RB_t = 1, 4, 7, 10
 
     # ── Inter-leg coupling (thighs only) ─────────────────────────────────────
-    if beta == 1:
+    if gait_id == 1:
         # Trot: LF+RB in-phase (0), RF+LB in-phase (0). Diagonal pairs out-of-phase (π).
         phase = {LF_t: 0.0, LB_t: np.pi, RF_t: np.pi, RB_t: 0.0}
         thighs = [LF_t, LB_t, RF_t, RB_t]
         inter = {(i, j): phase[j] - phase[i] for i in thighs for j in thighs if i < j}
     else:
-        # Amble / Walk: sequential RF(0)→LB(π/2)→LF(π)→RB(3π/2)
-        # φ[i,j] = ψⱼ - ψᵢ  (j leads i by this amount, pulling i forward)
-        phase = {LF_t: np.pi, LB_t: np.pi/2, RF_t: 0.0, RB_t: 3*np.pi/2}
+        # Amble / Walk: sequential LF(0)→RB(π/2)→RF(π)→LB(3π/2)
+        # Shifted by -π from original so LF=0 matches Trot
+        phase = {LF_t: 0.0, RB_t: np.pi/2, RF_t: np.pi, LB_t: 3*np.pi/2}
         thighs = [LF_t, LB_t, RF_t, RB_t]
         inter = {(i, j): phase[j] - phase[i]
                  for i in thighs for j in thighs if i < j}
@@ -145,25 +147,25 @@ class CPGController:
     12-oscillator Hopf network based on Eq(1) and (2) of the Drones paper.
     x_i, y_i are the state variables. y_i is mapped to the joint angle.
     """
-    def __init__(self, beta: int, enable_hip: bool = False, reverse: bool = False):
+    def __init__(self, gait_id: int, enable_hip: bool = False, reverse: bool = False):
         self.enable_hip = enable_hip
         self.reverse = reverse
         self.x = np.zeros(12)
         self.y = np.zeros(12)
-        self.set_gait(beta)
-        self._init_state(beta)
+        self.set_gait(gait_id)
+        self._init_state(gait_id)
 
-    def set_gait(self, beta: int):
-        self.beta = beta
+    def set_gait(self, gait_id: int):
+        self.gait_id = gait_id
         
         # Look up period T from GAITS dict, compute ω = 2π / T
-        gait = next(g for g in GAITS if g['beta'] == beta)
+        gait = next(g for g in GAITS if g['gait_id'] == gait_id)
         T = gait['period']
         self.omega = np.full(12, 2 * np.pi / T)
         
         # Precompute coupling matrices to vectorise the ODE update
         # Multiply by adj to prevent cos(0)=1 from densely coupling all unrelated joints!
-        self.phi, self.adj = _build_phi(beta, self.enable_hip, self.reverse)
+        self.phi, self.adj = _build_phi(gait_id, self.enable_hip, self.reverse)
         self._cos_inter = self.adj * np.cos(self.phi) * CPG_K_INTER
         self._sin_inter = self.adj * np.sin(self.phi) * CPG_K_INTER
 
@@ -180,7 +182,7 @@ class CPGController:
         np.fill_diagonal(self._sin_inter, 0.0)
         # Removed self._init_state(beta) here to allow the ODE to smoothly transition!
 
-    def _init_state(self, beta: int):
+    def _init_state(self, gait_id: int):
         """
         Seed oscillators with gait-appropriate relative phases ON the limit cycle.
         """
@@ -192,14 +194,15 @@ class CPGController:
         LF_t, LB_t, RF_t, RB_t = 1, 4, 7, 10
         LF_c, LB_c, RF_c, RB_c = 2, 5, 8, 11
 
-        if beta == 1:   # Trot
+        if gait_id == 1:   # Trot
             ph = {LF_t: 0.0, RB_t: 0.0, RF_t: np.pi, LB_t: np.pi}
             calf_ph = {LF_c: 0.0, RB_c: 0.0, RF_c: np.pi, LB_c: np.pi}
             hip_ph = {LF_h: np.pi/2, RB_h: np.pi/2, RF_h: 3*np.pi/2, LB_h: 3*np.pi/2}
         else:           # Amble / Walk
-            ph = {RF_t: 0.0, LB_t: np.pi/2, LF_t: np.pi, RB_t: 3*np.pi/2}
-            calf_ph = {RF_c: 0.0, LB_c: np.pi/2, LF_c: np.pi, RB_c: 3*np.pi/2}
-            hip_ph = {RF_h: np.pi/2, LB_h: np.pi, LF_h: 3*np.pi/2, RB_h: 0.0}
+            # Shifted by -π so LF=0 matches Trot for perfect blending alignment
+            ph = {LF_t: 0.0, RB_t: np.pi/2, RF_t: np.pi, LB_t: 3*np.pi/2}
+            calf_ph = {LF_c: 0.0, RB_c: np.pi/2, RF_c: np.pi, LB_c: 3*np.pi/2}
+            hip_ph = {LF_h: np.pi/2, RB_h: np.pi, RF_h: 3*np.pi/2, LB_h: 0.0}
 
         for idx, p0 in {**ph, **calf_ph, **hip_ph}.items():
             r0 = CPG_A[idx]   # seed AT the limit-cycle amplitude
@@ -237,7 +240,7 @@ class CPGController:
 
     def reset(self):
         """Re-initialise state to seeded starting phases."""
-        self._init_state(self.beta)
+        self._init_state(self.gait_id)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -266,7 +269,7 @@ class GaitVisualizer:
         self.update_gains()
         
         enable_hip = (self.turn_strategy == 'aa' and self.turn_rate != 0.0)
-        self.cpg = CPGController(beta=self.gait['beta'], enable_hip=enable_hip, reverse=self.reverse)
+        self.cpg = CPGController(gait_id=self.gait['gait_id'], enable_hip=enable_hip, reverse=self.reverse)
         
         self.state = "SETTLING"
         self.state_time = 0.0
@@ -287,7 +290,7 @@ class GaitVisualizer:
         self.gait_idx = (self.gait_idx + 1) % len(GAITS)
         self.gait = GAITS[self.gait_idx]
         self.update_gains()
-        self.cpg.set_gait(beta=self.gait['beta'])
+        self.cpg.set_gait(gait_id=self.gait['gait_id'])
         # Do not reset to SETTLING. Stay in RUNNING so the CPG smoothly interpolates.
         self.state_time = 0.0
 
@@ -304,7 +307,7 @@ class GaitVisualizer:
         print("\n" + "═" * 62)
         print(f"  {self.gait['color']}GAIT {self.gait_idx + 1}/{len(GAITS)} — {self.gait['name'].upper()}  [{self.gait['type']}]\033[0m")
         print(f"  {self.gait['description']}")
-        print(f"  β={self.gait['beta']}  T={self.gait['period']:.2f}s  ω={self.cpg.omega[0]:.2f} rad/s")
+        print(f"  gait_id={self.gait['gait_id']}  T={self.gait['period']:.2f}s  ω={self.cpg.omega[0]:.2f} rad/s")
         print(f"  CPG: α={CPG_ALPHA}  A_thigh={CPG_A[1]:.2f}  A_calf={CPG_A[2]:.2f}")
         print(f"  IMU: k_pitch={self.k_pitch:.1f}  k_roll={self.k_roll:.1f}")
         
@@ -347,8 +350,10 @@ class GaitVisualizer:
                 curr_hip_amp = HIP_AMP
                 curr_thigh_amp = THIGH_AMP
                 
-                # Base offsets
-                calf_offset = CALF_STANCE_OFFSET
+                # Base offsets computed dynamically from gait duty factor
+                # Stance phase occurs when knee is 0 (unflexed). This requires theta < (calf_offset / CALF_AMP).
+                # To achieve a stance phase fraction of `duty_factor`, we set calf_offset = CALF_AMP * sin(pi * (duty_factor - 0.5))
+                calf_offset = CALF_AMP * math.sin(math.pi * (self.gait['duty_factor'] - 0.5))
                 hip_base = 0.0
 
                 # Pitch compensation: modulate calf offset

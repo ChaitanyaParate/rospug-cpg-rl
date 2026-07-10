@@ -249,7 +249,7 @@
     <accelerometer site="imu_site" name="imu_accel" noise="0.01"/>
     <gyro site="imu_site" name="imu_gyro" noise="0.005"/>
     <framequat objtype="site" objname="imu_site" name="imu_quat"/>
-    <framelinvel objtype="site" objname="imu_site" name="imu_vel"/>
+    <velocimeter site="imu_site" name="imu_vel"/>
     
     <!-- LiDAR: 60 rangefinders (12 sectors × 5 sub-rays), min-pooled to 12 outputs in pug_env._process_lidar -->
     <rangefinder site="lidar_s0_r0" name="lidar_s0_r0" cutoff="13.4" />
