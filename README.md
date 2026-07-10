@@ -2,7 +2,8 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-Trains a residual PPO policy on top of a Hopf-oscillator CPG prior in MuJoCo, then transfers to hardware.
+Trains a residual PPO policy on top of a Hopf-oscillator CPG prior in MuJoCo, then transfers to hardware.  
+The policy uses a **9-dim action space** that continuously blends Trot and Walk gaits via a learned mixing weight α.
 
 ---
 
@@ -33,40 +34,42 @@ python3 pug_rl/visualize_gaits.py --gait trot
 # Or with turning
 python3 pug_rl/visualize_gaits.py --gait trot --turn-strategy tank --turn-rate 1.0
 
-# Train a PPO policy (Phase 2: forward velocity + strict posture)
-python3 pug_rl/train_ppo.py --run-name trot_phase2 --timesteps 2000000
+# Train a new mixed-gait blending policy (Phase 2 — current architecture)
+python3 pug_rl/train_ppo.py --run-name mixed_phase2_run1 --timesteps 1000000
 
-# Resume from a checkpoint with a lower learning rate
-python3 pug_rl/train_ppo.py \
-    --run-name trot_phase2_fwd_bonus \
-    --resume pug_rl/runs/trot_phase1_XXX/best_model \
-    --lr 1e-4 --timesteps 2000000
-
-# Evaluate the best model (headless telemetry)
+# Evaluate the best model (headless telemetry, straight forward)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/trot_phase2_fwd_bonus \
+    --model pug_rl/runs/mixed_phase2_run1/best_model \
+    --vecnorm pug_rl/runs/mixed_phase2_run1/vecnormalize.pkl \
     --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0
 
 # Evaluate with live 3D MuJoCo viewer (requires X11 forwarding)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/trot_phase2_fwd_bonus \
-    --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0 --live
+    --model pug_rl/runs/mixed_phase2_run1/best_model \
+    --vecnorm pug_rl/runs/mixed_phase2_run1/vecnormalize.pkl \
+    --episodes 1 --vx 0.4 --vy 0.0 --yaw 0.0 --live
 
 # Record a video of the first episode
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/trot_phase2_fwd_bonus \
+    --model pug_rl/runs/mixed_phase2_run1/best_model \
+    --vecnorm pug_rl/runs/mixed_phase2_run1/vecnormalize.pkl \
     --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --video
 
 # Launch TensorBoard (accessible at http://localhost:6006)
 tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
 ```
 
+**Command velocity limits** (trained range):
+
+| Parameter | Min | Max |
+|---|---|---|
+| `--vx` (forward) | −0.3 m/s | **+0.4 m/s** |
+| `--vy` (lateral) | −0.1 m/s | +0.1 m/s |
+| `--yaw` (turn rate) | −0.4 rad/s | +0.4 rad/s |
+
 Available `--gait` options: `trot`, `amble`, `walk`, `all`  
 Available `--turn-strategy` options: `none`, `aa`, `asl`, `tank`  
 `--turn-rate`: `-1.0` (right) → `0.0` (straight) → `+1.0` (left)
-
-IMU stabilisation is active by default (`k_pitch=1.5`, `k_roll=-0.4`).  
-Override with `--k-pitch <val>` and `--k-roll <val>`.
 
 ---
 
@@ -104,12 +107,15 @@ rospug_ws/
 │       └── meshes/                  # 14× .STL files
 └── pug_rl/                          # RL sub-project (see pug_rl/README.md)
     ├── models/
-    │   └── pug_scene.xml            # MuJoCo scene — single source of truth for physics
+    │   └── pug_scene.xml            # MuJoCo scene — warehouse with obstacles
     ├── visualize_gaits.py           # Hopf CPG visualiser + closed-loop IMU stabilisation
-    ├── pug_env.py                   # Gymnasium environment (PugEnv)
+    ├── pug_env.py                   # Gymnasium environment (PugEnv) — 9-dim action space
     ├── train_ppo.py                 # PPO training script (Stable-Baselines3)
     ├── eval_policy.py               # Headless / live / video policy evaluator
-    ├── runs/                        # Training logs, checkpoints, best_model.zip
+    ├── runs/
+    │   └── mixed_phase2_run1/
+    │       ├── best_model.zip       # Best checkpoint (eval reward ~3,830)
+    │       └── vecnormalize.pkl     # Observation normalisation stats (required for eval)
     └── README.md                    # Detailed technical documentation
 ```
 
@@ -143,7 +149,12 @@ rospug_ws/
 | Gymnasium `pug_env.py` | ✅ Done |
 | PPO residual policy training (Phase 1 — survival) | ✅ Done |
 | PPO residual policy training (Phase 2 — velocity + posture) | ✅ Done |
+| **Multi-gait blending (Option B) — parallel CPG + α mixing** | ✅ Done |
+| **Hildebrand duty factor parameterisation (gait-indexed)** | ✅ Done |
+| **9-dim action space (8× joint + 1× mixing weight α)** | ✅ Done |
+| **Warehouse obstacle scene (`pug_scene.xml`)** | ✅ Done |
 | Live 3D viewer + video recording from eval | ✅ Done |
+| LiDAR-based obstacle dodging (Phase 3) | 🔲 Planned |
 | Sim-to-real transfer | 🔲 Planned |
 
 ---
@@ -153,16 +164,14 @@ rospug_ws/
 > **"Visual CPG-RL: Learning Central Pattern Generators for Visually-Guided Legged Locomotion"**  
 > Located at `papers/Visual CPG-RL: Learning Central Pattern Generators.pdf`
 
-This paper directly informed the design of the ROSpug RL pipeline in the following ways:
-
 | Paper Finding | How We Applied It |
 |---|---|
-| **PMTG architecture**: RL policy modulates CPG setpoints rather than raw joint angles, dramatically accelerating convergence | Our 8-dim action space modulates `Δthigh_amp` and `Δhip_amp` on top of the Hopf CPG prior, not raw joint positions |
-| **Residual action formulation**: policy outputs *deltas* on CPG parameters, keeping the stable gait as the default behaviour | `curr_thigh_amp = base_amp + action[i]`, clamped to safe range |
-| **MLP policy on CPU is competitive with LSTM** for flat-terrain locomotion when observation history is short | We use `MlpPolicy` (SB3) on `device='cuda'` but accept that CPU-side MuJoCo is the true bottleneck |
-| **LSTM policies are catastrophically sensitive to latency distribution shift** (>80ms) | We deferred LSTM integration until the MLP policy reliably tracks velocity. LSTM will be phase 3 |
-| **CPG warm-start**: initialising RL from a working CPG prior prevents the policy from collapsing to a degenerate standing solution | Our Phase 1 training starts from a working trot CPG, allowing PPO to fine-tune rather than learn locomotion from scratch |
-| **Reward shaping**: exponential velocity tracking (`exp(-err²/σ)`) is smoother than L2 in early training | We use `exp(-lin_err / 0.25)` for velocity tracking reward |
+| **PMTG architecture**: RL policy modulates CPG setpoints rather than raw joint angles | 9-dim action space modulates `Δthigh_amp`, `Δhip_amp`, and mixing weight α on top of the Hopf CPG prior |
+| **Residual action formulation**: policy outputs *deltas* on CPG parameters | `curr_thigh_amp = base_amp + action[i]`, clamped to safe range |
+| **MLP policy on CPU is competitive with LSTM** for flat-terrain locomotion | `MlpPolicy` (SB3) on `device='cuda'` |
+| **LSTM policies are catastrophically sensitive to latency distribution shift** (>80ms) | MLP-first until obstacle dodging is reliable; LSTM deferred |
+| **CPG warm-start**: initialising from a working CPG prior prevents degenerate standing solutions | Training starts from a working Trot CPG |
+| **Reward shaping**: exponential velocity tracking (`exp(-err²/σ)`) is smoother than L2 in early training | `r_lin = exp(-‖err‖² / 0.25)` |
 
 ---
 
@@ -172,6 +181,7 @@ This paper directly informed the design of the ROSpug RL pipeline in the followi
 |---|---|
 | Visual CPG-RL (in `papers/`) | PMTG architecture, LSTM latency findings, reward shaping |
 | Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept adapted for 12-oscillator quadruped leg-phase network |
+| Hildebrand 1965 — *J. Mammalogy* | Biomechanical duty factor ground truth for Trot (0.50) and Walk (0.75) |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |
 | Bellegarda & Ijspeert 2022 — *IROS* | PMTG: RL modulating CPG oscillator setpoints directly |
 | [Hiwonder ROSpug Wiki](https://wiki.hiwonder.com/projects/ROSPug/en/latest/) | Physical robot documentation |

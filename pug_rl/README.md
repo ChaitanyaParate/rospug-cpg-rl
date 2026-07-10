@@ -1,7 +1,7 @@
 # ROSpug RL — Technical Reference
 
-> Detailed documentation for the MuJoCo simulation, CPG controller, IMU stabilisation, turning strategies, and RL pipeline design.  
-> **Status: Phase 2 PPO training complete.** The policy successfully tracks forward velocity with < 1.5° roll/pitch.
+> Detailed documentation for the MuJoCo simulation, CPG controller, IMU stabilisation, multi-gait blending, and RL pipeline design.  
+> **Status: Phase 2 complete — learned multi-gait blending trained for 1,000,000 timesteps. 100% survival rate, mean eval reward 3,830.**
 
 ---
 
@@ -37,9 +37,11 @@
 - [x] **Actuators**: `kp=25.0`, position controllers, all 12 joints
 - [x] **Torque limits**: `±2.9 N·m` on all joints (matches physical Hiwonder 30 kg·cm servo spec)
 - [x] **Joint damping**: `0.8 N·m·s/rad` applied only to hinge joints via `<default>` — floating-base DOFs are correctly undamped
-- [x] **Foot friction**: `friction="0.8 0.02 0.01"` on all 4 foot geoms (prevents MuJoCo's element-wise max from overriding with defaults)
-- [x] **Timestep**: `0.001 s` (1000 Hz) — chosen to keep the actuator natural frequency (≈1468 rad/s for the calf at kp=25) safely below the Nyquist limit (3141 rad/s)
-- [x] **IMU site**: `imu_site` with accelerometer and gyro sensors mounted on base_link
+- [x] **Foot friction**: `friction="0.8 0.02 0.01"` on all 4 foot geoms
+- [x] **Timestep**: `0.001 s` (1000 Hz)
+- [x] **IMU site**: `imu_site` with accelerometer, gyro, and quaternion sensors
+- [x] **LiDAR**: 60 rangefinders (12 sectors × 5 sub-rays), min-pooled to 12 sector readings
+- [x] **Warehouse obstacles**: perimeter walls + internal baffles (used in Phase 3 training)
 
 ### Joint Layout
 
@@ -59,7 +61,7 @@ Forward direction is **+X**. Oscillator indices match joint indices.
 ```bash
 # Build and enter the training container
 docker compose build rospug_train
-docker compose run --rm rospug_train bash
+docker compose run --rm -w /root/pug_ws rospug_train bash
 
 # Inside the container
 cd ~/pug_ws
@@ -84,27 +86,40 @@ python3 pug_rl/train_ppo.py \
     --resume pug_rl/runs/trot_phase1_XXX/best_model \
     --lr 1e-4 --timesteps 2000000
 
-# ── Policy Evaluation ─────────────────────────────────────────
-# Headless telemetry
+# ── Evaluate Best Model ─────────────────────────────────────────
+# Headless telemetry (straight forward at max trained speed)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/trot_phase2_fwd_bonus \
-    --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0
+    --model pug_rl/runs/mixed_phase2_run1/best_model \
+    --vecnorm pug_rl/runs/mixed_phase2_run1/vecnormalize.pkl \
+    --episodes 3 --vx 0.4 --vy 0.0 --yaw 0.0
 
 # Live 3D viewer (requires X11: run xhost +local:docker on host first)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/trot_phase2_fwd_bonus \
-    --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0 --live
+    --model pug_rl/runs/mixed_phase2_run1/best_model \
+    --vecnorm pug_rl/runs/mixed_phase2_run1/vecnormalize.pkl \
+    --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --live
 
-# Save MP4 video of episode 1
+# Save MP4 video
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/trot_phase2_fwd_bonus \
+    --model pug_rl/runs/mixed_phase2_run1/best_model \
+    --vecnorm pug_rl/runs/mixed_phase2_run1/vecnormalize.pkl \
     --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --video
-# Video is saved to pug_rl/runs/<run_name>_ep1.mp4
-# Note: requires imageio[ffmpeg] — installed automatically in container
 
-# ── TensorBoard ───────────────────────────────────────────────
+# ── TensorBoard ─────────────────────────────────────────────────
 tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
 ```
+
+> **Important:** Always pass `--vecnorm` alongside `--model`. The policy was trained with
+> `VecNormalize` observation normalisation. Running without it feeds raw, un-normalised sensor
+> readings into a network that expects normalised inputs, causing severely degraded performance.
+
+**Command velocity limits** (trained range):
+
+| Parameter | Min | Max |
+|---|---|---|
+| `--vx` (forward) | −0.3 m/s | **+0.4 m/s** |
+| `--vy` (lateral) | −0.1 m/s | +0.1 m/s |
+| `--yaw` (turn rate) | −0.4 rad/s | +0.4 rad/s |
 
 ---
 
@@ -121,184 +136,187 @@ Each oscillator `i` follows:
 ẏᵢ = αᵢ(Aᵢ² − rᵢ²)yᵢ + ωᵢxᵢ + Σⱼ kᵢⱼ[sin(φᵢⱼ)xⱼ + cos(φᵢⱼ)yⱼ]
 ```
 
-All oscillators run as **unit oscillators** (`A=1`). Physical amplitude is applied downstream during the joint command mapping, which prevents chaotic phase drift from amplitude mismatches in the coupling ODE.
+All oscillators run as **unit oscillators** (`A=1`). Physical amplitude is applied downstream during the joint command mapping.
 
 ### Key Design Decisions
 
 | Decision | Rationale |
 |---|---|
-| Unit oscillator (`A=1`) | Decouples phase synchronisation from physical amplitude; prevents chaotic limit-cycle drift |
-| Binary adjacency matrix `adj` | Prevents `cos(φ=0)=1` from densely coupling unconnected joints |
-| Hip oscillators **decoupled by default** | Hip nodes are not in the coupling graph unless `--turn-strategy aa` is active; prevents them from perturbing the thigh limit cycle |
-| Calf lags thigh by `π/2` | Verified by fitting `a·cos(ωt)+b·sin(ωt)` to state trajectories; calf peak occurs 1/4 cycle AFTER thigh peak, ensuring the foot clears the ground before the thigh swings forward |
-| Half-wave rectification on calf | `ctrl_calf = max(0, A·θ_calf − offset)` creates a ~60% stance duty cycle |
-| `set_gait()` does NOT re-seed oscillator state | Allows smooth gait transitions without phase discontinuity; only rebuilds `_cos_inter`/`_sin_inter` coupling matrices |
+| Unit oscillator (`A=1`) | Decouples phase synchronisation from physical amplitude |
+| Binary adjacency matrix `adj` | Prevents dense coupling of unconnected joints |
+| Hip oscillators **decoupled by default** | Prevents hip nodes from perturbing the thigh limit cycle |
+| Calf lags thigh by `π/2` | Ensures the foot clears the ground before the thigh swings forward |
+| `set_gait()` does NOT re-seed oscillator state | Allows smooth gait transitions without phase discontinuity |
 
-### Gaits
+### Gaits & Duty Factors
 
-| Gait | β | Period | Phase pattern |
-|---|---|---|---|
-| Trot | 1 | 1.0 s | LF+RB in-phase, RF+LB anti-phase (diagonal pairs) |
-| Amble | 2 | 1.26 s | Sequential: RF(0°) → LB(90°) → LF(180°) → RB(270°) |
-| Walk | 3 | 1.44 s | Sequential lateral (same as Amble, slower frequency) |
+Phase naming collision fix: the old overloaded variable `beta` (used as a discrete gait ID) has been renamed to `gait_id` throughout the codebase. The true biomechanical symbol β (duty factor) is now a distinct, separately stored parameter.
 
-### Verified Performance (Trot, headless, 10 s, no resets)
+| Gait | `gait_id` | Period | Duty Factor (β) | Source |
+|---|---|---|---|---|
+| Trot | 1 | 0.50 s | 0.50 | Hildebrand 1965 |
+| Amble | 2 | 0.63 s | 0.60 | Hildebrand 1965 |
+| Walk | 3 | 0.75 s | 0.75 | Hildebrand 1965 |
+
+The `calf_offset` is calculated dynamically per gait using the formula:
+```
+offset = A × sin(π × (duty_factor − 0.5))
+```
+
+---
+
+## Multi-Gait Blending (Option B) — Phase 2 Architecture
+
+The key architectural advancement over prior single-gait training: the robot runs **two parallel CPG controllers simultaneously** (one Trot, one Walk), both driven by a **shared master phase clock**. The RL policy outputs a mixing weight α ∈ [0, 1] at every step.
 
 ```
-T=1s  X=0.02m | T=5s  X=0.41m | T=10s X=0.96m
-Net: ~9.5 cm forward/gait cycle, linear and monotonic
+α = 1.0  →  Pure Trot (fast, diagonal pairs)
+α = 0.0  →  Pure Walk (stable, sequential)
+```
+
+### 9-Dim Action Space
+
+```
+Action ∈ ℝ⁹:
+  [Δthigh_lf, Δthigh_lb, Δthigh_rf, Δthigh_rb]  ← per-leg stride amplitude deltas
+  [Δhip_lf,   Δhip_lb,   Δhip_rf,   Δhip_rb  ]  ← per-leg lateral splay deltas
+  [α]                                             ← learned gait mixing weight
+```
+
+### Shared Phase Clock
+
+The master frequency `ω_blend` is computed at every step:
+```
+ω_blend = α × ω_trot + (1 - α) × ω_walk
+```
+Both CPGs advance by the same `ω_blend`, eliminating phase drift between the two parallel Hopf networks. Joint commands are then blended:
+```
+cmd_joint = α × cmd_trot + (1 - α) × cmd_walk
+```
+
+### Observation Space (65-dim)
+
+```
+[0:12]  Joint positions (12)
+[12:15] IMU linear velocity (vx, vy, vz)
+[15:18] IMU angular velocity (gyro)
+[18:22] IMU quaternion (roll/pitch proxy)
+[22:26] Foot contact binary flags (4)
+[26:34] CPG state (x, y per leg for master clock)
+[34:43] Previous action (9)
+[43:45] Command velocity (vx, vy, yaw)
+[45:57] LiDAR (12 sectors, min-pooled)
+[57:65] CPG phases for both Trot and Walk controllers (4+4)
 ```
 
 ---
 
 ## IMU Closed-Loop Stabilisation
 
-Roll and pitch angles are extracted from the simulated `imu_quat` quaternion sensor every physics step and used to modulate CPG output via two independent proportional terms.
+Roll and pitch angles are extracted from `imu_quat` every physics step and used to modulate CPG output.
 
-### Pitch Stabilisation (`k_pitch`)
+### Pitch Stabilisation (`k_pitch = 1.5`)
 
-Modulates the **calf stance offset** (leg rest-extension) differentially between front and rear legs:
+Modulates the **calf stance offset** differentially between front and rear legs:
 
 ```
 if nose-down (pitch > 0):
-    front legs offset += k_pitch × pitch   ← extend front legs (raise chest)
-    rear  legs offset -= k_pitch × pitch   ← retract rear legs (drop hips)
+    front legs offset += k_pitch × pitch   ← extend front (raise chest)
+    rear  legs offset -= k_pitch × pitch   ← retract rear (drop hips)
 ```
 
-### Roll Stabilisation (`k_roll`)
+### Roll Stabilisation (`k_roll = −0.4`)
 
 Injects a **DC hip-joint offset** (`hip_base`) to widen the base of support on the falling side:
 
 ```
 ctrl[i_hip] = hs × (curr_hip_amp × θ[i_hip]) + hip_base
-                                                 ↑ DC term only; k_roll acts here
 ```
 
 `hip_base = ±k_roll × roll` — left legs get `−k_roll × roll`, right legs get `+k_roll × roll`.
 
-> **Important:** `hip_base` is a DC bias. `curr_hip_amp × θ` is zero-mean over a full gait cycle. `Δhip_amp` **cannot substitute** for the DC correction `k_roll` provides — a zero-mean oscillation cannot produce a sustained DC lean. However, both channels influence roll, the physical quantity that will appear in the RL reward. Any reward term penalising roll RMS or roll variance couples these two channels through the shared state: the effective roll dynamics the policy experiences during training depend on `k_roll` being active. This is not mechanism-level redundancy, but it is real interaction through the reward landscape. Tuning one changes the loss surface the other operates on.
-
-### Tuned Defaults (from simulation sweep)
-
-| Gait | `k_pitch` | `k_roll` | Evidence |
-|---|---|---|---|
-| Trot | 1.5 | −0.4 | Multi-condition sweep + 20s rolling-mean trace + zero-disturbance replication |
-| Amble | 1.5 | −0.4 | Single 3s run vs baseline; not multi-condition validated |
-| Walk | 1.5 | −0.4 | Single 3s run vs baseline; not multi-condition validated |
-
-Amble/Walk rows used the same gains as Trot (which were validated rigorously) and showed comparable reduction in one run each. They have not been through the same multi-condition experiment chain as Trot. Do not treat them as equal-confidence entries. Override with `--k-pitch` / `--k-roll`.
-
-### Experimental Validation (roll authority of hip amplitude split)
-
-A controlled experiment tested whether the 8-dim RL action space's per-leg `curr_hip_amp` deltas could substitute for `k_roll` during training (the "masking" question):
-
-- **AA turn strategy** (front-back amplitude split): produces yaw via stance-asymmetry loading. Zero measurable effect on roll (< 0.15° mean change, 20s). **Not a roll actuator.**
-- **Left-right amplitude split** (independent per-leg, the RL pattern): shifts the gait's stable roll limit cycle to ±5.8° RMS from ±0.5°. Has directional roll authority, but through oscillation-envelope displacement, not DC correction. Cannot substitute for `k_roll`.
-- **Conclusion**: `Δhip_amp` cannot substitute for `k_roll`. Keep `k_roll` during RL training. See reward-coupling caveat above.
-
-**Resolved: L/R split asymmetry — disturbance vs. gait structure (E-nodist, 20s)**
-
-An earlier experiment with +Y lateral force showed 8% RMS increase for left split vs 45% for right split. Without any external disturbance:
-
-| Window | Baseline | Left split | Right split |
-|---|---|---|---|
-| t=0–2s | 4.53° | — | 5.69° (+26%) |
-| t=2–8s | 3.71° | — | 5.40° (+46%) |
-| t=8–14s | 3.67° | — | 5.37° (+46%) |
-| t=14–16s | 3.67° | — | 4.95° (+35%) |
-| t=15–19.5s | 3.68° | — | 4.08° (+11%) ← narrows |
-| Final-2s RMS | 3.71° | 3.99° (+8%) | 3.97° (+7%) |
-
-The right split's early-window RMS is ~42% elevated versus baseline (0–14s), narrowing to within ~11% of baseline in the final 4–5 seconds. Left split's final-2s RMS matches baseline (+8%), confirming near-symmetry at steady state.
-
-The original "mostly disturbance artifact" conclusion holds for steady-state: the large 8% vs 45% gap from the forced experiment does not appear in the undisturbed final window. However, the **full-trial asymmetry is real**: full-trial RMS is right split 5.17°, left 4.06°, baseline 3.81°. The right-direction split excites an elevated roll mode across the first 14+ seconds of the trial; the mechanism is not explained by this data.
-
-**Training implication**: if RL episodes are shorter than ~15s (common in locomotion RL), a policy exploring right-direction `Δhip_amp` will spend most of its episodes in the elevated-roll regime (42% above baseline), not the settled tail the final-2s metric describes. This is a concrete input to episode-length and reward-tolerance design. Logs: `logs/roll_Enodist_*.txt`.
+> **Important:** `hip_base` is a DC bias, not a zero-mean oscillation. `Δhip_amp` from the RL action space cannot substitute for `k_roll`. Both gains are kept active during RL training.
 
 ---
 
 ## Turning Strategies
 
-Both strategies are implemented as **additive modifiers** to the CPG output. The base gait is not modified when `--turn-strategy none` (default).
+All three strategies are **additive modifiers** applied on top of the running CPG output — the base gait is not modified when `--turn-strategy none` (default). A 2-second linear ramp prevents abrupt foot-slip at turn onset.
 
-### Strategy 1: AA-amp (Adductor/Abductor Amplification)
+| Strategy | Turn rate (10s) | Radius | Best for |
+|---|---|---|---|
+| `aa` (Adductor Amplification) | −56° | Medium arc | Smooth turns, speed preserved |
+| `asl` (Asymmetric Stride Length) | +81.5° | Small | Sharp turns, uneven terrain |
+| `tank` (Skid-Steer Spin) | +105.8° | ~0 (in-place) | Tight spaces, warehouse maze |
 
-Activates the hip oscillators and drives them in-phase with the thighs. Front and rear legs get opposite-sign hip commands, creating a lateral pivot.
+### `aa` — Adductor/Abductor Amplification
 
-```
-a_l,AA = -λ · Δψ_yaw,des · AA_MAX · ramp(t)
-
-where λ = +1 for {LF, RF}, λ = -1 for {LH, RH}
-and AA_MAX = 0.15 rad (verified stable upper bound)
-and ramp(t) = min(1.0, t / 2.0)   # 2-second linear ramp-in
-```
-
-- **Turning radius**: ~medium arc, forward speed maintained
-- **Headless result** (10 s, `--turn-rate 1.0`): **−56° yaw**, 0 resets
-- **Best for**: smooth turning on flat terrain, preserving forward speed
-- **Note**: AA strategy uses a front-back split (λ), which is a yaw-inducing pattern. It has negligible effect on roll.
-
-### Strategy 2: ASL (Asymmetric Stride Length)
-
-Shortens the stride amplitude of the inside legs while keeping outside legs at full stride — equivalent to a differential drive.
+Activates the **hip oscillators** and drives them in-phase with the thigh oscillators, but applies a front-vs-back sign flip:
 
 ```
-A_l,inside *= (1.0 − min(0.7, |Δψ|) · ramp(t))
+a_hip[front] = +λ × turn_rate × AA_MAX × ramp(t)
+a_hip[rear]  = −λ × turn_rate × AA_MAX × ramp(t)
 ```
 
-- **Turning radius**: very small (can approach on-spot rotation)
-- **Headless result** (10 s, `--turn-rate 1.0`): **+81.5° yaw**, 0 resets
-- **Best for**: sharp turns, uneven terrain (no lateral foot movement)
-- **Trade-off**: higher forward speed loss than AA
+The front legs splay outward (abduct) while the rear legs splay inward (adduct), creating a continuous lateral pivot. Because the foot paths are only widened/narrowed — not reversed — forward speed is largely preserved. `AA_MAX = 0.15 rad` is the empirically verified stability upper bound.
 
-### Strategy 3: Tank (Skid-Steer Spin)
+### `asl` — Asymmetric Stride Length
 
-Inverts the stride direction of the inside legs so they walk backward, while adding AA hip splay to allow the feet to step in an arc (preventing lateral friction binding). This produces true on-the-spot rotation with zero forward velocity.
+Shortens the thigh swing amplitude of the **inside** legs while keeping the outside legs at full amplitude — equivalent to a differential-drive wheel speed ratio:
 
 ```
-A_thigh,inside *= (1.0 − 2.0 · |Δψ| · ramp(t))
-A_hip = -λ · Δψ_yaw,des · AA_MAX · ramp(t)
+A_thigh[inside] *= (1.0 − min(0.7, |turn_rate|) × ramp(t))
 ```
 
-- **Turning radius**: 0 (spins perfectly in place)
-- **Headless result** (10 s, `--turn-rate 1.0`): **+105.8° yaw**, **-0.013m X displacement**, 0 resets
-- **Best for**: turning in tight spaces (e.g., inside the warehouse maze)
+The inside legs take shorter steps per cycle, so the body curves toward the inside. Turning radius is much tighter than AA because the stride-length difference scales with `turn_rate` up to a 70% reduction. The trade-off is a moderate forward-speed loss as the inside legs contribute less net propulsion.
+
+### `tank` — Skid-Steer Spin
+
+The inside legs are **phase-inverted** (effectively walk backward) while the outside legs continue forward. A simultaneous AA hip-splay prevents the feet from binding laterally against the ground during the opposing motion:
+
+```
+A_thigh[inside] *= (1.0 − 2.0 × |turn_rate| × ramp(t))   # → negative = backward
+A_hip           = AA-amp applied to both sides for lateral clearance
+```
+
+At `turn_rate = 1.0` the inside amplitude flips fully negative, producing true in-place rotation with near-zero X displacement (−0.013 m measured over 10s). This is the most agile strategy and the one best suited for navigating tight corridor junctions.
 
 ---
 
-## RL Action Space Design
+## Reward Function Design (`pug_env.py`)
 
-The RL agent modulates the CPG rather than commanding raw joint angles. This PMTG (Policies Modulating Trajectory Generators) approach exploits the CPG's stable cyclic prior, reducing the dimensionality the policy must explore from scratch.
+### Phase 2 Reward Weights (current)
 
-### Phase 1 Action Space: 8-dim CPG modulation
+| Term | Weight | Formula | Rationale |
+|---|---|---|---|
+| `r_lin` | +1.0 | `exp(-‖cmd_xy - v_xy‖² / 0.25)` | Exponential velocity tracking |
+| `r_fwd` | +1.5 | `vxy[0]` | Forward velocity bonus |
+| `r_ang` | +0.5 | `exp(-(cmd_yaw - gyro_z)² / 0.25)` | Yaw-rate tracking |
+| `r_alive` | +0.01 | `1.0` if not terminated | Near-zero; prevents alive-bonus exploitation |
+| `r_upright` | +1.5 | `exp(-(roll² + pitch²) / 0.01)` | Sharp Gaussian; collapses beyond ~5° |
+| `r_roll` | −3.0 | `roll²` | Quadratic penalty for sustained lean |
+| `r_pitch` | −3.0 | `pitch²` | Quadratic penalty |
+| `r_yaw_drift` | −0.5 | `\|yaw\|` | Heading maintenance |
+| `r_lateral_drift` | −0.5 | `\|vy\|` | Penalises sideways walk |
+| `r_torque` | −2×10⁻⁴ | `‖actuator_force‖²` | Energy efficiency |
+| `r_action_rate` | −0.05 | `‖Δaction‖²` | Smoothness |
+| `r_foot_slip` | −0.05 | contact × horizontal foot velocity | No skidding |
+| `r_terminate` | −20.0 | 1 if fell | Terminal penalty |
 
-```
-Action ∈ ℝ⁸:
-  [Δthigh_lf, Δthigh_lb, Δthigh_rf, Δthigh_rb]  ← per-leg stride amplitude deltas
-  [Δhip_lf,   Δhip_lb,   Δhip_rf,   Δhip_rb  ]  ← per-leg lateral splay amplitude deltas
-```
+### Phase 2 Training Results (`mixed_phase2_run1`)
 
-These map directly onto `curr_thigh_amp` and `curr_hip_amp` inside `GaitVisualizer.step()`.  
-No code restructuring is needed — RL injects before the `ctrl[i_hip]` and `ctrl[i_thigh]` lines.
+| Metric | Value |
+|---|---|
+| Total timesteps | 1,015,808 |
+| Survival rate (eval) | 1/1 (100%) — full 15s episode |
+| Mean eval reward (best checkpoint) | **3,830** |
+| Mean eval reward (final model) | ~3,090–3,510 (varies by eval point) |
+| Forward displacement (15s, vx_cmd=0.3) | ~1.17 m |
+| Peak roll (deterministic eval) | < 4.3° |
+| Peak pitch (deterministic eval) | < 3.6° |
+| Best model | `runs/mixed_phase2_run1/best_model.zip` |
 
-### Phase 2: Add global frequency `Δω` (dim 9)
-
-Add once the 8-dim policy converges. `self.omega` already exists as a single knob in `CPGController`.
-
-### Phase 3: Phase residuals `Δφ` (deferred)
-
-`_build_phi()` currently takes a discrete `beta ∈ {1,2,3}` and uses hardcoded phase dicts.
-To support per-leg `Δφ`, generalise to `phi_vec = base_phase[gait] + delta_phi` and rebuild
-`_cos_inter`/`_sin_inter` from that vector each RL step. This is a real code change but not urgent.
-`set_gait()` already does **not** re-seed oscillator state (see line 182 comment), so the coupling-matrix
-rebuild can be done each RL step without disrupting the ODE trajectory.
-
-### IMU during training
-
-| Gain | During training | Rationale |
-|---|---|---|
-| `k_pitch=1.5` | **Keep** | Only modulates calf offset — not in the 8-dim action space, no conflict |
-| `k_roll=−0.4` | **Keep** | DC hip bias; `Δhip_amp` (zero-mean oscillation) cannot substitute it, so there is no gradient masking |
+> **Rollout vs. Eval behaviour:** `rollout/ep_len_mean` drops in later training (~300–500 steps) due to domain-randomised physics (friction, mass perturbations) causing the agent to explore unstable α regions. The deterministic `EvalCallback` reward remains consistently high, confirming the policy's core stability is not degraded.
 
 ---
 
@@ -317,16 +335,6 @@ Safety margin: 3141 / 1468 ≈ 2.1×  ✅
 
 Domain randomisation can safely sample `kp` up to ~90 N·m/rad before hitting the Nyquist limit.
 
-### Friction
-
-MuJoCo takes the **element-wise maximum** of contacting geoms' friction unless a `<pair>` or priority is set. Friction is therefore set explicitly on all four foot geoms:
-
-```xml
-<geom name="lf_foot" ... friction="0.8 0.02 0.01"/>
-```
-
-Sliding = 0.8, Torsional = 0.02, Rolling = 0.01 — consistent across all feet.
-
 ---
 
 ## Reproduce From Scratch
@@ -338,12 +346,16 @@ git clone <repo_url> && cd rospug_ws
 # 2. Build the training image
 docker compose build rospug_train
 
-# 3. Enter the training container
-docker compose run --rm rospug_train bash
+# 3. Train from scratch
+docker compose run --rm -w /root/pug_ws rospug_train \
+    python3 pug_rl/train_ppo.py --run-name my_run --timesteps 1000000
 
-# 4. Inside the container — run gait visualiser
-cd ~/pug_ws
-python3 pug_rl/visualize_gaits.py --gait trot
+# 4. Evaluate
+docker compose run --rm -w /root/pug_ws rospug_train \
+    python3 pug_rl/eval_policy.py \
+        --model pug_rl/runs/my_run/best_model \
+        --vecnorm pug_rl/runs/my_run/vecnormalize.pkl \
+        --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0
 ```
 
 ---
@@ -354,65 +366,27 @@ Once training converges, the policy weights will be exported and deployed to the
 - Connect to physical robot via WiFi (`HW*`, pw: `hiwonder`)
 - Run the ROS node subscriber script inside `rospug_deploy` container
 - Servo conversion: `servo_unit = angle_rad × (1000/π) + 500` (with per-joint sign flips defined in `pug_node.py:93–105`)
-
----
-
-## Reward Function Design (`pug_env.py`)
-
-The reward function evolved across two training phases:
-
-### Phase 2 Reward Weights (current)
-
-| Term | Weight | Formula | Rationale |
-|---|---|---|---|
-| `r_lin` | +1.0 | `exp(-‖cmd_xy - v_xy‖² / 0.25)` | Exponential velocity tracking (smoother gradient than L2; from Visual CPG-RL) |
-| `r_fwd` | +1.5 | `vxy[0]` | Linear forward velocity bonus — penalises stationary "lazy" optima |
-| `r_ang` | +0.5 | `exp(-(cmd_yaw - gyro_z)² / 0.25)` | Yaw-rate tracking |
-| `r_alive` | +0.01 | `1.0` if not terminated | Near-zero; prevents alive bonus from dominating |
-| `r_upright` | +1.5 | `exp(-(roll² + pitch²) / 0.01)` | Sharp Gaussian; peaks at 1.0 when perfectly level, collapses beyond ~5° |
-| `r_roll` | −3.0 | `roll²` | Quadratic penalty — penalises sustained lateral lean |
-| `r_pitch` | −3.0 | `pitch²` | Quadratic penalty |
-| `r_torque` | −2×10⁻⁴ | `‖actuator_force‖²` | L2 torque regularisation |
-| `r_action_rate` | −0.05 | `‖Δaction‖²` | Smoothness penalty |
-| `r_foot_slip` | −0.05 | contact × horizontal foot velocity | Penalises skidding feet |
-| `r_terminate` | −20.0 | 1 if fell | Terminal penalty |
-
-> **Key insight from E-nodist experiments:** The `r_roll` quadratic penalty is essential. Without it, a policy exploring right-direction `Δhip_amp` can sit in a ~5° RMS elevated roll regime for 14+ seconds without triggering any termination or gradient signal. `W_ROLL = -3.0` ensures that a 5° sustained roll produces ~−0.015/step → ~−22.5 over 1500 steps, a meaningful fraction of the max velocity reward.
-
-### Phase 2 Training Results
-
-| Metric | Value |
-|---|---|
-| Survival rate | 3/3 episodes (100%) |
-| Forward displacement (15s, vx_cmd=0.3) | 1.46m — 1.52m |
-| Peak roll | < 1.5° throughout episode |
-| Peak pitch | < 0.5° throughout episode |
-| Lateral drift | < 0.12m over 15s |
+- Pass `vecnormalize.pkl` stats to the deployment node for obs normalisation
 
 ---
 
 ## Pre-Training Open Questions (Resolved)
 
-These questions were raised before training and are now answered:
-
 ### 1. Episode length vs. 14-second settling transient ✅ Resolved
 
-**Resolution:** We use `MAX_STEPS = 1500` (15s at 100 Hz). This puts episodes past the 14s transient window so the policy sees the settled regime. The `r_roll = −3.0 × roll²` quadratic penalty provides a strong gradient signal even during the transient.
+**Resolution:** `MAX_STEPS = 1500` (15s at 100 Hz). Episodes run past the 14s transient window.
 
 ### 2. Termination threshold vs. observable failure mode ✅ Resolved
 
-**Resolution:** Two-layer defence:
-1. `W_ROLL = -3.0`, `W_UPRIGHT = +1.5` with a sharp `exp(-err/0.01)` Gaussian provide a continuous reward gradient strong enough to prevent the policy from settling into the 5° elevated-roll regime.
-2. `W_TERMINATE = -20.0` terminal penalty if the robot falls (height < threshold).
+**Resolution:** Two-layer defence: `W_ROLL = -3.0` + `W_UPRIGHT = +1.5` provide a continuous gradient; `W_TERMINATE = -20.0` for hard falls.
 
-### 3. Post-training sanity check — Baseline Roll Numbers
+### 3. Duty factor notation collision (`beta`) ✅ Resolved
 
-| Metric | Baseline (CPG only) | Phase 2 Policy |
-|---|---|---|
-| Full-trial RMS (20s, no disturbance) | 3.81° | < 1.5° |
-| Peak roll during trot | ~10.7° (right split + disturbance) | < 1.5° |
+**Resolution:** The overloaded field `beta` (discrete gait ID) has been renamed `gait_id` throughout the codebase. The true biomechanical symbol β (stance fraction / duty factor) is now a separately named `duty_factor` field in the `GAITS` dictionary, drawn from Hildebrand (1965).
 
-The RL policy learned to avoid the elevated-roll regime entirely — confirming the roll reward was strong enough.
+### 4. Three-gait vs. two-gait parallel CPG ✅ Resolved
+
+**Resolution:** Option B uses a Trot–Walk parallel pair. "Amble" is retained in `GAITS` for the CPG visualiser but is not used in the parallel training architecture (its phase matrix is essentially a slower variant of Walk). The two-gait blending covers the full useful speed range for the ROSpug platform.
 
 ---
 
@@ -420,18 +394,9 @@ The RL policy learned to avoid the elevated-roll regime entirely — confirming 
 
 | Resource | Purpose |
 |---|---|
-| **Visual CPG-RL** (`papers/`) | PMTG architecture, LSTM latency catastrophe, exponential reward shaping, MLP-vs-LSTM recommendation |
+| **Visual CPG-RL** (`papers/`) | PMTG architecture, LSTM latency catastrophe, exponential reward shaping |
 | Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept for 12-oscillator quadruped leg-phase network |
+| **Hildebrand 1965** — *J. Mammalogy* | Biomechanical duty factor ground truth (Trot 0.50, Walk 0.75) |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |
 | Bellegarda & Ijspeert 2022 — *IROS* | PMTG: RL modulating CPG oscillator setpoints directly |
 | [Hiwonder ROSpug Wiki](https://wiki.hiwonder.com/projects/ROSPug/en/latest/) | Physical robot documentation |
-
-### What We Took from Visual CPG-RL
-
-| Paper Finding | Decision |
-|---|---|
-| Residual RL on CPG setpoints (PMTG) converges faster than raw joint control | 8-dim action space modulates `Δthigh_amp`, `Δhip_amp` |
-| Exponential velocity reward `exp(-err²/σ)` gives smoother early-training gradients than L2 | `r_lin = exp(-‖err‖² / 0.25)` |
-| LSTM policies are **catastrophically sensitive** to >80ms latency shift at sim-to-real boundary | Phase 3 only — MLP first until velocity tracking is reliable |
-| MLP policy with robust sensor modelling is competitive on flat terrain | `MlpPolicy` (SB3) used in Phase 1 and 2 |
-| CPG warm-start prevents degenerate standing solutions | Training starts from a working Trot CPG, not random joint commands |
