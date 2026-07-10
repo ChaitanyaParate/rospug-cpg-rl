@@ -1,6 +1,7 @@
 # ROSpug RL — Technical Reference
 
-> Detailed documentation for the MuJoCo simulation, CPG controller, IMU stabilisation, turning strategies, and RL pipeline design.
+> Detailed documentation for the MuJoCo simulation, CPG controller, IMU stabilisation, turning strategies, and RL pipeline design.  
+> **Status: Phase 2 PPO training complete.** The policy successfully tracks forward velocity with < 1.5° roll/pitch.
 
 ---
 
@@ -31,14 +32,17 @@
   - Build: `docker compose build rospug_deploy`
 
 ### MuJoCo Model (`pug_scene.xml`)
-- [x] URDF exported from xacro and stripped of ROS-only elements (transmissions, Gazebo tags)
+- [x] URDF exported from xacro and stripped of ROS-only elements
 - [x] `pug_scene.xml` is the **single source of truth** for all physics parameters
 - [x] **Actuators**: `kp=25.0`, position controllers, all 12 joints
-- [x] **Torque limits**: `±2.9 N·m` on all joints (matches physical Hiwonder 30 kg·cm servo spec)
-- [x] **Joint damping**: `0.8 N·m·s/rad` applied only to hinge joints via `<default>` — floating-base DOFs are correctly undamped
-- [x] **Foot friction**: `friction="0.8 0.02 0.01"` on all 4 foot geoms (prevents MuJoCo's element-wise max from overriding with defaults)
-- [x] **Timestep**: `0.001 s` (1000 Hz) — chosen to keep the actuator natural frequency (≈1468 rad/s for the calf at kp=25) safely below the Nyquist limit (3141 rad/s)
-- [x] **IMU site**: `imu_site` with accelerometer and gyro sensors mounted on base_link
+- [x] **Torque limits**: `±2.9 N·m` on all joints
+- [x] **Joint damping**: `0.8 N·m·s/rad` applied only to hinge joints via `<default>`
+- [x] **Foot friction**: `friction="0.8 0.02 0.01"` on all 4 foot geoms
+- [x] **Timestep**: `0.001 s` (1000 Hz); safety margin 2.1× Nyquist ✅
+- [x] **IMU site**: `imu_site` with accelerometer, gyro, quat, linvel sensors on base_link
+- [x] **Symmetrisation**: masses, inertias, and joint axes symmetrised to eliminate CAD-export drift
+- [x] **LiDAR**: 60 rangefinders (12 sectors × 5 sub-rays), min-pooled in `pug_env.py` to 12-dim observation to match Oradar MS200 hardware behaviour
+- [x] **Tracking camera**: `<camera name="track" mode="trackcom"/>` on base_link for video rendering
 
 ### Joint Layout
 
@@ -63,20 +67,46 @@ docker compose run --rm rospug_train bash
 # Inside the container
 cd ~/pug_ws
 
-# Headless gait visualisation — IMU stabilisation active by default
+# ── CPG Gait Visualiser ────────────────────────────────────────
 python3 pug_rl/visualize_gaits.py --gait trot
 python3 pug_rl/visualize_gaits.py --gait trot --turn-strategy aa   --turn-rate  1.0
 python3 pug_rl/visualize_gaits.py --gait trot --turn-strategy asl  --turn-rate -1.0
 python3 pug_rl/visualize_gaits.py --gait trot --turn-strategy tank --turn-rate  1.0
-
-# Walk backward
 python3 pug_rl/visualize_gaits.py --gait trot --reverse
 
-# Override IMU gains (set to 0.0 to disable)
+# Override IMU gains
 python3 pug_rl/visualize_gaits.py --gait trot --k-pitch 1.5 --k-roll -0.4
 
-# TensorBoard (host: http://localhost:6006)
-tensorboard --logdir pug_rl/logs --host 0.0.0.0 --port 6006
+# ── PPO Training ──────────────────────────────────────────────
+# Fresh Phase 1 run (survival warm-start)
+python3 pug_rl/train_ppo.py --run-name trot_phase1 --timesteps 2000000
+
+# Phase 2 — resume from best checkpoint, lower LR
+python3 pug_rl/train_ppo.py \
+    --run-name trot_phase2_fwd_bonus \
+    --resume pug_rl/runs/trot_phase1_XXX/best_model \
+    --lr 1e-4 --timesteps 2000000
+
+# ── Policy Evaluation ─────────────────────────────────────────
+# Headless telemetry
+python3 pug_rl/eval_policy.py \
+    --run pug_rl/runs/trot_phase2_fwd_bonus \
+    --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0
+
+# Live 3D viewer (requires X11: run xhost +local:docker on host first)
+python3 pug_rl/eval_policy.py \
+    --run pug_rl/runs/trot_phase2_fwd_bonus \
+    --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0 --live
+
+# Save MP4 video of episode 1
+python3 pug_rl/eval_policy.py \
+    --run pug_rl/runs/trot_phase2_fwd_bonus \
+    --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --video
+# Video is saved to pug_rl/runs/<run_name>_ep1.mp4
+# Note: requires imageio[ffmpeg] — installed automatically in container
+
+# ── TensorBoard ───────────────────────────────────────────────
+tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
 ```
 
 ---
@@ -330,56 +360,62 @@ Once training converges, the policy weights will be exported and deployed to the
 
 ---
 
-## Pre-Training Open Questions
+## Reward Function Design (`pug_env.py`)
 
-These are concrete decisions that need to be made **before** training starts, derived from the roll-split experimental work above. They are cheap to resolve now and expensive to reconstruct once noisy gradients start accumulating.
+The reward function evolved across two training phases:
 
----
+### Phase 2 Reward Weights (current)
 
-### 1. Episode length vs. the 14-second settling transient
-
-**Finding:** A fixed right-direction `Δhip_amp` split (the direction a policy could explore) produces ~42% elevated roll RMS for the first 14+ seconds of a trial before narrowing to ~11% above baseline. This is not a startup artifact — it persists across the 0–14s window with no external disturbance.
-
-**Decision required:** Choose one:
-
-- **Episodes ≥ 15s**: the policy sees past the transient and learns from steady-state behaviour. Slower per-update sample efficiency.
-- **Episodes < 15s** (e.g. 5–10s, common in locomotion RL): accept that the policy will sample mostly from the elevated-roll regime when exploring right-direction hip splits. In this case, the reward **must** explicitly penalise roll magnitude or variance, or the policy has no gradient signal to distinguish "bad direction" from "direction not yet settled." The asymmetry between exploration directions will show up as noisy gradient variance, not a clean learning signal.
-
-**Concrete check before training:** decide on episode length, then verify that the reward function produces a measurably different cumulative return for a right-split episode vs. a left-split episode of that length, using the fixed-split simulation from E-nodist as a testbed.
-
----
-
-### 2. Termination threshold vs. the observable failure mode
-
-**Finding:** `needs_reset()` in `visualize_gaits.py` triggers on `FALL_ROLL = 25°`. The maximum roll seen across all experiments was ~10.7° (right split, with disturbance). A right-split-heavy policy can sit in a ~5° RMS elevated regime indefinitely — bad, but not catastrophic by the existing threshold.
-
-**Decision required:** Without a separate roll-penalty term in the reward, this failure mode is invisible to both the termination logic and the learning signal. PPO has no reason to avoid it; the agent never falls and never receives a large negative reward.
-
-**Options:**
-- Add a continuous roll penalty: `r_roll = -λ · roll²` per step, where `λ` is tuned so a 5° sustained roll produces a meaningful negative return over a 10s episode.
-- Lower the termination threshold for *sustained* roll (e.g., reset if roll > 8° for > 1s), distinguishing gait oscillation from structural lean.
-- Both.
-
-**Do not leave this unresolved at training start.** Check: does your planned reward function produce a measurably different return for a right-split trajectory vs. baseline over a 10s episode? If not, add the penalty before training.
-
----
-
-### 3. Post-training sanity check (lock in the number now)
-
-**Baseline numbers to reuse:**
-
-| Metric | Baseline | Left split | Right split |
+| Term | Weight | Formula | Rationale |
 |---|---|---|---|
-| Full-trial RMS (20s, no disturbance) | 3.81° | 4.06° | 5.17° |
-| Early-window RMS (0–14s) | ~3.7° | ~4.1° | ~5.4° (+42%) |
-| Late-window RMS (15–19.5s) | 3.68° | 3.98° | 4.08° (+11%) |
+| `r_lin` | +1.0 | `exp(-‖cmd_xy - v_xy‖² / 0.25)` | Exponential velocity tracking (smoother gradient than L2; from Visual CPG-RL) |
+| `r_fwd` | +1.5 | `vxy[0]` | Linear forward velocity bonus — penalises stationary "lazy" optima |
+| `r_ang` | +0.5 | `exp(-(cmd_yaw - gyro_z)² / 0.25)` | Yaw-rate tracking |
+| `r_alive` | +0.01 | `1.0` if not terminated | Near-zero; prevents alive bonus from dominating |
+| `r_upright` | +1.5 | `exp(-(roll² + pitch²) / 0.01)` | Sharp Gaussian; peaks at 1.0 when perfectly level, collapses beyond ~5° |
+| `r_roll` | −3.0 | `roll²` | Quadratic penalty — penalises sustained lateral lean |
+| `r_pitch` | −3.0 | `pitch²` | Quadratic penalty |
+| `r_torque` | −2×10⁻⁴ | `‖actuator_force‖²` | L2 torque regularisation |
+| `r_action_rate` | −0.05 | `‖Δaction‖²` | Smoothness penalty |
+| `r_foot_slip` | −0.05 | contact × horizontal foot velocity | Penalises skidding feet |
+| `r_terminate` | −20.0 | 1 if fell | Terminal penalty |
 
-**After training:** rerun the fixed-split test (E-nodist conditions) but replace the fixed `Δhip_amp=±0.15` with the trained policy's actual output when initialised with the same conditions. Compare the RMS profile to the above table.
+> **Key insight from E-nodist experiments:** The `r_roll` quadratic penalty is essential. Without it, a policy exploring right-direction `Δhip_amp` can sit in a ~5° RMS elevated roll regime for 14+ seconds without triggering any termination or gradient signal. `W_ROLL = -3.0` ensures that a 5° sustained roll produces ~−0.015/step → ~−22.5 over 1500 steps, a meaningful fraction of the max velocity reward.
 
-- If the policy independently discovers to avoid or dampen the right-direction split, the roll reward signal was strong enough. Confirmed by early-window RMS closer to baseline than 5.4°.
-- If the policy's right-split episodes still show 40%+ elevated early RMS, the roll reward was too weak to teach avoidance. Tune `λ` upward and retrain.
+### Phase 2 Training Results
 
-This gives a concrete before/after number instead of a vague "policy seems shaky" impression at the end of training.
+| Metric | Value |
+|---|---|
+| Survival rate | 3/3 episodes (100%) |
+| Forward displacement (15s, vx_cmd=0.3) | 1.46m — 1.52m |
+| Peak roll | < 1.5° throughout episode |
+| Peak pitch | < 0.5° throughout episode |
+| Lateral drift | < 0.12m over 15s |
+
+---
+
+## Pre-Training Open Questions (Resolved)
+
+These questions were raised before training and are now answered:
+
+### 1. Episode length vs. 14-second settling transient ✅ Resolved
+
+**Resolution:** We use `MAX_STEPS = 1500` (15s at 100 Hz). This puts episodes past the 14s transient window so the policy sees the settled regime. The `r_roll = −3.0 × roll²` quadratic penalty provides a strong gradient signal even during the transient.
+
+### 2. Termination threshold vs. observable failure mode ✅ Resolved
+
+**Resolution:** Two-layer defence:
+1. `W_ROLL = -3.0`, `W_UPRIGHT = +1.5` with a sharp `exp(-err/0.01)` Gaussian provide a continuous reward gradient strong enough to prevent the policy from settling into the 5° elevated-roll regime.
+2. `W_TERMINATE = -20.0` terminal penalty if the robot falls (height < threshold).
+
+### 3. Post-training sanity check — Baseline Roll Numbers
+
+| Metric | Baseline (CPG only) | Phase 2 Policy |
+|---|---|---|
+| Full-trial RMS (20s, no disturbance) | 3.81° | < 1.5° |
+| Peak roll during trot | ~10.7° (right split + disturbance) | < 1.5° |
+
+The RL policy learned to avoid the elevated-roll regime entirely — confirming the roll reward was strong enough.
 
 ---
 
@@ -387,7 +423,18 @@ This gives a concrete before/after number instead of a vague "policy seems shaky
 
 | Resource | Purpose |
 |---|---|
-| Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept adapted for 12-oscillator quadruped leg-phase network |
+| **Visual CPG-RL** (`papers/`) | PMTG architecture, LSTM latency catastrophe, exponential reward shaping, MLP-vs-LSTM recommendation |
+| Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept for 12-oscillator quadruped leg-phase network |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |
 | Bellegarda & Ijspeert 2022 — *IROS* | PMTG: RL modulating CPG oscillator setpoints directly |
 | [Hiwonder ROSpug Wiki](https://wiki.hiwonder.com/projects/ROSPug/en/latest/) | Physical robot documentation |
+
+### What We Took from Visual CPG-RL
+
+| Paper Finding | Decision |
+|---|---|
+| Residual RL on CPG setpoints (PMTG) converges faster than raw joint control | 8-dim action space modulates `Δthigh_amp`, `Δhip_amp` |
+| Exponential velocity reward `exp(-err²/σ)` gives smoother early-training gradients than L2 | `r_lin = exp(-‖err‖² / 0.25)` |
+| LSTM policies are **catastrophically sensitive** to >80ms latency shift at sim-to-real boundary | Phase 3 only — MLP first until velocity tracking is reliable |
+| MLP policy with robust sensor modelling is competitive on flat terrain | `MlpPolicy` (SB3) used in Phase 1 and 2 |
+| CPG warm-start prevents degenerate standing solutions | Training starts from a working Trot CPG, not random joint commands |

@@ -6,7 +6,6 @@ import argparse
 import numpy as np
 import mujoco
 import mujoco.viewer
-
 # ═══════════════════════════════════════════════════════════════════════════════
 # Configuration & Globals
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -255,12 +254,16 @@ def reset_robot(model, data, x: float = 0.0, y: float = 0.0):
 
 
 class GaitVisualizer:
-    def __init__(self, gait_idx: int = 0, turn_strategy: str = "none", turn_rate: float = 0.0, reverse: bool = False):
+    def __init__(self, gait_idx: int = 0, turn_strategy: str = "none", turn_rate: float = 0.0, reverse: bool = False, k_pitch: float = None, k_roll: float = None):
         self.gait_idx = gait_idx
         self.turn_strategy = turn_strategy
         self.turn_rate = max(-1.0, min(1.0, turn_rate))
         self.gait = GAITS[self.gait_idx]
         self.reverse = reverse
+        self.user_k_pitch = k_pitch
+        self.user_k_roll = k_roll
+        
+        self.update_gains()
         
         enable_hip = (self.turn_strategy == 'aa' and self.turn_rate != 0.0)
         self.cpg = CPGController(beta=self.gait['beta'], enable_hip=enable_hip, reverse=self.reverse)
@@ -269,9 +272,21 @@ class GaitVisualizer:
         self.state_time = 0.0
         self.turn_elapsed = 0.0  # seconds since CPG started, used for ramp-in
 
+    def update_gains(self):
+        if self.user_k_pitch is not None:
+            self.k_pitch = self.user_k_pitch
+        else:
+            self.k_pitch = 1.5
+            
+        if self.user_k_roll is not None:
+            self.k_roll = self.user_k_roll
+        else:
+            self.k_roll = -0.4
+
     def next_gait(self):
         self.gait_idx = (self.gait_idx + 1) % len(GAITS)
         self.gait = GAITS[self.gait_idx]
+        self.update_gains()
         self.cpg.set_gait(beta=self.gait['beta'])
         # Do not reset to SETTLING. Stay in RUNNING so the CPG smoothly interpolates.
         self.state_time = 0.0
@@ -291,6 +306,7 @@ class GaitVisualizer:
         print(f"  {self.gait['description']}")
         print(f"  β={self.gait['beta']}  T={self.gait['period']:.2f}s  ω={self.cpg.omega[0]:.2f} rad/s")
         print(f"  CPG: α={CPG_ALPHA}  A_thigh={CPG_A[1]:.2f}  A_calf={CPG_A[2]:.2f}")
+        print(f"  IMU: k_pitch={self.k_pitch:.1f}  k_roll={self.k_roll:.1f}")
         
         if self.turn_strategy != "none" and self.turn_rate != 0.0:
             print(f"  TURNING: {self.turn_strategy.upper()} strategy, rate={self.turn_rate:+.2f}")
@@ -315,6 +331,13 @@ class GaitVisualizer:
             turn_scale = min(1.0, self.turn_elapsed / 2.0)
             theta = self.cpg.step(DT)
 
+            # IMU Roll and Pitch Extraction
+            roll, pitch = 0.0, 0.0
+            if len(data.sensordata) >= 10:
+                qw, qx, qy, qz = data.sensordata[6:10]
+                roll  = math.atan2(2*(qw*qx + qy*qz), 1 - 2*(qx*qx + qy*qy))
+                pitch = math.asin(max(-1.0, min(1.0, 2*(qw*qy - qz*qx))))
+
             ctrl = np.zeros(model.nu)
             for leg, (i_hip, i_thigh, i_calf) in IDX.items():
                 hs = HIP_SIGN[leg]
@@ -323,6 +346,26 @@ class GaitVisualizer:
                 
                 curr_hip_amp = HIP_AMP
                 curr_thigh_amp = THIGH_AMP
+                
+                # Base offsets
+                calf_offset = CALF_STANCE_OFFSET
+                hip_base = 0.0
+
+                # Pitch compensation: modulate calf offset
+                # If pitch > 0 (nose down), extend front legs (larger offset), retract rear legs (smaller offset)
+                if self.k_pitch != 0.0:
+                    if leg in ['lf', 'rf']:
+                        calf_offset += self.k_pitch * pitch
+                    else:
+                        calf_offset -= self.k_pitch * pitch
+                
+                # Roll compensation: modulate base hip angle
+                # If roll > 0 (right), right legs splay outwards (positive), left legs adduct (positive)
+                if self.k_roll != 0.0:
+                    if leg in ['lf', 'lb']:
+                        hip_base -= self.k_roll * roll
+                    else:
+                        hip_base += self.k_roll * roll
                 
                 # Apply turning strategies
                 if self.turn_strategy == 'aa' and self.turn_rate != 0.0:
@@ -358,13 +401,12 @@ class GaitVisualizer:
                     lam = 1.0 if leg in ['lf', 'rf'] else -1.0
                     curr_hip_amp = -lam * tank_rate * AA_MAX * turn_scale
 
-                # Hip: lateral balance shift
-                ctrl[i_hip]   = hs * (curr_hip_amp * theta[i_hip])
+                # Hip: lateral balance shift + roll stabilization
+                ctrl[i_hip]   = hs * (curr_hip_amp * theta[i_hip]) + hip_base
                 # Thigh: fore-aft swing
                 ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh])
-                # Calf: knee flexion (rectified with stance offset for 60% stance duty cycle)
-                # Max lift will be CALF_AMP - CALF_STANCE_OFFSET = 0.50 - 0.15 = 0.35 rad
-                ctrl[i_calf]  = cs * max(0.0, CALF_AMP * theta[i_calf] - CALF_STANCE_OFFSET)
+                # Calf: knee flexion (rectified with dynamically stabilized stance offset)
+                ctrl[i_calf]  = cs * max(0.0, CALF_AMP * theta[i_calf] - calf_offset)
 
             return ctrl
         
@@ -372,6 +414,7 @@ class GaitVisualizer:
 
 
 def main():
+    from pug_env import SENSOR_LIDAR_SLICE, LIDAR_SECTORS, LIDAR_SUBRAYS, LIDAR_REAR_MASK, LIDAR_CLIP_MAX, LIDAR_CLIP_MIN, LIDAR_NOISY_DIST, LIDAR_NOISE_MAX
     parser = argparse.ArgumentParser(description="Visualize Hopf CPG gaits for ROSpug")
     parser.add_argument("--gait", type=str, choices=["trot", "amble", "walk", "all"],
                         default="walk", help="Gait to visualize")
@@ -385,6 +428,10 @@ def main():
                         help="Walk backward by reversing CPG intra-leg phase coupling")
     parser.add_argument("--duration", type=float, default=0.0,
                         help="Headless run duration in seconds (0 = infinite, Ctrl+C to stop)")
+    parser.add_argument("--k-pitch", type=float, default=None,
+                        help="Proportional gain for IMU-based pitch stabilization (modulates calf extension)")
+    parser.add_argument("--k-roll", type=float, default=None,
+                        help="Proportional gain for IMU-based roll stabilization (modulates hip splay)")
     args = parser.parse_args()
 
     # Auto-detect headless: no DISPLAY env var means no X11 available
@@ -407,7 +454,7 @@ def main():
     if args.gait != "all":
         gait_idx = next(i for i, g in enumerate(GAITS) if g['name'].lower() == args.gait)
     
-    viz = GaitVisualizer(gait_idx=gait_idx, turn_strategy=args.turn_strategy, turn_rate=args.turn_rate, reverse=args.reverse)
+    viz = GaitVisualizer(gait_idx=gait_idx, turn_strategy=args.turn_strategy, turn_rate=args.turn_rate, reverse=args.reverse, k_pitch=args.k_pitch, k_roll=args.k_roll)
     reset_robot(model, data)
     viz.print_gait_info()
 
@@ -415,7 +462,7 @@ def main():
         # ── Headless simulation loop (no viewer, OSMesa rendering) ───────────
         print("[headless] Running physics-only simulation (no GUI). Ctrl+C to stop.")
         reset_count = 0
-        last_print   = time.time()
+        last_print_sim = 0.0
         sim_time     = 0.0
         t0           = time.time()
 
@@ -438,29 +485,36 @@ def main():
                     viz.next_gait()
                     viz.print_gait_info()
 
-                # Print telemetry every 1 s of wall-clock time
-                if time.time() - last_print >= 1.0:
+                # Print telemetry every 1 s of simulation time
+                if sim_time - last_print_sim >= 1.0:
                     bx, by, bz = data.qpos[0], data.qpos[1], data.qpos[2]
                     print(f"  [T={sim_time:6.1f}s] pos=({bx:.3f}, {by:.3f}, {bz:.3f})  "
                           f"resets={reset_count}", flush=True)
 
-                    if len(data.sensordata) >= 25:
+                    if len(data.sensordata) >= SENSOR_LIDAR_SLICE.stop:
                         accel = data.sensordata[0:3]
                         gyro  = data.sensordata[3:6]
-                        lidar_data = data.sensordata[13:25].copy()
-                        for i in range(12):
-                            if 4 <= i <= 8:
-                                lidar_data[i] = 12.0
+                        # Fetch raw 60 sub-rays
+                        raw_lidar = data.sensordata[SENSOR_LIDAR_SLICE].copy()
+                        raw_lidar[raw_lidar < 0] = LIDAR_CLIP_MAX
+                        # Min-pool 5 sub-rays per sector
+                        lidar_data = raw_lidar.reshape(LIDAR_SECTORS, LIDAR_SUBRAYS).min(axis=1)
+                        
+                        for i in range(LIDAR_SECTORS):
+                            if i in LIDAR_REAR_MASK:
+                                lidar_data[i] = LIDAR_CLIP_MAX
                                 continue
-                            if 0 < lidar_data[i] < 3.0:
-                                noise_std = max(0.0, 0.15 * (1.0 - (lidar_data[i] / 3.0)))
+                            if lidar_data[i] < LIDAR_NOISY_DIST:
+                                noise_std = LIDAR_NOISE_MAX * max(0.0, 1.0 - (lidar_data[i] / LIDAR_NOISY_DIST))
                                 lidar_data[i] += np.random.normal(0, noise_std)
-                            lidar_data[i] = min(max(lidar_data[i], 12.0), 12.0)
+                            if lidar_data[i] < LIDAR_CLIP_MIN or lidar_data[i] > LIDAR_CLIP_MAX:
+                                lidar_data[i] = LIDAR_CLIP_MAX
+                                
                         lidar_str = " ".join([f"{v:.1f}" for v in lidar_data])
                         print(f"  [Sensors] Accel: [{accel[0]:.2f} {accel[1]:.2f} {accel[2]:.2f}] "
                               f"| Gyro: [{gyro[0]:.2f} {gyro[1]:.2f} {gyro[2]:.2f}] "
                               f"| LiDAR: [{lidar_str}]", flush=True)
-                    last_print = time.time()
+                    last_print_sim = sim_time
 
                 # Honour --duration if specified
                 if args.duration > 0 and sim_time >= args.duration:
@@ -506,21 +560,23 @@ def main():
 
                 # Print sensor data every 1 second
                 if time.time() - last_print >= 1.0:
-                    if len(data.sensordata) >= 25:
+                    if len(data.sensordata) >= SENSOR_LIDAR_SLICE.stop:
                         accel = data.sensordata[0:3]
                         gyro  = data.sensordata[3:6]
-                        lidar_data = data.sensordata[13:25].copy()
-                        for i in range(12):
-                            if 4 <= i <= 8:
-                                lidar_data[i] = 12.0
+                        raw_lidar = data.sensordata[SENSOR_LIDAR_SLICE].copy()
+                        raw_lidar[raw_lidar < 0] = LIDAR_CLIP_MAX
+                        lidar_data = raw_lidar.reshape(LIDAR_SECTORS, LIDAR_SUBRAYS).min(axis=1)
+                        
+                        for i in range(LIDAR_SECTORS):
+                            if i in LIDAR_REAR_MASK:
+                                lidar_data[i] = LIDAR_CLIP_MAX
                                 continue
-                            if 0 < lidar_data[i] < 3.0:
-                                noise_std = max(0.0, 0.15 * (1.0 - (lidar_data[i] / 3.0)))
+                            if lidar_data[i] < LIDAR_NOISY_DIST:
+                                noise_std = LIDAR_NOISE_MAX * max(0.0, 1.0 - (lidar_data[i] / LIDAR_NOISY_DIST))
                                 lidar_data[i] += np.random.normal(0, noise_std)
-                            if lidar_data[i] < 0.2:
-                                lidar_data[i] = 12.0
-                            elif lidar_data[i] > 12.0:
-                                lidar_data[i] = 12.0
+                            if lidar_data[i] < LIDAR_CLIP_MIN or lidar_data[i] > LIDAR_CLIP_MAX:
+                                lidar_data[i] = LIDAR_CLIP_MAX
+                                
                         lidar_str = " ".join([f"{v:.1f}" for v in lidar_data])
                         print(f"  [Sensors] Accel: [{accel[0]:.2f} {accel[1]:.2f} {accel[2]:.2f}] "
                               f"| Gyro: [{gyro[0]:.2f} {gyro[1]:.2f} {gyro[2]:.2f}] "

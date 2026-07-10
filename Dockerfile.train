@@ -36,6 +36,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglfw3-dev \
     libglew-dev \
     patchelf \
+    # GLib/GThread required by opencv-python-headless & SB3 sub-process workers
+    libglib2.0-0 \
+    libglib2.0-dev \
+    libsm6 \
+    libxext6 \
+    libxrender-dev \
     # misc utilities
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
@@ -46,34 +52,29 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # (pytorch.org CDN has intermittent hash mismatch issues on deps).
 # --no-deps skips dependency resolution from the pytorch index;
 # we then pull deps from PyPI which has stable hashes.
-RUN pip install \
-    "torch==2.7.0+cu126" \
-    "torchvision==0.22.0+cu126" \
-    --index-url https://download.pytorch.org/whl/cu126 \
-    --no-deps && \
-    # Install torch runtime dependencies from PyPI (stable hashes)
-    pip install \
-    filelock \
-    typing-extensions \
-    sympy \
-    networkx \
-    jinja2 \
-    fsspec \
-    numpy \
-    pillow \
-    triton \
-    nvidia-cuda-nvrtc-cu12 \
-    nvidia-cuda-runtime-cu12 \
-    nvidia-cuda-cupti-cu12 \
-    nvidia-cudnn-cu12 \
-    nvidia-cublas-cu12 \
-    nvidia-cufft-cu12 \
-    nvidia-curand-cu12 \
-    nvidia-cusolver-cu12 \
-    nvidia-cusparse-cu12 \
-    nvidia-nccl-cu12 \
-    nvidia-nvtx-cu12 \
-    nvidia-nvjitlink-cu12
+RUN pip install "torch==2.7.0+cu126" "torchvision==0.22.0+cu126" --index-url https://download.pytorch.org/whl/cu126 --no-deps
+# Install torch runtime dependencies from PyPI (stable hashes)
+RUN pip install filelock
+RUN pip install typing-extensions
+RUN pip install sympy
+RUN pip install networkx
+RUN pip install jinja2
+RUN pip install fsspec
+RUN pip install numpy
+RUN pip install pillow
+RUN pip install triton
+RUN pip install nvidia-cuda-nvrtc-cu12
+RUN pip install nvidia-cuda-runtime-cu12
+RUN pip install nvidia-cuda-cupti-cu12
+RUN pip install nvidia-cudnn-cu12
+RUN pip install nvidia-cublas-cu12
+RUN pip install nvidia-cufft-cu12
+RUN pip install nvidia-curand-cu12
+RUN pip install nvidia-cusolver-cu12
+RUN pip install nvidia-cusparse-cu12
+RUN pip install nvidia-nccl-cu12
+RUN pip install nvidia-nvtx-cu12
+RUN pip install nvidia-nvjitlink-cu12
 
 
 # ── Core scientific stack ─────────────────────────────────────
@@ -84,13 +85,16 @@ RUN pip install mujoco
 RUN pip install "gymnasium[mujoco]==0.29.1"
 
 # ── RL & monitoring ───────────────────────────────────────────
-RUN pip install "stable-baselines3[extra]"
+# [extra] pulls opencv-python (full GTK build) which requires libgthread-2.0.so.0
+# — missing on Ubuntu 24.04 (GLib t64 ABI transition). Use headless instead.
+RUN pip install "stable-baselines3" opencv-python-headless 
 RUN pip install tensorboard
+RUN pip install tqdm rich
 
 # ── Convenience aliases ───────────────────────────────────────
 RUN echo 'alias tb="tensorboard --logdir /root/pug_ws/pug_rl/logs --host 0.0.0.0 --port 6006"' \
-        >> /root/.bashrc && \
-    echo 'alias train="python3 /root/pug_ws/pug_rl/train.py"' >> /root/.bashrc
+    >> /root/.bashrc && \
+    echo 'alias train="python3 /root/pug_ws/pug_rl/train_ppo.py"' >> /root/.bashrc
 
 # ── Entrypoint ────────────────────────────────────────────────
 COPY docker-entrypoint-train.sh /docker-entrypoint-train.sh
