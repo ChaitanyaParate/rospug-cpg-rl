@@ -45,21 +45,21 @@ GAITS = [
         'name': 'Trot',   'gait_id': 1,
         'color': '\033[92m', 'type': 'Dynamic',
         'description': 'Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG gait_id=1',
-        'period': 1.00,
+        'period': 0.50,
         'duty_factor': 0.50, # Hildebrand 1965
     },
     {
         'name': 'Amble',  'gait_id': 2,
         'color': '\033[93m', 'type': 'Static',
         'description': 'Sequential lateral: RF → LB → LF → RB — Hopf CPG gait_id=2',
-        'period': 1.40,
+        'period': 0.70,
         'duty_factor': 0.60, # Hildebrand 1965
     },
     {
         'name': 'Walk',   'gait_id': 3,
         'color': '\033[94m', 'type': 'Static',
         'description': 'Sequential lateral (same as Amble but slower) — Hopf CPG gait_id=3',
-        'period': 1.44,
+        'period': 0.72,
         'duty_factor': 0.75, # Hildebrand 1965
     }
 ]

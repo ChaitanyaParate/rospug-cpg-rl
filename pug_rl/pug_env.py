@@ -108,21 +108,21 @@ OBS_DIM          = 65
 # regime measured in E-nodist), this produces -0.015/step → -22.5 over 1500 steps,
 # a meaningful fraction of the max velocity reward (~2×1500=3000).
 W_LIN_VEL     =  1.0
-W_FWD_VEL     =  1.5         # Bonus for running faster forward
+W_FWD_VEL     =  2.5         # Bonus for running faster forward (phase 3: speed push)
 W_ANG_VEL     =  0.5
 W_ALIVE       =  0.01        # Almost zero alive bonus
 W_UPRIGHT     =  2.0         # Exponential bonus for being perfectly upright
 W_ROLL        = -3.0         # Linear penalty (absolute value)
 W_PITCH       = -3.0         # Linear penalty (absolute value)
-W_YAW_DRIFT   = -1.5         # Linear penalty for accumulated heading drift
-W_LATERAL_DRIFT = -3.0       # Linear penalty for drifting sideways (vy)
+W_YAW_DRIFT   = -0.8         # Softened to give headroom for speed vs. heading trade-off
+W_LATERAL_DRIFT = -1.5       # Softened to give headroom for speed vs. lateral stability
 W_TORQUE      = -2e-4
 W_ACTION_RATE = -0.05
 W_FOOT_SLIP   = -0.05
 W_TERMINATE   = -20.0
 
 # Velocity command ranges
-CMD_VX_RANGE  = (-0.3,  0.4)
+CMD_VX_RANGE  = (-0.1,  0.6)  # Phase 3: bias toward faster forward speeds
 CMD_VY_RANGE  = (-0.1,  0.1)
 CMD_YAW_RANGE = (-0.4,  0.4)
 
@@ -514,10 +514,10 @@ class PugEnv(gym.Env):
         # ── Velocity tracking & Forward Bonus ─────────────────────────────────
         vxy     = d.sensordata[SENSOR_LINVEL_SLICE][:2]
         lin_err = float(np.linalg.norm(cmd[:2] - vxy) ** 2)
-        r_lin   = math.exp(-lin_err / 0.25)
-        
-        # Velocity bonus: greater forward velocity = higher reward
-        r_fwd   = float(vxy[0])
+        r_lin   = math.exp(-lin_err / 0.15)  # sharper kernel → steeper gradient near target
+
+        # Velocity bonus: reward forward progress only (no negative signal for backward steps)
+        r_fwd   = max(0.0, float(vxy[0]))
 
         gyro     = d.sensordata[SENSOR_GYRO_SLICE]
         ang_err  = float((cmd[2] - gyro[2]) ** 2)

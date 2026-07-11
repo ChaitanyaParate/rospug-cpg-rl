@@ -25,7 +25,7 @@ Two separate Docker containers keep the RL training stack and the ROS deployment
 docker compose build rospug_train
 
 # Start an interactive session
-docker compose run --rm rospug_train bash
+docker compose run --rm -w /root/pug_ws rospug_train bash
 
 # Inside the container — headless MuJoCo gait visualiser
 cd ~/pug_ws
@@ -34,38 +34,45 @@ python3 pug_rl/visualize_gaits.py --gait trot
 # Or with turning
 python3 pug_rl/visualize_gaits.py --gait trot --turn-strategy tank --turn-rate 1.0
 
-# Train a new mixed-gait blending policy (Phase 2 — current architecture)
-python3 pug_rl/train_ppo.py --run-name mixed_phase2_run1 --timesteps 1000000
+# Train a new run from scratch
+python3 pug_rl/train_ppo.py --run-name my_run --timesteps 1000000
+
+# Resume training from a checkpoint (recommended for Phase 5+)
+python3 pug_rl/train_ppo.py \
+    --resume pug_rl/runs/mixed_phase4_speed/best_model.zip \
+    --timesteps 2000000 \
+    --run-name mixed_phase5_cpg \
+    --lr 5e-5
 
 # Evaluate the best model (headless telemetry, straight forward)
 python3 pug_rl/eval_policy.py \
-    --model pug_rl/runs/mixed_phase2_run1/best_model \
-    --vecnorm pug_rl/runs/mixed_phase2_run1/vecnormalize.pkl \
+    --run pug_rl/runs/mixed_phase4_speed \
     --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0
 
 # Evaluate with live 3D MuJoCo viewer (requires X11 forwarding)
 python3 pug_rl/eval_policy.py \
-    --model pug_rl/runs/mixed_phase2_run1/best_model \
-    --vecnorm pug_rl/runs/mixed_phase2_run1/vecnormalize.pkl \
-    --episodes 1 --vx 0.4 --vy 0.0 --yaw 0.0 --live
+    --run pug_rl/runs/mixed_phase4_speed \
+    --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --live
 
-# Record a video of the first episode
+# Record a video of the first episode (requires imageio[ffmpeg] in image)
 python3 pug_rl/eval_policy.py \
-    --model pug_rl/runs/mixed_phase2_run1/best_model \
-    --vecnorm pug_rl/runs/mixed_phase2_run1/vecnormalize.pkl \
+    --run pug_rl/runs/mixed_phase4_speed \
     --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --video
 
 # Launch TensorBoard (accessible at http://localhost:6006)
 tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
 ```
 
-**Command velocity limits** (trained range):
+**Command velocity limits** (Phase 4 trained range):
 
 | Parameter | Min | Max |
 |---|---|---|
-| `--vx` (forward) | −0.3 m/s | **+0.4 m/s** |
+| `--vx` (forward) | −0.1 m/s | **+0.6 m/s** |
 | `--vy` (lateral) | −0.1 m/s | +0.1 m/s |
 | `--yaw` (turn rate) | −0.4 rad/s | +0.4 rad/s |
+
+> **Note:** `eval_policy.py` uses `--run <run_dir>` (the folder) and automatically loads
+> `best_model.zip` and `vecnormalize.pkl` from that directory. Do **not** append `.zip` to the path.
 
 Available `--gait` options: `trot`, `amble`, `walk`, `all`  
 Available `--turn-strategy` options: `none`, `aa`, `asl`, `tank`  
@@ -113,9 +120,13 @@ rospug_ws/
     ├── train_ppo.py                 # PPO training script (Stable-Baselines3)
     ├── eval_policy.py               # Headless / live / video policy evaluator
     ├── runs/
-    │   └── mixed_phase2_run1/
-    │       ├── best_model.zip       # Best checkpoint (eval reward ~3,830)
-    │       └── vecnormalize.pkl     # Observation normalisation stats (required for eval)
+    │   ├── mixed_phase2_run1/           # Phase 2 baseline (eval reward ~3,702)
+    │   ├── mixed_phase2_run1_continued/ # Phase 2 continued (eval reward ~3,909)
+    │   ├── mixed_phase3_fast/           # Phase 3 — wider CMD_VX, higher W_FWD_VEL
+    │   ├── mixed_phase4_speed/          # Phase 4 — best_model at step 1.54M (3,889 ± 321)
+    │   │   ├── best_model.zip       ← CURRENT BEST MODEL
+    │   │   └── vecnormalize.pkl
+    │   └── mixed_phase5_cpg/            # Phase 5 — in progress (faster CPG)
     └── README.md                    # Detailed technical documentation
 ```
 
@@ -154,8 +165,25 @@ rospug_ws/
 | **9-dim action space (8× joint + 1× mixing weight α)** | ✅ Done |
 | **Warehouse obstacle scene (`pug_scene.xml`)** | ✅ Done |
 | Live 3D viewer + video recording from eval | ✅ Done |
-| LiDAR-based obstacle dodging (Phase 3) | 🔲 Planned |
+| Phase 3 — faster CMD_VX range, W_FWD_VEL boost | ✅ Done |
+| Phase 4 — reward kernel tuning (σ=0.15), VecNorm analysis | ✅ Done |
+| **Phase 5 — faster CPG (Trot period 0.50s), resumed training** | 🔄 In Progress |
+| LiDAR-based obstacle dodging | 🔲 Planned |
 | Sim-to-real transfer | 🔲 Planned |
+
+---
+
+## Training History
+
+| Run | Steps | Best Eval Reward | Key Changes |
+|---|---|---|---|
+| `mixed_phase2_run1` | 1M | ~3,702 | Baseline mixed-gait blending |
+| `mixed_phase2_run1_continued` | +1M | ~3,909 | Resume, no changes |
+| `mixed_phase3_fast` | +1M | ~3,895 | CMD_VX → (−0.1, +0.6), W_FWD_VEL → 2.5 |
+| `mixed_phase4_speed` | +1M | **3,889 ± 321** | σ=0.08 caused collapse at 2.15M steps; σ reverted to 0.15 |
+| `mixed_phase5_cpg` | +2M | — | Trot period 0.50s, lr=5e-5, `--no-norm` fresh stats |
+
+> **Current best model:** `pug_rl/runs/mixed_phase4_speed/best_model.zip` (saved at step 1,540,000)
 
 ---
 
@@ -171,7 +199,7 @@ rospug_ws/
 | **MLP policy on CPU is competitive with LSTM** for flat-terrain locomotion | `MlpPolicy` (SB3) on `device='cuda'` |
 | **LSTM policies are catastrophically sensitive to latency distribution shift** (>80ms) | MLP-first until obstacle dodging is reliable; LSTM deferred |
 | **CPG warm-start**: initialising from a working CPG prior prevents degenerate standing solutions | Training starts from a working Trot CPG |
-| **Reward shaping**: exponential velocity tracking (`exp(-err²/σ)`) is smoother than L2 in early training | `r_lin = exp(-‖err‖² / 0.25)` |
+| **Reward shaping**: exponential velocity tracking (`exp(-err²/σ)`) is smoother than L2 in early training | `r_lin = exp(-‖err‖² / 0.15)` — σ tuned per phase |
 
 ---
 
