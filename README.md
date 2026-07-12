@@ -9,6 +9,8 @@ The policy uses a **9-dim action space** that continuously blends Trot and Walk 
 
 ## Architecture
 
+![12-Oscillator Coupled Hopf CPG Network](pug_rl/12-Oscillator%20Coupled%20Hopf%20CPG%20Network.png)
+
 Two separate Docker containers keep the RL training stack and the ROS deployment stack independent:
 
 | Container | Image | Base | Purpose |
@@ -37,33 +39,33 @@ python3 pug_rl/visualize_gaits.py --gait trot --turn-strategy tank --turn-rate 1
 # Train a new run from scratch
 python3 pug_rl/train_ppo.py --run-name my_run --timesteps 1000000
 
-# Resume training from a checkpoint (recommended for Phase 5+)
+# Resume training from a checkpoint (recommended)
 python3 pug_rl/train_ppo.py \
-    --resume pug_rl/runs/mixed_phase4_speed/best_model.zip \
+    --resume pug_rl/runs/mixed_phase5_cpg_v2/best_model.zip \
     --timesteps 2000000 \
-    --run-name mixed_phase5_cpg \
-    --lr 5e-5
+    --run-name mixed_phase6 \
+    --lr 3e-5
 
 # Evaluate the best model (headless telemetry, straight forward)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase4_speed \
+    --run pug_rl/runs/mixed_phase5_cpg_v2 \
     --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0
 
 # Evaluate with live 3D MuJoCo viewer (requires X11 forwarding)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase4_speed \
+    --run pug_rl/runs/mixed_phase5_cpg_v2 \
     --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --live
 
 # Record a video of the first episode (requires imageio[ffmpeg] in image)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase4_speed \
+    --run pug_rl/runs/mixed_phase5_cpg_v2 \
     --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --video
 
 # Launch TensorBoard (accessible at http://localhost:6006)
 tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
 ```
 
-**Command velocity limits** (Phase 4 trained range):
+**Command velocity limits** (Phase 5 v2 trained range):
 
 | Parameter | Min | Max |
 |---|---|---|
@@ -124,9 +126,10 @@ rospug_ws/
     │   ├── mixed_phase2_run1_continued/ # Phase 2 continued (eval reward ~3,909)
     │   ├── mixed_phase3_fast/           # Phase 3 — wider CMD_VX, higher W_FWD_VEL
     │   ├── mixed_phase4_speed/          # Phase 4 — best_model at step 1.54M (3,889 ± 321)
-    │   │   ├── best_model.zip       ← CURRENT BEST MODEL
-    │   │   └── vecnormalize.pkl
-    │   └── mixed_phase5_cpg/            # Phase 5 — in progress (faster CPG)
+    │   ├── mixed_phase5_cpg/            # Phase 5 attempt 1 — failed (--no-norm bug)
+    │   └── mixed_phase5_cpg_v2/        # Phase 5 v2 — CURRENT BEST (4,059 ± 95 @ step 2.48M)
+    │       ├── best_model.zip       ← CURRENT BEST MODEL
+    │       └── vecnormalize.pkl
     └── README.md                    # Detailed technical documentation
 ```
 
@@ -167,7 +170,8 @@ rospug_ws/
 | Live 3D viewer + video recording from eval | ✅ Done |
 | Phase 3 — faster CMD_VX range, W_FWD_VEL boost | ✅ Done |
 | Phase 4 — reward kernel tuning (σ=0.15), VecNorm analysis | ✅ Done |
-| **Phase 5 — faster CPG (Trot period 0.50s), resumed training** | 🔄 In Progress |
+| **Phase 5 v1** — `--no-norm` bug caused collapse (aborted) | ✅ Done |
+| **Phase 5 v2 — faster CPG (Trot 2 Hz), correct VecNorm resume** | ✅ Done |
 | LiDAR-based obstacle dodging | 🔲 Planned |
 | Sim-to-real transfer | 🔲 Planned |
 
@@ -175,15 +179,18 @@ rospug_ws/
 
 ## Training History
 
-| Run | Steps | Best Eval Reward | Key Changes |
-|---|---|---|---|
-| `mixed_phase2_run1` | 1M | ~3,702 | Baseline mixed-gait blending |
-| `mixed_phase2_run1_continued` | +1M | ~3,909 | Resume, no changes |
-| `mixed_phase3_fast` | +1M | ~3,895 | CMD_VX → (−0.1, +0.6), W_FWD_VEL → 2.5 |
-| `mixed_phase4_speed` | +1M | **3,889 ± 321** | σ=0.08 caused collapse at 2.15M steps; σ reverted to 0.15 |
-| `mixed_phase5_cpg` | +2M | — | Trot period 0.50s, lr=5e-5, `--no-norm` fresh stats |
+| Run | Cumul. Steps | Best Eval Reward | Avg Speed | Key Changes |
+|---|---|---|---|---|
+| `mixed_phase2_run1` | 1M | ~3,702 | ~0.06 m/s | Baseline mixed-gait blending |
+| `mixed_phase2_run1_continued` | 2M | ~3,909 | ~0.08 m/s | Resume, no changes |
+| `mixed_phase3_fast` | 3M | ~3,895 | ~0.08 m/s | CMD_VX → (−0.1, +0.6), W_FWD_VEL → 2.5 |
+| `mixed_phase4_speed` | 4M | 3,889 ± 321 | ~0.10 m/s | σ=0.08→collapse at 2.15M; reverted to 0.15 |
+| `mixed_phase5_cpg` | ~4.5M | — | — | Aborted — `--no-norm` stripped VecNormalize |
+| `mixed_phase5_cpg_v2` | 6M | **4,059 ± 95** | **~0.12 m/s** | Trot 2 Hz, correct VecNorm resume, lr=5e-5 |
 
-> **Current best model:** `pug_rl/runs/mixed_phase4_speed/best_model.zip` (saved at step 1,540,000)
+> **Current best model:** `pug_rl/runs/mixed_phase5_cpg_v2/best_model.zip` (step 2,480,000)
+> Best eval: **4,059.2 ± 94.5** — new all-time project high 🏆
+> Displacement: `1.83m` over 15s (avg **0.122 m/s**), lateral drift only −0.14m
 
 ---
 

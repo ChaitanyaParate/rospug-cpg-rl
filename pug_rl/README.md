@@ -1,7 +1,7 @@
 # ROSpug RL — Technical Reference
 
 > Detailed documentation for the MuJoCo simulation, CPG controller, IMU stabilisation, multi-gait blending, and RL pipeline design.  
-> **Status: Phase 5 in progress — 5M+ total training steps across 5 runs. Best eval reward 3,889 (step 1.54M of phase4). 100% survival rate. CPG Trot period reduced to 0.50s for higher stride frequency.**
+> **Status: Phase 5 v2 complete — 6M+ total training steps across 6 runs. New all-time best eval reward 4,059 ± 95 (step 2.48M). Forward velocity ceiling broken: 0.122 m/s avg at 2 Hz CPG. 100% survival rate.**
 
 ---
 
@@ -83,33 +83,25 @@ python3 pug_rl/train_ppo.py --run-name my_run --timesteps 1000000
 
 # Resume from a checkpoint (recommended)
 python3 pug_rl/train_ppo.py \
-    --resume pug_rl/runs/mixed_phase4_speed/best_model.zip \
+    --resume pug_rl/runs/mixed_phase5_cpg_v2/best_model.zip \
     --timesteps 2000000 \
-    --run-name mixed_phase5_cpg \
-    --lr 5e-5
-
-# Resume WITHOUT carrying over old VecNormalize stats (use after reward function changes)
-python3 pug_rl/train_ppo.py \
-    --resume pug_rl/runs/mixed_phase4_speed/best_model.zip \
-    --timesteps 2000000 \
-    --run-name mixed_phase5_cpg \
-    --lr 5e-5 \
-    --no-norm
+    --run-name mixed_phase6 \
+    --lr 3e-5
 
 # ── Evaluate Best Model ─────────────────────────────────────────
 # Headless telemetry — pass the run DIRECTORY (not the .zip path)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase4_speed \
+    --run pug_rl/runs/mixed_phase5_cpg_v2 \
     --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0
 
 # Live 3D viewer (requires X11: run xhost +local:docker on host first)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase4_speed \
+    --run pug_rl/runs/mixed_phase5_cpg_v2 \
     --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --live
 
 # Save MP4 video (requires imageio[ffmpeg] installed in image)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase4_speed \
+    --run pug_rl/runs/mixed_phase5_cpg_v2 \
     --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --video
 
 # ── TensorBoard ─────────────────────────────────────────────────
@@ -120,7 +112,7 @@ tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
 > It automatically loads `best_model.zip` and `vecnormalize.pkl` from that directory.
 > Do **not** pass `best_model.zip` directly — you will get a `FileNotFoundError`.
 
-**Command velocity limits** (Phase 4 trained range):
+**Command velocity limits** (Phase 5 v2 trained range):
 
 | Parameter | Min | Max |
 |---|---|---|
@@ -133,6 +125,8 @@ tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
 ## CPG Controller (`visualize_gaits.py`)
 
 ### Architecture
+
+![12-Oscillator Coupled Hopf CPG Network](12-Oscillator%20Coupled%20Hopf%20CPG%20Network.png)
 
 Coupled Hopf oscillator concept adapted from Su et al. 2024 (*Drones 8, 323*).
 
@@ -325,42 +319,43 @@ The `σ` in `exp(-‖err‖²/σ)` controls how forgiving the velocity tracking 
 
 `VecNormalize` maintains a running mean/variance of all observation dimensions and reward values and normalises them before feeding the policy. This prevents gradient explosion from large/small-scale inputs.
 
-**Critical rule:** If you significantly change the reward function (e.g., change σ), you must either:
-1. Use `--no-norm` to start fresh normalisation stats, **or**
-2. Accept that the first ~200k steps will be miscalibrated (rewards appear better or worse than they are)
+**Critical Fix in Phase 5:** `train_ppo.py` was updated to automatically load `vecnormalize.pkl` when `--resume` is used. Previously, it was starting with fresh observation normalization stats on every resume, which caused massive performance drops at the start of new phases.
 
-The Phase 4 collapse was caused by resuming with old VecNormalize stats after tightening σ from 0.25 → 0.08.
+Do **not** use `--no-norm` when resuming a pre-trained policy, as this strips the environment of the normalizer entirely and feeds raw `[-12, 12]` scale LiDAR/joint readings into a network trained on `[-1, 1]`, causing immediate collapse.
 
 ---
 
 ## Training History (All Runs)
 
-| Run | Cumulative Steps | Best Eval Reward | CMD_VX_RANGE | σ | Key Changes |
-|---|---|---|---|---|---|
-| `mixed_phase2_run1` | 1M | ~3,702 | (−0.3, +0.4) | 0.25 | Baseline mixed-gait blending |
-| `mixed_phase2_run1_continued` | 2M | ~3,909 | (−0.3, +0.4) | 0.25 | Resume only |
-| `mixed_phase3_fast` | 3M | ~3,895 | (−0.1, +0.6) | 0.25 | Wider CMD_VX, W_FWD_VEL → 2.5 |
-| `mixed_phase4_speed` | 4M | **3,889 ± 321** (step 1.54M) | (−0.1, +0.6) | 0.08 → 0.15 | σ=0.08 caused collapse; reverted to 0.15 |
-| `mixed_phase5_cpg` | 6M | — | (−0.1, +0.6) | 0.15 | **Trot period 0.50s**, lr=5e-5 |
+| Run | Cumul. Steps | Best Eval Reward | Avg Speed | CMD_VX_RANGE | σ | Key Changes |
+|---|---|---|---|---|---|---|
+| `mixed_phase2_run1` | 1M | ~3,702 | ~0.06 m/s | (−0.3, +0.4) | 0.25 | Baseline mixed-gait blending |
+| `mixed_phase2_run1_continued` | 2M | ~3,909 | ~0.08 m/s | (−0.3, +0.4) | 0.25 | Resume only |
+| `mixed_phase3_fast` | 3M | ~3,895 | ~0.08 m/s | (−0.1, +0.6) | 0.25 | Wider CMD_VX, W_FWD_VEL → 2.5 |
+| `mixed_phase4_speed` | 4M | 3,889 ± 321 (step 1.54M) | ~0.10 m/s | (−0.1, +0.6) | 0.08 → 0.15 | σ=0.08 caused collapse; reverted to 0.15 |
+| `mixed_phase5_cpg` | ~4.5M | — | — | (−0.1, +0.6) | 0.15 | Aborted — `--no-norm` stripped VecNormalize |
+| `mixed_phase5_cpg_v2` | 6M | **4,059 ± 95** (step 2.48M) | **~0.12 m/s** | (−0.1, +0.6) | 0.15 | Trot 2 Hz, correct VecNorm resume, lr=5e-5 |
 
-> **Current best model:** `runs/mixed_phase4_speed/best_model.zip` (eval reward 3,889 ± 321, step 1,540,000)
+> **Current best model:** `runs/mixed_phase5_cpg_v2/best_model.zip` (step 2,480,000)
+> New all-time project high: **4,059.2 ± 94.5** 🏆  
+> Displacement `1.83m` over 15s — avg forward speed **0.122 m/s** with lateral drift only −0.14m
 
-> **Rollout vs. Eval in Phase 4:** `rollout/ep_rew_mean` peaked at 1,920 then collapsed to 46 at ~2.15M steps due to VecNormalize stat mismatch. The `EvalCallback` `best_model.zip` was saved before the collapse. Always inspect `evaluations.npz` for the true best checkpoint.
+> **Rollout vs. Eval:** Phase 5 v2 rollout dipped to ~472 at step 2.87M (policy temporarily confused by faster CPG dynamics) before recovering. The `EvalCallback` `best_model.zip` is protected from rollout noise. Always use `evaluations.npz` to find the true best checkpoint.
 
 ---
 
-## Known Limitation: Forward Velocity Ceiling
+## Forward Velocity: Bottleneck Resolved ✅
 
-After 4M+ training steps, the robot consistently achieves only **~0.10 m/s average** forward velocity (displacement ~1.3–1.5 m over 15s) when commanded 0.30 m/s. This is **not a reward shaping or training budget problem** — it was a physical constraint imposed by the CPG stride frequency.
+After 4M steps with a 1 Hz Trot CPG, the robot was stuck at **~0.10 m/s average** forward velocity. The residual RL policy can only modulate **amplitude** (how far each leg swings), not **stride rate** (how fast they cycle). At 1 Hz, physical speed was hard-capped at ~0.10–0.15 m/s regardless of reward tuning.
 
-**Root cause:** The residual RL policy can only modulate **amplitude** (how far each leg swings), not the **stride rate** (how fast the legs cycle). At the old Trot period of 1.00 s (1 Hz), the maximum achievable velocity was physically ~0.10–0.15 m/s.
-
-**Fix applied in Phase 5:** Trot period reduced **1.00 s → 0.50 s** (2 Hz), doubling the stride frequency ceiling.
+**Fix applied in Phase 5 v2:** Trot period reduced **1.00 s → 0.50 s** (2 Hz), doubling the stride frequency ceiling.
 
 ```python
 # In GAITS dict in visualize_gaits.py (already applied):
 {'gait_id': 1, 'name': 'Trot', 'period': 0.50, ...}
 ```
+
+**Result:** After retraining with correct VecNorm stats, the policy achieved **1.83m displacement / 0.122 m/s average speed** over 15s (vs ~1.40m / 0.093 m/s before), with minimal lateral drift. The velocity ceiling is now set by the 2 Hz CPG.
 
 ---
 
@@ -431,9 +426,9 @@ Once training converges, the policy weights will be exported and deployed to the
 
 **Resolution:** Option B uses a Trot–Walk parallel pair. "Amble" is retained in `GAITS` for the CPG visualiser but is not used in the parallel training architecture (its phase matrix is essentially a slower variant of Walk). The two-gait blending covers the full useful speed range for the ROSpug platform.
 
-### 5. Forward velocity ceiling at ~0.10 m/s ✅ Resolved (Phase 5)
+### 5. Forward velocity ceiling at ~0.10 m/s ✅ Resolved (Phase 5 v2)
 
-**Resolution:** Root cause identified as CPG stride frequency being too low (Trot = 1 Hz). Fixed by reducing Trot period from 1.00 s → 0.50 s. Phase 5 training in progress to validate the fix.
+**Resolution:** Root cause identified as CPG stride frequency being too low (Trot = 1 Hz). Fixed by reducing Trot period from 1.00 s → 0.50 s. `train_ppo.py` VecNormalize resume bug also fixed (stats now loaded automatically on `--resume`). Phase 5 v2 confirmed the fix — new eval high of 4,059 and avg speed 0.122 m/s.
 
 ---
 
