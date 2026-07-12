@@ -25,11 +25,12 @@ mjmodel.xml
 *.dll
 
 # ── RL training outputs ───────────────────────────────────────────────────────
-pug_rl/runs/
 pug_rl/checkpoints/
-pug_rl/logs/
 pug_rl/envs/
 
+checkpoints/
+*.mp4
+*.chaitanyaparate-Predator-PT315-52.1.0
 # ── Scratch / temp files ──────────────────────────────────────────────────────
 code.txt
 *.tmp

@@ -142,14 +142,21 @@ def main():
         vec_env_cls=SubprocVecEnv,
     )
     if not args.no_norm:
-        train_env = VecNormalize(
-            train_env,
-            norm_obs=True,
-            norm_reward=True,
-            clip_obs=10.0,
-            clip_reward=10.0,
-            gamma=GAMMA,
-        )
+        if args.resume and os.path.exists(os.path.join(os.path.dirname(args.resume), "vecnormalize.pkl")):
+            vec_path = os.path.join(os.path.dirname(args.resume), "vecnormalize.pkl")
+            print(f"        Loading VecNormalize stats from {vec_path}")
+            train_env = VecNormalize.load(vec_path, train_env)
+            train_env.training = True
+            train_env.norm_reward = True
+        else:
+            train_env = VecNormalize(
+                train_env,
+                norm_obs=True,
+                norm_reward=True,
+                clip_obs=10.0,
+                clip_reward=10.0,
+                gamma=GAMMA,
+            )
 
     # ── Eval envs (domain_rand=False for clean evaluation) ────────────────────
     print("  [3/4] Creating eval envs ...")
@@ -159,14 +166,20 @@ def main():
         vec_env_cls=SubprocVecEnv,
     )
     if not args.no_norm:
-        eval_env = VecNormalize(
-            eval_env,
-            norm_obs=True,
-            norm_reward=False,    # don't normalise reward in eval
-            training=False,
-            clip_obs=10.0,
-            gamma=GAMMA,
-        )
+        if args.resume and os.path.exists(os.path.join(os.path.dirname(args.resume), "vecnormalize.pkl")):
+            vec_path = os.path.join(os.path.dirname(args.resume), "vecnormalize.pkl")
+            eval_env = VecNormalize.load(vec_path, eval_env)
+            eval_env.training = False
+            eval_env.norm_reward = False
+        else:
+            eval_env = VecNormalize(
+                eval_env,
+                norm_obs=True,
+                norm_reward=False,    # don't normalise reward in eval
+                training=False,
+                clip_obs=10.0,
+                gamma=GAMMA,
+            )
 
     # ── Callbacks ─────────────────────────────────────────────────────────────
     checkpoint_cb = CheckpointCallback(
