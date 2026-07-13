@@ -89,7 +89,7 @@ HIP_DELTA_SCALE    = 0.15    # rad — matches AA_MAX from turning experiments
 
 # IMU stabilisation (kept active during training; see README §Pre-Training Open Questions)
 K_PITCH = 1.5                # calf-offset gain for pitch correction
-K_ROLL  = -0.4               # hip DC-offset gain for roll correction
+K_ROLL  = -0.8               # hip DC-offset gain for roll correction (tuned from -0.4 for stability)
 
 # Observation layout (64-dim)
 OBS_RPY_START    = 0
