@@ -424,6 +424,12 @@ Once training converges, the policy weights will be exported and deployed to the
 - Servo conversion: `servo_unit = angle_rad × (1000/π) + 500` (with per-joint sign flips defined in `pug_node.py:93–105`)
 - Pass `vecnormalize.pkl` stats to the deployment node for obs normalisation
 
+### Future Work: SLowRL (Safe Low-Rank Adaptation)
+If zero-shot transfer via Domain Randomization is insufficient, we will implement the **SLowRL** architecture for on-hardware fine-tuning:
+1. **Frozen Base Policy**: The weights ($W_0$) trained in simulation are frozen. The robot never loses its foundational CPG modulation skills.
+2. **LoRA Adapter**: A trainable rank-1 matrix ($A, B$) is attached to the actor's dense layers. This provides a ~99% parameter reduction, allowing the policy to rapidly learn hardware-specific nuances (like true bus latency and actuator sag) in minutes on the Jetson. The extreme low-rank bottleneck acts as an intrinsic safety filter, physically preventing the policy from learning dangerous bang-bang control spikes.
+3. **Recovery Policy Gate**: A hardcoded filter monitors pitch/roll. If safe bounds are violated, a pre-trained, task-agnostic recovery policy briefly takes over to return the robot to a static, standing nominal state.
+
 ---
 
 ## Pre-Training Open Questions (Resolved)
@@ -457,6 +463,7 @@ Once training converges, the policy weights will be exported and deployed to the
 | **Visual CPG-RL** (`papers/`) | PMTG architecture, LSTM latency catastrophe, exponential reward shaping |
 | **SYNLOCO** (`papers/`) | CPG + RL hybrid locomotion framework; basis for SYNLOCO-VE |
 | **SYNLOCO-VE** (`papers/`) | Neural velocity estimator architecture (3-layer MLP, ELU, Section 4.2) |
+| **SLowRL** (`papers/`) | Safe Low-Rank Adaptation for on-hardware fine-tuning (Rank-1 adapters, Recovery Policy) |
 | Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept for 12-oscillator quadruped leg-phase network |
 | **Hildebrand 1965** — *J. Mammalogy* | Biomechanical duty factor ground truth (Trot 0.50, Walk 0.75) |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |
