@@ -116,10 +116,19 @@ W_ROLL        = -3.0         # Linear penalty (absolute value)
 W_PITCH       = -3.0         # Linear penalty (absolute value)
 W_YAW_DRIFT   = -0.8         # Softened to give headroom for speed vs. heading trade-off
 W_LATERAL_DRIFT = -1.5       # Softened to give headroom for speed vs. lateral stability
-W_TORQUE      = -2e-4
+W_TORQUE      = -2e-4   # L2 on clamped actuator_force — general effort smoothness
+W_CALF_TORQUE = -0.18   # L2 on UNSATURATED calf demand kp*(ctrl-qpos); strong penalty
+                         # Calibration: median calf demand 0.83 Nm, 4 legs → 2.76 Nm²
+                         # cost ~0.5/step vs velocity reward ~0.3/step at 0.12 m/s
 W_ACTION_RATE = -0.05
 W_FOOT_SLIP   = -0.05
 W_TERMINATE   = -20.0
+
+# Calf actuator indices (verified: act[2,5,8,11] → lf/lb/rf/rb_calf_act)
+# Must match pug_scene.xml actuator order. Confirmed by mj_id2name mapping in
+# torque_diagnostic_v2.py — do not change without re-verifying.
+CALF_ACT_IDS  = [2, 5, 8, 11]
+KP            = 25.0  # pug_scene.xml <position kp="25.0"/> — all 12 actuators
 
 # Velocity command ranges
 CMD_VX_RANGE  = (-0.1,  0.6)  # Phase 3: bias toward faster forward speeds
@@ -545,8 +554,20 @@ class PugEnv(gym.Env):
         # ── Lateral drift penalty ─────────────────────────────────────────────
         r_lat = abs(vxy[1])
 
-        # ── Torque (L2) ───────────────────────────────────────────────────────
+        # ── Torque (L2, clamped forces — general effort smoothness) ────────────
         r_torque = float(np.sum(d.actuator_force ** 2))
+
+        # ── Calf torque: UNSATURATED demand kp*(ctrl - qpos) ─────────────────
+        # Computed in parallel without feeding back into physics — the policy
+        # sees its true demand, not the clipped shadow, giving a real gradient.
+        # Formula: MuJoCo <position kp=25.0> with no kv/biasprm; joint damping
+        # (0.8) is a separate passive term and does NOT enter the actuator force.
+        r_calf_torque = 0.0
+        for act_id in CALF_ACT_IDS:
+            jid       = self._model.actuator_trnid[act_id, 0]
+            qpos_addr = self._model.jnt_qposadr[jid]
+            unsat     = KP * (d.ctrl[act_id] - d.qpos[qpos_addr])
+            r_calf_torque += unsat * unsat
 
         # ── Action rate (smoothness) ──────────────────────────────────────────
         r_act_rate = float(np.sum((action - self._prev_action) ** 2))
@@ -581,6 +602,7 @@ class PugEnv(gym.Env):
             W_YAW_DRIFT   * r_yaw_drift  +
             W_LATERAL_DRIFT * r_lat      +
             W_TORQUE      * r_torque     +
+            W_CALF_TORQUE * r_calf_torque +
             W_ACTION_RATE * r_act_rate   +
             W_FOOT_SLIP   * r_slip       +
             W_TERMINATE   * r_term

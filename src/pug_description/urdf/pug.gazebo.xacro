@@ -8,6 +8,21 @@
     </plugin>
   </gazebo>
 
+  <!-- IMU sensor on imu_link - publishes /pug/imu/data (sensor_msgs/Imu) at 200 Hz -->
+  <gazebo reference="imu_link">
+    <sensor name="pug_imu" type="imu">
+      <always_on>true</always_on>
+      <update_rate>200</update_rate>
+      <plugin name="pug_imu_plugin" filename="libgazebo_ros_imu_sensor.so">
+        <topicName>imu/data</topicName>
+        <bodyName>imu_link</bodyName>
+        <frameName>imu_link</frameName>
+        <robotNamespace>/pug</robotNamespace>
+      </plugin>
+      <pose>0 0 0 0 0 0</pose>
+    </sensor>
+  </gazebo>
+
   <xacro:macro name="model_color" params="link_name">
     <gazebo reference="${link_name}">
       <material>Gazebo/Black</material>

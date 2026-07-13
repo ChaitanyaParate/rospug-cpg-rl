@@ -110,7 +110,9 @@ rospug_ws/
 ├── docker-entrypoint.sh             # Deployment entrypoint (sources ROS + workspace)
 ├── docker-entrypoint-train.sh       # Training entrypoint  (GPU check, no ROS)
 ├── papers/
-│   └── Visual CPG-RL.pdf            # Key reference paper (see section below)
+│   ├── Visual CPG-RL.pdf            # PMTG architecture reference
+│   ├── SYNLOCO.pdf                  # CPG + RL hybrid locomotion baseline
+│   └── SYNLOCO-VE_*.pdf             # Neural velocity estimator architecture (Section 4.2)
 ├── src/
 │   └── pug_description/             # Official Hiwonder URDF, meshes, xacro
 │       └── meshes/                  # 14× .STL files
@@ -121,15 +123,25 @@ rospug_ws/
     ├── pug_env.py                   # Gymnasium environment (PugEnv) — 9-dim action space
     ├── train_ppo.py                 # PPO training script (Stable-Baselines3)
     ├── eval_policy.py               # Headless / live / video policy evaluator
+    ├── collect_ve_data.py           # SYNLOCO-VE: collects 50-step proprioception history dataset
+    ├── train_ve.py                  # SYNLOCO-VE: trains MLP velocity estimator (512→256→128, ELU)
+    ├── ve_dataset/
+    │   ├── X_train.npy              # (500000, 2100) — 50 steps × 42 proprioceptive dims
+    │   ├── Y_train.npy              # (500000, 3)    — ground-truth [vx, vy, vz]
+    │   └── collect_log.txt          # Data collection run log
     ├── runs/
     │   ├── mixed_phase2_run1/           # Phase 2 baseline (eval reward ~3,702)
     │   ├── mixed_phase2_run1_continued/ # Phase 2 continued (eval reward ~3,909)
     │   ├── mixed_phase3_fast/           # Phase 3 — wider CMD_VX, higher W_FWD_VEL
     │   ├── mixed_phase4_speed/          # Phase 4 — best_model at step 1.54M (3,889 ± 321)
     │   ├── mixed_phase5_cpg/            # Phase 5 attempt 1 — failed (--no-norm bug)
-    │   └── mixed_phase5_cpg_v2/        # Phase 5 v2 — CURRENT BEST (4,059 ± 95 @ step 2.48M)
-    │       ├── best_model.zip       ← CURRENT BEST MODEL
-    │       └── vecnormalize.pkl
+    │   ├── mixed_phase5_cpg_v2/        # Phase 5 v2 — CURRENT BEST PPO (4,059 ± 95 @ step 2.48M)
+    │   │   ├── best_model.zip       ← CURRENT BEST PPO MODEL
+    │   │   └── vecnormalize.pkl
+    │   └── ve_estimator/            # SYNLOCO-VE velocity estimator
+    │       ├── ve_best.pt           ← BEST VE CHECKPOINT (epoch 197, val_loss=0.001048)
+    │       ├── ve_best_scripted.pt  ← TorchScript export (for ROS deployment)
+    │       └── train_log.txt        # Training log (200 epochs)
     └── README.md                    # Detailed technical documentation
 ```
 
@@ -172,7 +184,10 @@ rospug_ws/
 | Phase 4 — reward kernel tuning (σ=0.15), VecNorm analysis | ✅ Done |
 | **Phase 5 v1** — `--no-norm` bug caused collapse (aborted) | ✅ Done |
 | **Phase 5 v2 — faster CPG (Trot 2 Hz), correct VecNorm resume** | ✅ Done |
-| LiDAR-based obstacle dodging | 🔲 Planned |
+| **SYNLOCO-VE — data collection (500k steps, 34 min)** | ✅ Done |
+| **SYNLOCO-VE — velocity estimator MLP training (200 epochs)** | ✅ Done |
+| **SYNLOCO-VE — VE accuracy: MAE vx=1.29 cm/s, vy=1.17, vz=1.19** | ✅ Done |
+| SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |
 | Sim-to-real transfer | 🔲 Planned |
 
 ---
@@ -187,6 +202,7 @@ rospug_ws/
 | `mixed_phase4_speed` | 4M | 3,889 ± 321 | ~0.10 m/s | σ=0.08→collapse at 2.15M; reverted to 0.15 |
 | `mixed_phase5_cpg` | ~4.5M | — | — | Aborted — `--no-norm` stripped VecNormalize |
 | `mixed_phase5_cpg_v2` | 6M | **4,059 ± 95** | **~0.12 m/s** | Trot 2 Hz, correct VecNorm resume, lr=5e-5 |
+| `ve_estimator` (SYNLOCO-VE) | — | val_loss=0.001048 | MAE vx=1.3 cm/s | 500k-step dataset, 200-epoch MLP training |
 
 > **Current best model:** `pug_rl/runs/mixed_phase5_cpg_v2/best_model.zip` (step 2,480,000)
 > Best eval: **4,059.2 ± 94.5** — new all-time project high 🏆
@@ -215,6 +231,8 @@ rospug_ws/
 | Resource | Purpose |
 |---|---|
 | Visual CPG-RL (in `papers/`) | PMTG architecture, LSTM latency findings, reward shaping |
+| **SYNLOCO** (in `papers/`) | CPG + RL hybrid locomotion framework; basis for SYNLOCO-VE |
+| **SYNLOCO-VE** (in `papers/`) | Neural velocity estimator architecture (3-layer MLP, ELU, Section 4.2) |
 | Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept adapted for 12-oscillator quadruped leg-phase network |
 | Hildebrand 1965 — *J. Mammalogy* | Biomechanical duty factor ground truth for Trot (0.50) and Walk (0.75) |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |

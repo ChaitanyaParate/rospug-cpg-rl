@@ -25,6 +25,7 @@ RUN apt-get update && apt-get install -y \
     patchelf \
     && rm -rf /var/lib/apt/lists/*
 
+
 # ── Python 3.8 (from deadsnakes PPA) ───────────────────────
 # ROS keeps Python 2.7 / 3.6. We install 3.8 in a venv so they don't conflict.
 # Python 3.8 is fully supported on Ubuntu 18.04 via deadsnakes.
@@ -54,8 +55,16 @@ RUN /opt/rl_venv/bin/pip install pyyaml
 RUN /opt/rl_venv/bin/pip install rospkg catkin_pkg
 RUN /opt/rl_venv/bin/pip install mujoco
 RUN /opt/rl_venv/bin/pip install "gymnasium==0.29.1"
+RUN /opt/rl_venv/bin/pip install "stable-baselines3"
 RUN /opt/rl_venv/bin/pip install tensorboard
 
+# Fix Gazebo 9 ignition fuel hang (defunct API URL causes 5 minute startup delay)
+RUN mkdir -p /root/.ignition/fuel && \
+    echo '---' > /root/.ignition/fuel/config.yaml && \
+    echo 'servers:' >> /root/.ignition/fuel/config.yaml && \
+    echo '  - ' >> /root/.ignition/fuel/config.yaml && \
+    echo '    name: osrf' >> /root/.ignition/fuel/config.yaml && \
+    echo '    url: https://fuel.ignitionrobotics.org' >> /root/.ignition/fuel/config.yaml
 
 # Convenience aliases
 RUN echo 'alias rl-python="/opt/rl_venv/bin/python"' >> /root/.bashrc && \

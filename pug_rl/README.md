@@ -241,6 +241,24 @@ ctrl[i_hip] = hs × (curr_hip_amp × θ[i_hip]) + hip_base
 
 ---
 
+## Neural Velocity Estimator (SYNLOCO-VE)
+
+For real-world deployment where IMU-integrated velocity drifts rapidly, we implemented the neural velocity estimator from the SYNLOCO-VE paper (Section 4.2).
+
+- **Architecture:** 3-layer MLP (`512 → 256 → 128` neurons) with ELU activations.
+- **Input:** 2,100-dim vector (50-step sliding history of 42 proprioceptive features).
+- **Output:** 3-dim trunk linear velocity `(vx, vy, vz)`.
+- **Proprioceptive Features:**
+  - Angular velocity from gyro (3)
+  - Gravity vector from IMU quaternion (3)
+  - Joint positions (12) and velocities (12)
+  - Command velocity (3)
+  - Previous RL action (9)
+- **Dataset:** 500,000 steps (34 mins of simulation) collected via `collect_ve_data.py`.
+- **Accuracy:** The trained model (`runs/ve_estimator/ve_best.pt`) achieved a Mean Absolute Error of **~1.2 cm/s**, comfortably clearing the 5 cm/s threshold required for stable hardware deployment.
+
+---
+
 ## Turning Strategies
 
 All three strategies are **additive modifiers** applied on top of the running CPG output — the base gait is not modified when `--turn-strategy none` (default). A 2-second linear ramp prevents abrupt foot-slip at turn onset.
@@ -437,6 +455,8 @@ Once training converges, the policy weights will be exported and deployed to the
 | Resource | Purpose |
 |---|---|
 | **Visual CPG-RL** (`papers/`) | PMTG architecture, LSTM latency catastrophe, exponential reward shaping |
+| **SYNLOCO** (`papers/`) | CPG + RL hybrid locomotion framework; basis for SYNLOCO-VE |
+| **SYNLOCO-VE** (`papers/`) | Neural velocity estimator architecture (3-layer MLP, ELU, Section 4.2) |
 | Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept for 12-oscillator quadruped leg-phase network |
 | **Hildebrand 1965** — *J. Mammalogy* | Biomechanical duty factor ground truth (Trot 0.50, Walk 0.75) |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |

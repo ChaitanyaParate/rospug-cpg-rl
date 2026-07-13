@@ -1,0 +1,99 @@
+<?xml version="1.0"?>
+<!--
+  gazebo_rl.launch
+  ================
+  Launches Gazebo with the ROSpug URDF + all joint position controllers,
+  then starts the RL policy bridge node (pug_rl_node.py).
+
+  Args:
+    model_path   : absolute path to best_model.zip inside the container
+    vecnorm_path : absolute path to vecnormalize.pkl inside the container
+    ve_model_path: absolute path to ve_best_scripted.pt (SYNLOCO-VE, optional)
+    cmd_vx       : forward velocity command (m/s)   default 0.3
+    cmd_vy       : lateral velocity command (m/s)   default 0.0
+    cmd_yaw      : yaw rate command (rad/s)          default 0.0
+    gui          : launch Gazebo with GUI            default true
+
+  Usage (run from host after xhost +local:docker):
+    docker compose run [options] rospug_deploy
+      roslaunch pug_description gazebo_rl.launch
+        model_path:=/root/pug_ws/pug_rl/runs/mixed_phase5_cpg_v2/best_model.zip
+        vecnorm_path:=/root/pug_ws/pug_rl/runs/mixed_phase5_cpg_v2/vecnormalize.pkl
+        ve_model_path:=/root/pug_ws/pug_rl/runs/ve_estimator/ve_best_scripted.pt
+        cmd_vx:=0.3 cmd_vy:=0.0 cmd_yaw:=0.0
+-->
+<launch>
+
+  <!-- Arguments -->
+  <arg name="model_path"
+       default="/root/pug_ws/pug_rl/runs/mixed_phase5_cpg_v2/best_model.zip"/>
+  <arg name="vecnorm_path"
+       default="/root/pug_ws/pug_rl/runs/mixed_phase5_cpg_v2/vecnormalize.pkl"/>
+  <arg name="ve_model_path"
+       default="/root/pug_ws/pug_rl/runs/ve_estimator/ve_best_scripted.pt"/>
+  <arg name="cmd_vx"   default="0.3"/>
+  <arg name="cmd_vy"   default="0.0"/>
+  <arg name="cmd_yaw"  default="0.0"/>
+  <arg name="gui"      default="true"/>
+
+  <!-- Gazebo empty world -->
+  <include file="$(find gazebo_ros)/launch/empty_world.launch">
+    <arg name="world_name"    value="worlds/empty.world"/>
+    <arg name="debug"         value="false"/>
+    <arg name="gui"           value="$(arg gui)"/>
+    <arg name="paused"        value="false"/>
+    <arg name="use_sim_time"  value="true"/>
+    <arg name="headless"      value="false"/>
+  </include>
+
+  <!-- Robot URDF (xacro processed at launch time) -->
+  <param name="robot_description"
+         command="$(find xacro)/xacro $(find pug_description)/urdf/pug.urdf.xacro"/>
+
+  <!-- Spawn robot into Gazebo -->
+  <node name="spawn_pug"
+        pkg="gazebo_ros" type="spawn_model"
+        args="-urdf -model pug -param robot_description -z 0.12"
+        output="screen"/>
+
+  <!-- Load controller parameters -->
+  <rosparam file="$(find pug_description)/config/gazebo_control.yaml" command="load"/>
+
+  <!-- Spawn all joint position controllers -->
+  <node name="controller_spawner" pkg="controller_manager" type="spawner"
+        respawn="false" ns="/pug" output="screen"
+        args="joint_state_controller
+              lf_joint_position_controller
+              lf_thigh_position_controller
+              lf_calf_position_controller
+              lb_joint_position_controller
+              lb_thigh_position_controller
+              lb_calf_position_controller
+              rf_joint_position_controller
+              rf_thigh_position_controller
+              rf_calf_position_controller
+              rb_joint_position_controller
+              rb_thigh_position_controller
+              rb_calf_position_controller"/>
+
+  <!-- Robot state publisher (TF tree) -->
+  <node pkg="robot_state_publisher" type="robot_state_publisher"
+        name="robot_state_publisher" output="screen">
+    <remap from="/joint_states" to="/pug/joint_states"/>
+  </node>
+
+  <!-- RL Policy Bridge node (uses /opt/rl_venv/bin/python for SB3 + MuJoCo) -->
+  <node name="pug_rl_node"
+        pkg="pug_bringup" type="pug_rl_node.py"
+        launch-prefix="/opt/rl_venv/bin/python"
+        output="screen" required="true">
+    <param name="model_path"    value="$(arg model_path)"/>
+    <param name="vecnorm_path"  value="$(arg vecnorm_path)"/>
+    <param name="ve_model_path" value="$(arg ve_model_path)"/>
+    <param name="cmd_vx"        value="$(arg cmd_vx)"/>
+    <param name="cmd_vy"        value="$(arg cmd_vy)"/>
+    <param name="cmd_yaw"       value="$(arg cmd_yaw)"/>
+    <param name="ctrl_hz"       value="100"/>
+  </node>
+
+</launch>

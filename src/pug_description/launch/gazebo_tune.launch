@@ -1,0 +1,18 @@
+<?xml version="1.0"?>
+<launch>
+  <include file="$(find gazebo_ros)/launch/empty_world.launch">
+    <arg name="world_name" value="$(find pug_description)/worlds/zero_gravity.world"/>
+    <arg name="gui" value="false"/>
+  </include>
+  <param name="robot_description" command="$(find xacro)/xacro $(find pug_description)/urdf/pug.urdf.xacro"/>
+  <node name="spawn_pug" pkg="gazebo_ros" type="spawn_model" args="-urdf -model pug -param robot_description -z 0.5" output="screen"/>
+  <rosparam file="$(find pug_description)/config/gazebo_control.yaml" command="load"/>
+  <node name="controller_spawner" pkg="controller_manager" type="spawner" ns="/pug" output="screen"
+        args="joint_state_controller lf_joint_position_controller lf_thigh_position_controller lf_calf_position_controller
+              lb_joint_position_controller lb_thigh_position_controller lb_calf_position_controller
+              rf_joint_position_controller rf_thigh_position_controller rf_calf_position_controller
+              rb_joint_position_controller rb_thigh_position_controller rb_calf_position_controller"/>
+  <node pkg="robot_state_publisher" type="robot_state_publisher" name="robot_state_publisher" output="screen">
+    <remap from="/joint_states" to="/pug/joint_states"/>
+  </node>
+</launch>
