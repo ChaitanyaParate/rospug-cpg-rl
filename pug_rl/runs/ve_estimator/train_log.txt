@@ -1,0 +1,33 @@
+ Container rospug_ws-rospug_train-run-de297e40c983 Creating 
+ Container rospug_ws-rospug_train-run-de297e40c983 Created 
+[train] GPU: NVIDIA GeForce GTX 1650 Ti
+Device: cuda
+Loading X: /root/pug_ws/pug_rl/ve_dataset/X_train.npy
+Loading Y: /root/pug_ws/pug_rl/ve_dataset/Y_train.npy
+Dataset: 500,000 samples | X=(500000, 2100) | Y=(500000, 3)
+Model params: 1,240,323
+Epoch    1/200  train_loss=0.007473  val_loss=0.005132  lr=3.00e-04
+Epoch   10/200  train_loss=0.002114  val_loss=0.002250  lr=2.98e-04
+Epoch   20/200  train_loss=0.001508  val_loss=0.001749  lr=2.93e-04
+Epoch   30/200  train_loss=0.001196  val_loss=0.001531  lr=2.84e-04
+Epoch   40/200  train_loss=0.001003  val_loss=0.001412  lr=2.71e-04
+Epoch   50/200  train_loss=0.000869  val_loss=0.001328  lr=2.56e-04
+Epoch   60/200  train_loss=0.000771  val_loss=0.001252  lr=2.38e-04
+Epoch   70/200  train_loss=0.000697  val_loss=0.001207  lr=2.18e-04
+Epoch   80/200  train_loss=0.000627  val_loss=0.001176  lr=1.97e-04
+Epoch   90/200  train_loss=0.000578  val_loss=0.001149  lr=1.74e-04
+Epoch  100/200  train_loss=0.000535  val_loss=0.001127  lr=1.50e-04
+Epoch  110/200  train_loss=0.000497  val_loss=0.001114  lr=1.27e-04
+Epoch  120/200  train_loss=0.000464  val_loss=0.001090  lr=1.04e-04
+Epoch  130/200  train_loss=0.000438  val_loss=0.001085  lr=8.26e-05
+Epoch  140/200  train_loss=0.000414  val_loss=0.001080  lr=6.26e-05
+Epoch  150/200  train_loss=0.000396  val_loss=0.001070  lr=4.48e-05
+Epoch  160/200  train_loss=0.000380  val_loss=0.001059  lr=2.96e-05
+Epoch  170/200  train_loss=0.000368  val_loss=0.001053  lr=1.73e-05
+Epoch  180/200  train_loss=0.000359  val_loss=0.001051  lr=8.32e-06
+Epoch  190/200  train_loss=0.000354  val_loss=0.001048  lr=2.84e-06
+Epoch  200/200  train_loss=0.000352  val_loss=0.001048  lr=1.00e-06
+
+Training complete. Best val_loss=0.001048
+Model saved to /root/pug_ws/pug_rl/runs/ve_estimator/ve_best.pt
+TorchScript model saved to /root/pug_ws/pug_rl/runs/ve_estimator/ve_best_scripted.pt
