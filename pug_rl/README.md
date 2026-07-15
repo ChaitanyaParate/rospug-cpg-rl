@@ -12,9 +12,77 @@
 | Robot | Hiwonder ROSpug (12-DOF quadruped) |
 | Robot onboard | Jetson Nano, Ubuntu 18.04, ROS Melodic |
 | Dev machine | Acer Predator PT315-52, GTX 1650 Ti (4 GB VRAM) |
-| Servos | Hiwonder 30 kg·cm (≈ 2.94 N·m) |
+| Servos | Hiwonder **HTS-30HS** — 30 kg·cm / **2.94 N·m stall @ 12V**, 10.47 rad/s no-load speed, 0–240° / 1000-unit resolution |
 
 ---
+
+## Hardware Characterisation — Empirical Ground Truth
+
+> Full dataset: `../src/pug_bringup/scripts/hw_characterisation.json`  
+> Full annotated reference: `HW_CHARACTERISATION_README.md`  
+> ⚠️ **All measurements are unloaded (robot suspended in air).** Loaded re-runs are the highest-priority remaining work.
+
+### Communications & Timing
+
+| Metric | Measured Value | `pug_env.py` constant to set |
+|--------|---------------|------------------------------|
+| Mean RTT | 21.0 ms | `DR_LATENCY_RANGE` centre |
+| RTT p5–p95 | **17–31 ms** | ⚠️ Replace current `(50, 90)` with `(17, 31)` |
+| Effective servo poll rate | **46.9 Hz** | `EFFECTIVE_POLL_HZ` |
+| 12-servo command at 100 Hz | ✅ Achievable | `COMMAND_HZ = 100` |
+| Worst-case spike | 111.4 ms | Include in latency buffer |
+| Encoder quantisation | **0.004189 rad/count** | `ENCODER_QUANT_RAD` |
+| Velocity observation noise | **0.197 rad/s** (1 count / poll dt) | `VELOCITY_OBS_NOISE_RAD_S` |
+
+### Actuator Dynamics — Frequency Response (Bode, Unloaded, Small Signal)
+
+| Joint | Servo | -3 dB Bandwidth | CPG trackable limit |
+|-------|-------|----------------|---------------------|
+| Hip | 6 | **5.5 Hz** | <1.5 Hz for <40° lag |
+| Thigh | 5 | **5.5 Hz** | <1.5 Hz for <40° lag |
+| Calf | 4 | **5.5 Hz** | <1.5 Hz for <40° lag |
+
+> The 2 Hz Trot CPG used in Phase 5 v2 sits just above the 1.5 Hz tracking limit. The thigh accumulates ~58° phase lag at 2 Hz — the policy must compensate for this implicitly via the residual action.
+
+### Actuator Dynamics — Step Response (Unloaded, Large Signal)
+
+| Joint | Rise Time | Overshoot | Settling (2%) | Note |
+|-------|-----------|-----------|---------------|------|
+| Hip | 120.3 ms | 1.0% | 237.3 ms | Slowest joint — likely inertia |
+| Thigh | 78.4 ms | 2.0% | 231.9 ms | Fastest |
+| Calf | 100.7 ms | 0.0% | 221.6 ms | Zero ringing |
+
+> Rise times are slew-rate limited (large 48° step). Rerun at 25/50/100 unit steps to separate slew limit from small-signal BW.
+
+### Backlash
+
+| Joint | Backlash (units) | Backlash (rad) | Note |
+|-------|-----------------|----------------|------|
+| Hip | 0.05 | 0.00021 rad | Below 1 encoder count — effectively zero |
+| Thigh | 0.05 | 0.00021 rad | Below 1 encoder count — effectively zero |
+| Calf | **0.40** | **0.00168 rad** | Real — four-bar linkage play |
+| Linkage only | — | **0.00147 rad** | Calf mechanical play beyond servo gearbox |
+
+### Servo Specification vs. Simulation Limits
+
+| Parameter | Datasheet | SI | `pug_scene.xml` match |
+|-----------|-----------|----|-----------------------|
+| Stall torque | 30 kg·cm @ 12V | **2.94 N·m** | `actuatorfrcrange="-2.9 2.9"` ✅ |
+| No-load speed | 0.10 s/60° | **10.47 rad/s** | Consistent with 78 ms rise times in Test 7 |
+| Resolution | 0–240° / 1000 units | **0.004188 rad/unit** | Test 11 measured 0.004189 ✅ |
+
+> ⚠️ 2.9 N·m is the **stall** torque at a perfect 12V. Real continuous torque during walking is 50–70% of that, and battery sag (~167 mV under load) reduces it further. Apply a `r_torque` penalty in the reward function to prevent the policy from relying on unreachable stall torques.
+
+### IMU Static Characterisation
+
+| Axis | Gyro bias (rad/s) | Gyro noise σ | Accel bias (m/s²) | Accel noise σ |
+|------|-------------------|--------------|-------------------|---------------|
+| X (forward) | +0.01169 | 0.00229 | +0.046 | **0.238** |
+| Y (lateral) | -0.00525 | **0.01423** | **+0.589** | 0.033 |
+| Z (vertical) | -0.00133 | 0.00261 | +0.052 (≈ g) | 0.162 |
+
+> ⚠️ Y-axis gyro noise is **6× higher** than X/Z — investigate (mechanical vibration vs. sensor). Y-axis accel bias of **+0.589 m/s²** is anomalously large and consistent across runs.  
+> ⚠️ ROS driver covariance is **141× too small** for the X-axis (0.0004 hardcoded vs. 0.0566 measured).
 
 ## Current Status ✅
 
@@ -43,6 +111,8 @@
 - [x] **IMU site**: `imu_site` with accelerometer, gyro, and quaternion sensors
 - [x] **LiDAR**: 60 rangefinders (12 sectors × 5 sub-rays), min-pooled to 12 sector readings
 - [x] **Warehouse obstacles**: perimeter walls + internal baffles (used in Phase 3+ training)
+- [x] **Hardware characterisation**: 17-test suite complete; `hw_characterisation.json` is the ground-truth DR calibration source
+- [ ] **Loaded actuator re-runs**: Tests 6, 7 need repeating with robot on ground (highest priority before final DR config)
 
 ### Joint Layout
 
@@ -151,7 +221,7 @@ All oscillators run as **unit oscillators** (`A=1`). Physical amplitude is appli
 
 ### Gaits & Duty Factors
 
-Phase naming collision fix: the old overloaded variable `beta` (used as a discrete gait ID) has been renamed to `gait_id` throughout the codebase. The true biomechanical symbol β (duty factor) is now a distinct, separately stored parameter.
+**Phase naming collision fix**: the old overloaded variable `beta` (used as a discrete gait ID) has been renamed to `gait_id` throughout the codebase. The true biomechanical symbol β (duty factor) is now dynamically computed based on forward speed, replacing the static Hildebrand model (Robilliard 2007).
 
 | Gait | `gait_id` | Period | Freq | Duty Factor (β) | Source |
 |---|---|---|---|---|---|
@@ -444,7 +514,7 @@ If zero-shot transfer via Domain Randomization is insufficient, we will implemen
 
 ### 3. Duty factor notation collision (`beta`) ✅ Resolved
 
-**Resolution:** The overloaded field `beta` (discrete gait ID) has been renamed `gait_id` throughout the codebase. The true biomechanical symbol β (stance fraction / duty factor) is now a separately named `duty_factor` field in the `GAITS` dictionary, drawn from Hildebrand (1965).
+**Resolution:** The overloaded field `beta` (discrete gait ID) has been renamed `gait_id` throughout the codebase. The true biomechanical symbol β (stance fraction / duty factor) is now computed dynamically based on the commanded forward velocity, matching the speed-decay findings of Robilliard (2007) and replacing the static Hildebrand (1965) constants.
 
 ### 4. Three-gait vs. two-gait parallel CPG ✅ Resolved
 
@@ -465,7 +535,7 @@ If zero-shot transfer via Domain Randomization is insufficient, we will implemen
 | **SYNLOCO-VE** (`papers/`) | Neural velocity estimator architecture (3-layer MLP, ELU, Section 4.2) |
 | **SLowRL** (`papers/`) | Safe Low-Rank Adaptation for on-hardware fine-tuning (Rank-1 adapters, Recovery Policy) |
 | Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept for 12-oscillator quadruped leg-phase network |
-| **Hildebrand 1965** — *J. Mammalogy* | Biomechanical duty factor ground truth (Trot 0.50, Walk 0.75) |
+| **Gait characterisation and classification in horses** (`papers/`) | Biomechanical ground truth: duty factor decays dynamically with speed |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |
 | Bellegarda & Ijspeert 2022 — *IROS* | PMTG: RL modulating CPG oscillator setpoints directly |
 | [Hiwonder ROSpug Wiki](https://wiki.hiwonder.com/projects/ROSPug/en/latest/) | Physical robot documentation |

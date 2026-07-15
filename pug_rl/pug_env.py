@@ -139,7 +139,7 @@ CMD_YAW_RANGE = (-0.4,  0.4)
 DR_FRICTION_RANGE = (0.3, 1.0)
 DR_MASS_SCALE     = 0.30     # ±30 % per link
 DR_KP_SCALE       = 0.20     # ±20 % kp
-DR_LATENCY_RANGE  = (5, 25)  # ms serial bus delay
+DR_LATENCY_RANGE  = (50, 90)  # ms empirical streaming latency (100Hz policy on 2.0Hz CPG)
 
 # Sensor layout in data.sensordata
 #   [0:3]  accelerometer  [3:6]  gyro  [6:10] quaternion  [10:13] linvel
@@ -394,10 +394,9 @@ class PugEnv(gym.Env):
             curr_thigh_amp = THIGH_AMP + delta_thigh[i]   # RL modulates amplitude
             curr_hip_amp   = delta_hip[i]                  # HIP_AMP=0; RL provides it
 
-            # Base offsets computed dynamically from gait duty factor
-            import math
-            gait = next(g for g in GAITS if g['gait_id'] == gait_id)
-            base_calf_offset = CALF_AMP * math.sin(math.pi * (gait['duty_factor'] - 0.5))
+            # Base offsets computed dynamically from forward velocity (Robilliard 2007)
+            dynamic_duty_factor = max(0.40, min(0.75, 0.75 - 0.5 * abs(self._cmd_vel[0])))
+            base_calf_offset = CALF_AMP * math.sin(math.pi * (dynamic_duty_factor - 0.5))
 
             # ── IMU pitch: front legs extend, rear legs retract when nose-down ─
             if leg in ('lf', 'rf'):

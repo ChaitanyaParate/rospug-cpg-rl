@@ -46,21 +46,18 @@ GAITS = [
         'color': '\033[92m', 'type': 'Dynamic',
         'description': 'Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG gait_id=1',
         'period': 0.50,
-        'duty_factor': 0.50, # Hildebrand 1965
     },
     {
         'name': 'Amble',  'gait_id': 2,
         'color': '\033[93m', 'type': 'Static',
         'description': 'Sequential lateral: RF → LB → LF → RB — Hopf CPG gait_id=2',
         'period': 0.70,
-        'duty_factor': 0.60, # Hildebrand 1965
     },
     {
         'name': 'Walk',   'gait_id': 3,
         'color': '\033[94m', 'type': 'Static',
         'description': 'Sequential lateral (same as Amble but slower) — Hopf CPG gait_id=3',
         'period': 0.72,
-        'duty_factor': 0.75, # Hildebrand 1965
     }
 ]
 
@@ -350,10 +347,12 @@ class GaitVisualizer:
                 curr_hip_amp = HIP_AMP
                 curr_thigh_amp = THIGH_AMP
                 
-                # Base offsets computed dynamically from gait duty factor
+                # Base offsets computed based on Robilliard 2007
                 # Stance phase occurs when knee is 0 (unflexed). This requires theta < (calf_offset / CALF_AMP).
                 # To achieve a stance phase fraction of `duty_factor`, we set calf_offset = CALF_AMP * sin(pi * (duty_factor - 0.5))
-                calf_offset = CALF_AMP * math.sin(math.pi * (self.gait['duty_factor'] - 0.5))
+                # For open-loop visualization, we use a fixed baseline (0.60) since speed is constant.
+                duty_factor = 0.60
+                calf_offset = CALF_AMP * math.sin(math.pi * (duty_factor - 0.5))
                 hip_base = 0.0
 
                 # Pitch compensation: modulate calf offset

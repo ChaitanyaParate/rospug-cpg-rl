@@ -152,11 +152,51 @@ rospug_ws/
 | Component | Spec |
 |---|---|
 | Robot | Hiwonder ROSpug (12-DOF quadruped, 1.65 kg) |
-| Servos | 12× Intelligent Serial Bus (30 kg·cm peak, 500–2500 pulse range) |
-| Power | 11.1V high-voltage lithium battery (9.6V min – 12.6V max) |
+| Servos | 12× HTS-30HS Serial Bus — **30 kg·cm / 2.94 N·m stall @ 12V**, 10.47 rad/s no-load, 0–240° / 1000 units |
+| Power | 11.1V 3S LiPo (9.6V min – 12.6V max); measured sag ~50–170 mV under 12-servo hold |
 | Onboard compute | Jetson Nano, Ubuntu 18.04, ROS Melodic |
 | Perception | MS200 pulsed TOF Lidar (13.4m max range, 0.1m min, 7–15 Hz) |
 | Dev machine | Acer Predator PT315-52, GTX 1650 Ti (4 GB VRAM), CUDA 12.6 |
+
+---
+
+## Hardware Characterisation — Key Measured Parameters
+
+> Full dataset: `src/pug_bringup/scripts/hw_characterisation.json`  
+> Full reference: `pug_rl/HW_CHARACTERISATION_README.md`  
+> All measurements are **unloaded (robot suspended)**. Loaded re-runs are the highest-priority remaining task.
+
+### Communications & Timing
+
+| Metric | Value | RL Impact |
+|--------|-------|-----------|
+| Mean RTT | **21.0 ms** | True observation delay |
+| RTT p5–p95 | **17–31 ms** | Use as `DR_LATENCY_RANGE` (current code has wrong `50–90 ms` — fix before next run) |
+| Effective observation rate | **46.9 Hz** | Cannot poll servos faster than this |
+| Command write rate (100 Hz, 12 servos) | ✅ **100.0 Hz** achieved | Policy can command at 100 Hz |
+| Max RTT spike | 111.4 ms | Include in latency buffer; not a typical value |
+
+### Actuator Dynamics (Unloaded)
+
+| Metric | Hip | Thigh | Calf |
+|--------|-----|-------|------|
+| **-3 dB bandwidth (Bode)** | **5.5 Hz** | **5.5 Hz** | **5.5 Hz** |
+| Step rise time (large signal) | 120.3 ms | 78.4 ms | 100.7 ms |
+| Step settling time (2%) | 237.3 ms | 231.9 ms | 221.6 ms |
+| Backlash | 0.00021 rad | 0.00021 rad | **0.00168 rad** |
+
+> CPG commands above **1.5 Hz** accumulate >40° phase lag on the thigh. Calf has 8× more backlash than hip/thigh due to the four-bar linkage.
+
+### IMU (Static, Flat Surface, n=250)
+
+| Axis | Gyro Bias (rad/s) | Gyro Noise σ | Accel Bias (m/s²) | Accel Noise σ |
+|------|-------------------|--------------|--------------------|---------------|
+| X (forward) | +0.01169 | 0.00229 | +0.046 | **0.238** |
+| Y (lateral / roll axis) | -0.00525 | **0.01423** | **+0.589** | 0.033 |
+| Z (vertical) | -0.00133 | 0.00261 | +0.052 (≈ g) | 0.162 |
+
+> ⚠️ Y-axis accel bias (+0.589 m/s²) and gyro noise (6× X/Z) are anomalously high — investigate before EKF integration.  
+> ⚠️ ROS driver hardcodes covariance at 0.0004; measured X-axis variance is **141× larger** (0.0566).
 
 ---
 
@@ -176,7 +216,7 @@ rospug_ws/
 | PPO residual policy training (Phase 1 — survival) | ✅ Done |
 | PPO residual policy training (Phase 2 — velocity + posture) | ✅ Done |
 | **Multi-gait blending (Option B) — parallel CPG + α mixing** | ✅ Done |
-| **Hildebrand duty factor parameterisation (gait-indexed)** | ✅ Done |
+| **Dynamic duty factor parameterisation (speed-scaled, Robilliard 2007)** | ✅ Done |
 | **9-dim action space (8× joint + 1× mixing weight α)** | ✅ Done |
 | **Warehouse obstacle scene (`pug_scene.xml`)** | ✅ Done |
 | Live 3D viewer + video recording from eval | ✅ Done |
@@ -187,8 +227,12 @@ rospug_ws/
 | **SYNLOCO-VE — data collection (500k steps, 34 min)** | ✅ Done |
 | **SYNLOCO-VE — velocity estimator MLP training (200 epochs)** | ✅ Done |
 | **SYNLOCO-VE — VE accuracy: MAE vx=1.29 cm/s, vy=1.17, vz=1.19** | ✅ Done |
+| **Hardware characterisation suite (17 tests, multi-joint Bode/Step/Backlash/IMU)** | ✅ Done |
+| **`hw_characterisation.json` — ground truth dataset for DR calibration** | ✅ Done |
 | SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |
-| Sim-to-real transfer | 🔲 Planned |
+| Loaded actuator dynamics (Tests 6, 7 on ground) | 🔲 Next |
+| Fix `DR_LATENCY_RANGE` code contradiction (line 142 vs 643 in `pug_env.py`) | 🔲 Next |
+| Sim-to-real transfer | 🔲 In Progress |
 
 ---
 
@@ -234,7 +278,7 @@ rospug_ws/
 | **SYNLOCO** (in `papers/`) | CPG + RL hybrid locomotion framework; basis for SYNLOCO-VE |
 | **SYNLOCO-VE** (in `papers/`) | Neural velocity estimator architecture (3-layer MLP, ELU, Section 4.2) |
 | Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept adapted for 12-oscillator quadruped leg-phase network |
-| Hildebrand 1965 — *J. Mammalogy* | Biomechanical duty factor ground truth for Trot (0.50) and Walk (0.75) |
+| **Gait characterisation and classification in horses** (`papers/`) | Biomechanical ground truth: duty factor decays dynamically with speed |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |
 | Bellegarda & Ijspeert 2022 — *IROS* | PMTG: RL modulating CPG oscillator setpoints directly |
 | [Hiwonder ROSpug Wiki](https://wiki.hiwonder.com/projects/ROSPug/en/latest/) | Physical robot documentation |

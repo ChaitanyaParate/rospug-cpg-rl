@@ -91,17 +91,17 @@ class PugNode:
             angle = joint_angle[self.id_to_kinematics[str(i + 1)]]
             if i + 1 in [1, 4, 7, 10, 3, 6, 9, 12]:
                 if i + 1 in [3, 9]:
-                    angle = (angle - 100 - 500) / 1000.0 * math.pi
+                    angle = (angle - 100 - 500) / 1000.0 * math.radians(240)
                 elif i + 1 in [6, 12]:
-                    angle = (angle + 100 - 500) / 1000.0 * math.pi
+                    angle = (angle + 100 - 500) / 1000.0 * math.radians(240)
                 else:
-                    angle = (angle - 500) / 1000.0 * math.pi
+                    angle = (angle - 500) / 1000.0 * math.radians(240)
                 if i + 1 in [1, 10]:
                     angle = -angle
             elif i + 1 in [2, 8]:
-                angle = (angle - 500) / 1000.0 * math.pi + math.pi / 4
+                angle = (angle - 500) / 1000.0 * math.radians(240) + math.pi / 4
             elif i + 1 in [5, 11]:
-                angle = (angle - 500) / 1000.0 * math.pi - math.pi / 4
+                angle = (angle - 500) / 1000.0 * math.radians(240) - math.pi / 4
             self.joint_controller_publishers[i].publish(angle)
 
     def enable_sim_srv(self, msg):
