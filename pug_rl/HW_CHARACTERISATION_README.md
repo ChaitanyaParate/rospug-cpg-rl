@@ -317,6 +317,27 @@ IMU_ACCEL_NOISE_STD    = [0.238,    0.033,    0.162]
 # Note: Y accel bias of 0.589 m/s² is anomalously large — investigate before using
 ```
 
+```
+
+---
+
+## Section 9 — Actuator Specifications vs. Simulation Limits
+
+> **Servo Model:** Hiwonder HTS-30HS (11.1V/12V rated)
+
+| Parameter | Datasheet Spec | SI Conversion | MuJoCo / Empirical Match |
+|-----------|----------------|---------------|--------------------------|
+| **Stall Torque** | 30 kg·cm (at 12V) | **2.94 Nm** | `actuatorfrcrange="-2.9 2.9"` in `pug_scene.xml` |
+| **Speed (No-load)** | 0.10 sec / 60° | **10.47 rad/s** | Confirms slew-rate limits seen in Test 7 (~78ms rise times) |
+| **Resolution** | 0°–240° / 1000 units | **0.004188 rad/unit** | Matches Test 11 quantisation exactly (0.004189 rad) |
+
+### ⚠️ Torque Limit Warning for RL Training
+While the manufacturer spec matches the MuJoCo `2.9 Nm` limit, **do not trust this value for dynamic locomotion**.
+1. **Voltage Sag:** 2.94 Nm is measured at a perfect 12V. Under load, the battery sags to ~11.0V (Test 12), proportionally reducing maximum torque.
+2. **Stall vs. Dynamic:** 2.9 Nm is the absolute limit where the motor stalls and overheats. The *continuous dynamic torque* available during a 2 Hz walking gait is significantly lower (typically 50-70% of stall).
+
+**Recommendation:** Retain the `[-2.9, 2.9]` limits in simulation, but apply a strong **torque/energy penalty** in the RL reward function to prevent the policy from exploiting superhuman stall torques that the physical robot cannot sustain.
+
 ---
 
 ## Summary — `pug_env.py` Constants (Provisional)
@@ -382,7 +403,7 @@ IMU_ACCEL_NOISE_STD   = [0.238,    0.033,    0.162]
 | 🟡 Medium | Y-axis gyro noise root cause | 6× noisier than X/Z — vibration or sensor? |
 | 🟢 Lower | Multi-servo validation | Rerun Tests 6, 7, 9 on 2+ more servos to check spread |
 | 🟢 Lower | Four-bar kinematic map | Test 13 (protractor + servo commanding) |
-| 🟢 Lower | Link masses | Test 14 (scale) |
-| 🟢 Lower | Friction coefficient | Test 15 (tilt surface) |
+| 🟢 Lower | Link masses | Test 14 (scale) — Validate CAD masses in `pug_scene.xml` |
+| 🟢 Lower | Friction coefficient | Test 15 (tilt surface) — Validate `0.8` in `pug_scene.xml` |
 | 🟢 Lower | Torque constant Kt | Test 16 (empirical moment-arm rig — NOT datasheet) |
 | 🟢 Lower | Joint compliance | Test 17 (mass rig) |
