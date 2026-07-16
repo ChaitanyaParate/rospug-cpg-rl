@@ -55,3 +55,26 @@ papers/
 DeepTransition
 
 no_push/
+
+# ── Data, Logs & Datasets ─────────────────────────────────────────────────────
+pug_rl/ve_dataset/
+
+# ── Generated Plots & Media ───────────────────────────────────────────────────
+*.png
+
+# ── Temporary / Scratch Scripts ───────────────────────────────────────────────
+scratch*.py
+scratch.txt
+exp_*.py
+test_*.py
+verify_*.py
+plot_*.py
+torque_diagnostic*.py
+
+transient_measure.py
+
+# ── Web / Documentation Downloads ─────────────────────────────────────────────
+*.html
+
+# ── Local Model Weights ───────────────────────────────────────────────────────
+best/

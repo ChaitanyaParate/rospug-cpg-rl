@@ -42,7 +42,7 @@ EFFECTIVE_POLL_HZ    = 46.9       # Hz — real observation update rate
 LATENCY_MAX_SPIKE_MS = 111.4      # ms — worst-case single measurement
 ```
 
-> **Note on code contradiction:** `pug_env.py` line 142 has `DR_LATENCY_RANGE = (50, 90)` but line 643 comment says `"5-25 ms"`. The constant wins at runtime. Resolve this before the next training run.
+> ✅ **Resolved (July 2026):** `DR_LATENCY_RANGE` corrected to `(17, 31)` ms matching Test 8 p5–p95. Stale `"5–25 ms"` comment removed.
 
 ---
 
@@ -355,7 +355,7 @@ While the manufacturer spec matches the MuJoCo `2.9 Nm` limit, **do not trust th
 # ══════════════════════════════════════════════════════════════════════
 
 # --- Comms / Timing ---
-DR_LATENCY_RANGE          = (17, 31)    # ms, RTT p5–p95 [update from current (50,90)]
+DR_LATENCY_RANGE          = (17, 31)    # ms, RTT p5–p95 (Test 8) ✅ active in pug_env.py
 EFFECTIVE_POLL_HZ         = 46.9        # Hz, true observation rate
 COMMAND_HZ                = 100         # Hz, achievable write rate
 LATENCY_MAX_SPIKE_MS      = 111.4       # ms, worst-case observed
@@ -383,10 +383,10 @@ LINKAGE_BACKLASH_RAD      = 0.00147     # rad — four-bar calf linkage play
 # VOLTAGE_SAG_MV = 167  # depleted battery run — rerun for clean baseline
 
 # --- IMU ---
-IMU_GYRO_BIAS_RAD_S   = [0.01169, -0.00525, -0.00133]
-IMU_GYRO_NOISE_STD    = [0.00229,  0.01423,  0.00261]
-IMU_ACCEL_BIAS_MS2    = [0.046,    0.589,    0.052]
-IMU_ACCEL_NOISE_STD   = [0.238,    0.033,    0.162]
+IMU_GYRO_BIAS_RAD_S   = [0.01169, -0.00525, -0.00133]  # ✅ active in _apply_domain_rand
+IMU_GYRO_NOISE_STD    = [0.00229,  0.01423,  0.00261]  # ✅ active in _apply_domain_rand
+IMU_ACCEL_BIAS_MS2    = [0.046,    0.589,    0.052]     # ✅ X/Y axes active (Z=gravity, skipped)
+IMU_ACCEL_NOISE_STD   = [0.238,    0.033,    0.162]     # ✅ X/Y axes active (clipped ±1.5 m/s²)
 ```
 
 ---
@@ -395,15 +395,17 @@ IMU_ACCEL_NOISE_STD   = [0.238,    0.033,    0.162]
 
 | Priority | Item | Action |
 |---------|------|--------|
+| ✅ Done | DR_LATENCY_RANGE code fix | Corrected to (17, 31) ms — Test 8 p5–p95 |
+| ✅ Done | IMU noise DR | Wired into `_apply_domain_rand` (gyro bias + accel bias, X/Y) |
+| ✅ Done | Calf backlash in MuJoCo | `backlash="0.001676"` added to all 4 calf joints in `pug_scene.xml` |
 | 🔴 High | Loaded actuator dynamics | Rerun Tests 6, 7 with robot on ground |
-| 🔴 High | DR_LATENCY_RANGE code fix | Resolve line 142 vs 643 comment contradiction |
 | 🔴 High | Fresh-battery electrical | Rerun Test 12 on full charge |
 | 🟡 Medium | Step amplitude sweep | Rerun Test 7 at 25/50/100/200 units to confirm BW vs slew-rate |
 | 🟡 Medium | Y-axis accel bias investigation | Determine if 0.589 m/s² is hardware or firmware |
 | 🟡 Medium | Y-axis gyro noise root cause | 6× noisier than X/Z — vibration or sensor? |
 | 🟢 Lower | Multi-servo validation | Rerun Tests 6, 7, 9 on 2+ more servos to check spread |
 | 🟢 Lower | Four-bar kinematic map | Test 13 (protractor + servo commanding) |
-| 🟢 Lower | Link masses | Test 14 (scale) — Validate CAD masses in `pug_scene.xml` |
+| 🟢 Lower | Link masses | Test 14 (scale) — Validate CAD masses in `pug_scene.xml` (CAD=2.038kg, servo mass unaccounted) |
 | 🟢 Lower | Friction coefficient | Test 15 (tilt surface) — Validate `0.8` in `pug_scene.xml` |
 | 🟢 Lower | Torque constant Kt | Test 16 (empirical moment-arm rig — NOT datasheet) |
 | 🟢 Lower | Joint compliance | Test 17 (mass rig) |

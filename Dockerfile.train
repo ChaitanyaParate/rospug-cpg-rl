@@ -87,9 +87,12 @@ RUN pip install --no-cache-dir "gymnasium[mujoco]==0.29.1"
 # ── RL & monitoring ───────────────────────────────────────────
 # [extra] pulls opencv-python (full GTK build) which requires libgthread-2.0.so.0
 # — missing on Ubuntu 24.04 (GLib t64 ABI transition). Use headless instead.
-RUN pip install --no-cache-dir "stable-baselines3" opencv-python-headless
+RUN pip install --no-cache-dir "stable-baselines3" "sb3-contrib" opencv-python-headless
 RUN pip install --no-cache-dir tensorboard
 RUN pip install --no-cache-dir tqdm rich
+
+RUN pip install imageio[ffmpeg]
+RUN pip install imageio[pyav]
 
 # ── Convenience aliases ───────────────────────────────────────
 RUN echo 'alias tb="tensorboard --logdir /root/pug_ws/pug_rl/logs --host 0.0.0.0 --port 6006"' \

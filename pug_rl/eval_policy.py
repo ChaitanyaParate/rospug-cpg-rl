@@ -156,6 +156,8 @@ def main():
                         help="Save a video of the first episode")
     parser.add_argument("--live",     action="store_true",
                         help="Launch the live 3D MuJoCo viewer")
+    parser.add_argument("--recurrent", action="store_true",
+                        help="Evaluate a RecurrentPPO (LSTM) model")
     args = parser.parse_args()
 
     # ── Resolve paths ─────────────────────────────────────────────────────────
@@ -208,7 +210,11 @@ def main():
         vec_env.norm_reward = False   # raw reward for readability
 
     # ── Load model ────────────────────────────────────────────────────────────
-    model = PPO.load(model_path, env=vec_env, device="cpu")
+    if args.recurrent:
+        from sb3_contrib import RecurrentPPO
+        model = RecurrentPPO.load(model_path, env=vec_env, device="cpu")
+    else:
+        model = PPO.load(model_path, env=vec_env, device="cpu")
     print(f"  Loaded model: {model_path}.zip")
     print(f"  Policy params: {sum(p.numel() for p in model.policy.parameters()):,}\n")
 
@@ -230,6 +236,9 @@ def main():
         final_vel  = np.zeros(3)
 
         last_bx, last_by = 0.0, 0.0
+        
+        lstm_states = None
+        episode_start = np.array([True])
         
         frames = []
         renderer = None
@@ -255,7 +264,11 @@ def main():
                 args.live = False
 
         while True:
-            action, _ = model.predict(obs, deterministic=True)
+            if args.recurrent:
+                action, lstm_states = model.predict(obs, state=lstm_states, episode_start=episode_start, deterministic=True)
+                episode_start = np.array([False])
+            else:
+                action, _ = model.predict(obs, deterministic=True)
             obs, rewards, dones, infos = vec_env.step(action)
 
             # Un-normalise obs for readability (get raw obs from underlying env)

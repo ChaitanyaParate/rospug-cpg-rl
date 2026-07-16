@@ -19,8 +19,8 @@ echo -e "${CYAN}
 ${NC}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-IMAGE_NAME="rospug-rl:latest"
-CONTAINER_NAME="rospug_dev"
+TRAIN_CONTAINER="rospug_train"
+DEPLOY_CONTAINER="rospug_deploy"
 
 # ------------------------------------------------------------------------------
 # Step 1: Verify NVIDIA Drivers
@@ -79,53 +79,38 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# Step 4: Build image and start the container
+# Step 4: Build images and start the containers
 # ------------------------------------------------------------------------------
-echo -e "\n${BOLD}[Step 4/4]${NC} Building Docker image and starting container..."
+echo -e "\n${BOLD}[Step 4/4]${NC} Building Docker images and starting containers..."
 cd "${SCRIPT_DIR}"
 
 # Grant X11 display access for GUI (MuJoCo viewer, Gazebo)
 echo -e "${CYAN}  Granting X11 display access...${NC}"
 xhost +local:docker 2>/dev/null || xhost +local:root
 
-# Check if image already exists; if not, build it
-if docker images --format "{{.Repository}}:{{.Tag}}" | grep -q "^${IMAGE_NAME}$"; then
-    echo -e "${GREEN}✓  Image already built: ${IMAGE_NAME}${NC}"
-    echo -e "${CYAN}  Tip: To rebuild from scratch run: docker compose build --no-cache${NC}"
-else
-    echo -e "${CYAN}  Building ${IMAGE_NAME} — this may take 10-20 min on first run...${NC}"
-    docker compose build
-    echo -e "${GREEN}✓  Image built successfully.${NC}"
-fi
+echo -e "${CYAN}  Building images via docker compose (this may take a while on first run)...${NC}"
+docker compose build
 
-# Start (or restart) the persistent container
-if docker ps -a --format "{{.Names}}" | grep -q "^${CONTAINER_NAME}$"; then
-    echo -e "${CYAN}  Container '${CONTAINER_NAME}' already exists. Starting it...${NC}"
-    docker start "${CONTAINER_NAME}" 2>/dev/null || true
-else
-    echo -e "${CYAN}  Creating and starting container '${CONTAINER_NAME}'...${NC}"
-    docker compose up -d
-fi
+echo -e "${CYAN}  Creating and starting containers...${NC}"
+docker compose up -d
 
 echo -e "${YELLOW}
   ┌─────────────────────────────────────────────────────────┐
-  │  Container '${CONTAINER_NAME}' is running.                      │
+  │  Containers are running via docker compose.             │
   │                                                         │
   │  Workspace is mounted at: /root/pug_ws                  │
   │                                                         │
-  │  To open a shell:                                       │
-  │    docker exec -it ${CONTAINER_NAME} bash                       │
+  │  To open a shell in the Training container:             │
+  │    docker exec -it ${TRAIN_CONTAINER} bash                    │
   │                                                         │
-  │  Quick commands inside the container:                   │
-  │    rl-python pug_rl/visualize.py    # MuJoCo viewer     │
-  │    rl-python pug_rl/train.py        # PPO training      │
-  │    tb                               # TensorBoard       │
+  │  To open a shell in the Deploy container:               │
+  │    docker exec -it ${DEPLOY_CONTAINER} bash                   │
   │                                                         │
-  │  To stop the container:                                 │
-  │    docker stop ${CONTAINER_NAME}                                │
+  │  To stop all containers:                                │
+  │    docker compose stop                                  │
   └─────────────────────────────────────────────────────────┘
 ${NC}"
 
 # Drop into an interactive shell immediately
-echo -e "${GREEN}  Dropping into container shell...${NC}\n"
-docker exec -it "${CONTAINER_NAME}" bash
+echo -e "${GREEN}  Dropping into training container shell...${NC}\n"
+docker exec -it "${TRAIN_CONTAINER}" bash

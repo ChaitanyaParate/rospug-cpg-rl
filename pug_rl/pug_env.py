@@ -131,15 +131,21 @@ CALF_ACT_IDS  = [2, 5, 8, 11]
 KP            = 25.0  # pug_scene.xml <position kp="25.0"/> — all 12 actuators
 
 # Velocity command ranges
-CMD_VX_RANGE  = (-0.1,  0.6)  # Phase 3: bias toward faster forward speeds
+CMD_VX_RANGE  = (-0.1,  0.40) # Phase 9: Capped at hardware limit (0.4 m/s)
 CMD_VY_RANGE  = (-0.1,  0.1)
 CMD_YAW_RANGE = (-0.4,  0.4)
 
 # Domain randomisation
-DR_FRICTION_RANGE = (0.3, 1.0)
-DR_MASS_SCALE     = 0.30     # ±30 % per link
-DR_KP_SCALE       = 0.20     # ±20 % kp
-DR_LATENCY_RANGE  = (50, 90)  # ms empirical streaming latency (100Hz policy on 2.0Hz CPG)
+DR_FRICTION_RANGE = (0.3, 1.0)   # pug_scene.xml ground/foot geom: 0.8 (static)
+                                   # range: dry carpet (0.3) to rubber/concrete (1.0)
+                                   # ⚠ Test 15 (tilt surface) not yet run — provisional
+DR_MASS_SCALE     = 0.30          # ±30% per link — CAD total 2.038 kg (pug_scene.xml)
+                                   # ⚠ Test 14 (physical scale) not yet run — provisional
+                                   # Servo mass (12×62g=0.744kg) may be unaccounted in CAD
+DR_KP_SCALE       = 0.20          # ±20% kp — informed estimate, no hw test
+DR_LATENCY_RANGE  = (17, 31)      # ms  RTT p5–p95 (hw_characterisation.json Test 8, n=300)
+                                   # Max spike observed: 111.4 ms (tail outlier, not typical)
+                                   # Effective servo read rate: 46.9 Hz (not 100 Hz — RTT limited)
 
 # Sensor layout in data.sensordata
 #   [0:3]  accelerometer  [3:6]  gyro  [6:10] quaternion  [10:13] linvel
@@ -158,6 +164,49 @@ LIDAR_CLIP_MIN   = 0.2
 LIDAR_CLIP_MAX   = 12.0
 LIDAR_NOISY_DIST = 3.0
 LIDAR_NOISE_MAX  = 0.15
+
+
+# ── Part 2b / 10 : Hardware Ground Truth (hw_characterisation.json) ────────────
+# Source: src/pug_bringup/scripts/hw_characterisation.json (measured July 2026)
+# ⚠ PROVISIONAL — all actuator tests were UNLOADED (robot suspended in air).
+#   Loaded response will be slower. Tests 6+7 must be rerun on ground before
+#   these values are used for physics model tuning.
+#
+# Communication (Test 8, n=300 polls)
+HW_EFFECTIVE_POLL_HZ     = 46.9       # Hz  — true servo observation rate (RTT-limited)
+HW_LATENCY_P5_MS         = 17.3       # ms  — DR_LATENCY_RANGE lower bound
+HW_LATENCY_P95_MS        = 30.8       # ms  — DR_LATENCY_RANGE upper bound
+HW_LATENCY_MAX_SPIKE_MS  = 111.4      # ms  — worst-case outlier; sizes latency buffer
+#
+# Encoder / Position Quantisation (Test 11)
+HW_ENCODER_QUANT_RAD     = 0.004189   # rad per encoder count (0.240°/unit, 1000-unit range)
+HW_VEL_NOISE_RAD_S       = 0.197      # rad/s min observable velocity noise at 46.9 Hz
+#                                       = HW_ENCODER_QUANT_RAD × HW_EFFECTIVE_POLL_HZ
+#
+# Actuator Bandwidth — Bode, small-signal, unloaded (Test 6)
+HW_BANDWIDTH_3DB_HZ      = 5.5        # Hz  — consistent across hip, thigh, calf
+HW_CPG_MAX_TRACKABLE_HZ  = 1.5        # Hz  — above this, phase lag >40° on thigh
+#
+# Backlash (Test 9, unloaded)
+HW_BACKLASH_RAD = {
+    'hip':   0.000209,   # rad — at/below encoder resolution; effectively zero
+    'thigh': 0.000209,   # rad — at/below encoder resolution; effectively zero
+    'calf':  0.001676,   # rad — confirmed real; directional asymmetry observed
+}
+HW_LINKAGE_BACKLASH_RAD  = 0.001466   # rad — four-bar linkage play (calf only)
+#                                       = calf_backlash − thigh_backlash
+#
+# IMU Static Characterisation (Test 10, n=250 samples, standstill, flat surface)
+# Body frame: X=forward, Y=lateral, Z=up
+HW_GYRO_BIAS_RAD_S = np.array([ 0.011689, -0.005246, -0.001326])  # [X, Y, Z] rad/s
+HW_GYRO_NOISE_STD  = np.array([ 0.002291,  0.014230,  0.002612])  # [X, Y, Z] rad/s
+HW_ACCEL_BIAS_MS2  = np.array([ 0.04585,   0.58927,   9.85860 ])  # [X, Y, Z] m/s² (Z≈g ✓)
+HW_ACCEL_NOISE_STD = np.array([ 0.23771,   0.033465,  0.16211 ])  # [X, Y, Z] m/s²
+# ⚠ Y-axis accel bias = +0.589 m/s² — anomalously large.
+#   Do NOT zero in software without understanding source (firmware vs. board misalignment).
+# ⚠ Y-axis gyro noise = 0.0142 rad/s — 6× higher than X/Z. Investigate root cause.
+# ⚠ ROS driver covariance hardcodes 0.0004; measured X accel variance = 0.0566 (141×).
+#   Any downstream EKF has incorrect noise assumptions until driver is patched.
 
 
 # ── Part 3 / 10 : class definition & __init__ ──────────────────────────────────
@@ -219,9 +268,13 @@ class PugEnv(gym.Env):
         ]
 
         # ── Episode state ─────────────────────────────────────────────────────
-        self._step_count  = 0
-        self._prev_action = np.zeros(9)    # 9-dim (8 deltas + 1 mixing weight)
-        self._cmd_vel     = np.zeros(3)    # (vx, vy, yaw_rate)
+        self._step_count    = 0
+        self._prev_action   = np.zeros(9)    # 9-dim (8 deltas + 1 mixing weight)
+        self._cmd_vel       = np.zeros(3)    # (vx, vy, yaw_rate)
+        # IMU bias fields — randomised per episode in _apply_domain_rand
+        # Initialised to zero; DR injects hardware-measured noise distributions
+        self._imu_gyro_bias = np.zeros(3, dtype=np.float32)  # rad/s [X, Y, Z]
+        self._imu_accel_bias = np.zeros(2, dtype=np.float32) # m/s² [X, Y] only
 
         # ── Spaces ────────────────────────────────────────────────────────────
         obs_high = np.full(OBS_DIM, np.inf, dtype=np.float32)
@@ -260,6 +313,9 @@ class PugEnv(gym.Env):
         self._cpg_walk    = CPGController(gait_id=3)
         self._step_count  = 0
         self._prev_action = np.zeros(9)
+        # Note: _imu_gyro_bias and _imu_accel_bias are intentionally NOT reset here.
+        # When domain_rand=True, they are set by _apply_domain_rand() above.
+        # When domain_rand=False, they remain zero from __init__ / previous reset.
 
         # Fill latency buffer with neutral (zero-delta) actions
         self._latency_buf.clear()
@@ -431,8 +487,11 @@ class PugEnv(gym.Env):
         yaw = math.atan2(2*(qw*qz + qx*qy), 1 - 2*(qy*qy + qz*qz))
         obs[OBS_RPY_START   :OBS_ANGVEL_START] = [roll, pitch, yaw]
 
-        # ── IMU sensors ───────────────────────────────────────────────────────
-        obs[OBS_ANGVEL_START:OBS_LINVEL_START] = d.sensordata[SENSOR_GYRO_SLICE]
+        # ── IMU sensors (with hardware-measured noise injection from DR) ────────
+        # _imu_gyro_bias and _imu_accel_bias are zero when domain_rand=False
+        obs[OBS_ANGVEL_START:OBS_LINVEL_START] = (
+            d.sensordata[SENSOR_GYRO_SLICE] + self._imu_gyro_bias
+        )
         obs[OBS_LINVEL_START:OBS_JPOS_START  ] = d.sensordata[SENSOR_LINVEL_SLICE]
 
         # ── Proprioception ─────────────────────────────────────────────────────
@@ -626,28 +685,55 @@ class PugEnv(gym.Env):
 
     def _apply_domain_rand(self):
         """Per-episode randomisation of physics parameters."""
-        # Ground friction
+        # Ground friction — pug_scene.xml default=0.8; range spans surface types
         self._model.geom_friction[0, 0] = self._rng.uniform(*DR_FRICTION_RANGE)
 
-        # Link mass ±30 %
+        # Link mass ±30% — CAD total 2.038 kg (pug_scene.xml); provisional until Test 14
         for i in range(self._model.nbody):
             scale = 1.0 + self._rng.uniform(-DR_MASS_SCALE, DR_MASS_SCALE)
             self._model.body_mass[i] = max(1e-4, self._model.body_mass[i] * scale)
 
-        # Actuator Kp ±20 %
+        # Actuator Kp ±20%
         for i in range(self._model.nu):
             scale = 1.0 + self._rng.uniform(-DR_KP_SCALE, DR_KP_SCALE)
             self._model.actuator_gainprm[i, 0] = self._nominal_kp[i] * scale
 
-        # Serial bus latency 5–25 ms → 5–25 physics steps
+        # Serial bus latency — empirical RTT p5–p95 = 17–31 ms (hw_characterisation.json Test 8)
+        # Max spike 111.4 ms sizes the latency buffer; p5–p95 is the typical training range
         lat_ms = self._rng.integers(
             int(DR_LATENCY_RANGE[0]),
             int(DR_LATENCY_RANGE[1]) + 1
         )
         self._latency_steps = int(lat_ms / 1000 * PHYS_HZ)
 
+        # ── IMU observation noise (Test 10, n=250, standstill) ──────────────────
+        # Per-episode bias sampled from measured hardware distributions.
+        # Teaches the policy to be robust to the IMU drift experienced on real
+        # hardware during a 15s deployment episode.
+        #
+        # Gyro: sample from measured bias distribution [X, Y, Z]
+        self._imu_gyro_bias = self._rng.normal(
+            loc   = HW_GYRO_BIAS_RAD_S,
+            scale = HW_GYRO_NOISE_STD,
+        ).astype(np.float32)
+        #
+        # Accel [X, Y only — Z is gravity and is correct in sim]:
+        # Y-axis 0.589 m/s² bias is anomalous; clip to ±1.5 m/s² to prevent
+        # extreme outliers that would be OOD for the policy
+        self._imu_accel_bias = np.clip(
+            self._rng.normal(
+                loc   = HW_ACCEL_BIAS_MS2[:2],
+                scale = HW_ACCEL_NOISE_STD[:2],
+            ),
+            -1.5, 1.5
+        ).astype(np.float32)
+
     def _sample_command(self) -> np.ndarray:
-        """Sample a random target velocity within physical limits."""
+        """Sample a random target velocity within physical limits.
+
+        Reverted to pure uniform sampling for LSTM phase, since CMD_VX_RANGE
+        is now capped at the hardware-achievable 0.40 m/s.
+        """
         return np.array([
             self._rng.uniform(*CMD_VX_RANGE),
             self._rng.uniform(*CMD_VY_RANGE),

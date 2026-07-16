@@ -50,12 +50,28 @@ LR              = 3e-4
 # GAIT_BETA is no longer needed because PugEnv automatically instantiates both Trot and Walk CPGs
 SEED            = 42
 
+# Hardware reference: pug_rl/HW_CHARACTERISATION_README.md
+# Key limits informing these defaults:
+#   CTRL_HZ = 100 Hz          — achievable write rate (Test 1 ✓)
+#   DR_LATENCY_RANGE = 17–31 ms — empirical RTT p5–p95 (Test 8)
+#   Actuator BW = 5.5 Hz      — Bode -3dB, all joints unloaded (Test 6)
+#   CPG sinusoids ≤1.5 Hz tracked faithfully on hardware; above this, lag >40°
+
 
 import subprocess
 from stable_baselines3.common.logger import configure
 
 def make_env(seed: int, domain_rand: bool = True, rank: int = 0):
-    """Factory used by make_vec_env."""
+    """
+    Factory used by make_vec_env.
+
+    Hardware grounding (hw_characterisation.json):
+      - Servo observation rate: 46.9 Hz (RTT-limited, Test 8)
+      - Policy runs at 100 Hz in sim — builds latency headroom for hardware deployment
+      - DR_LATENCY_RANGE = (17, 31) ms — empirical RTT p5–p95
+      - Actuator -3dB bandwidth: 5.5 Hz (Test 6 Bode, all joints unloaded)
+      - CPG gait sinusoids ≤1.5 Hz are tracked faithfully on hardware
+    """
     def _init():
         env = PugEnv(seed=seed + rank, domain_rand=domain_rand)
         return env
@@ -105,6 +121,9 @@ def main():
                         help="Run name (default: gait<N>_<timestamp>)")
     parser.add_argument("--resume",     type=str,   default=None,
                         help="Path to a saved model zip to resume training from")
+    parser.add_argument("--vecnorm",    type=str,   default=None,
+                        help="Explicit path to vecnormalize.pkl to load when resuming "
+                             "(default: auto-detected from --resume directory)")
     parser.add_argument("--no-norm",    action="store_true",
                         help="Disable VecNormalize (obs + reward normalisation)")
     parser.add_argument("--eval-envs",  type=int,   default=2,
@@ -113,6 +132,17 @@ def main():
     parser.add_argument("--lr",         type=float, default=LR,
                         help="Learning rate (e.g. 3e-4 for Phase 1, 1e-4 for Phase 2)")
     args = parser.parse_args()
+
+    # Resolve vecnormalize path: explicit --vecnorm wins, then auto-detect from --resume dir
+    def _resolve_vecnorm_path() -> str | None:
+        if args.vecnorm:
+            return args.vecnorm
+        if args.resume:
+            candidate = os.path.join(os.path.dirname(args.resume), "vecnormalize.pkl")
+            if os.path.exists(candidate):
+                return candidate
+        return None
+    vecnorm_path = _resolve_vecnorm_path()
 
     run_name   = args.run_name or f"mixed_phase2_{int(time.time())}"
     run_dir    = os.path.join("pug_rl", "runs", run_name)
@@ -142,10 +172,9 @@ def main():
         vec_env_cls=SubprocVecEnv,
     )
     if not args.no_norm:
-        if args.resume and os.path.exists(os.path.join(os.path.dirname(args.resume), "vecnormalize.pkl")):
-            vec_path = os.path.join(os.path.dirname(args.resume), "vecnormalize.pkl")
-            print(f"        Loading VecNormalize stats from {vec_path}")
-            train_env = VecNormalize.load(vec_path, train_env)
+        if vecnorm_path:
+            print(f"        Loading VecNormalize stats from {vecnorm_path}")
+            train_env = VecNormalize.load(vecnorm_path, train_env)
             train_env.training = True
             train_env.norm_reward = True
         else:
@@ -166,9 +195,8 @@ def main():
         vec_env_cls=SubprocVecEnv,
     )
     if not args.no_norm:
-        if args.resume and os.path.exists(os.path.join(os.path.dirname(args.resume), "vecnormalize.pkl")):
-            vec_path = os.path.join(os.path.dirname(args.resume), "vecnormalize.pkl")
-            eval_env = VecNormalize.load(vec_path, eval_env)
+        if vecnorm_path:
+            eval_env = VecNormalize.load(vecnorm_path, eval_env)
             eval_env.training = False
             eval_env.norm_reward = False
         else:
