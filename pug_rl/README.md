@@ -1,7 +1,7 @@
 # ROSpug RL — Technical Reference
 
 > Detailed documentation for the MuJoCo simulation, CPG controller, IMU stabilisation, multi-gait blending, and RL pipeline design.  
-> **Status: Phase 5 v2 complete — 6M+ total training steps across 6 runs. New all-time best eval reward 4,059 ± 95 (step 2.48M). Forward velocity ceiling broken: 0.122 m/s avg at 2 Hz CPG. 100% survival rate.**
+> **Status: Phase 8 complete — hardware-synced DR calibration, CMD_VX capped at 0.40 m/s. LSTM Phase 1 foundation training complete (500k steps). LSTM Phase 2 fine-tuning in progress on Kaggle GPU. Two policy architectures active: MLP (stable, deployable) and LSTM (training, higher potential).**
 
 ---
 
@@ -148,30 +148,50 @@ python3 pug_rl/visualize_gaits.py --gait trot --reverse
 python3 pug_rl/visualize_gaits.py --gait trot --k-pitch 1.5 --k-roll -0.4
 
 # ── PPO Training ──────────────────────────────────────────────
+# ── MLP Policy (PPO + MlpPolicy) ────────────────────────────────
 # Fresh run from scratch
 python3 pug_rl/train_ppo.py --run-name my_run --timesteps 1000000
 
-# Resume from a checkpoint (recommended)
+# Resume MLP from a checkpoint
 python3 pug_rl/train_ppo.py \
-    --resume pug_rl/runs/mixed_phase5_cpg_v2/best_model.zip \
-    --timesteps 2000000 \
-    --run-name mixed_phase6 \
-    --lr 3e-5
+    --resume pug_rl/runs/mixed_phase8_gentle_highspeed/best_model \
+    --timesteps 1000000 \
+    --run-name mixed_phase9 \
+    --lr 1e-5
 
-# ── Evaluate Best Model ─────────────────────────────────────────
-# Headless telemetry — pass the run DIRECTORY (not the .zip path)
+# ── LSTM Policy (RecurrentPPO + MlpLstmPolicy) ──────────────────
+# Train LSTM from scratch (3M steps recommended)
+python3 pug_rl/train_lstm.py \
+    --run-name lstm_phase1_foundation \
+    --timesteps 3000000 \
+    --lr 2e-4
+
+# Resume LSTM from checkpoint
+python3 pug_rl/train_lstm.py \
+    --resume pug_rl/runs/lstm_phase1_foundation/best_model \
+    --timesteps 2500000 \
+    --run-name lstm_phase2 \
+    --lr 5e-5
+
+# ── Evaluate ─────────────────────────────────────────────────────
+# MLP evaluation
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase5_cpg_v2 \
+    --run pug_rl/runs/mixed_phase8_gentle_highspeed \
     --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0
+
+# LSTM evaluation (--recurrent flag is mandatory)
+python3 pug_rl/eval_policy.py \
+    --run pug_rl/runs/lstm_phase1_foundation \
+    --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0 --recurrent
 
 # Live 3D viewer (requires X11: run xhost +local:docker on host first)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase5_cpg_v2 \
+    --run pug_rl/runs/mixed_phase8_gentle_highspeed \
     --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --live
 
 # Save MP4 video (requires imageio[ffmpeg] installed in image)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase5_cpg_v2 \
+    --run pug_rl/runs/mixed_phase8_gentle_highspeed \
     --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --video
 
 # ── TensorBoard ─────────────────────────────────────────────────
@@ -181,14 +201,15 @@ tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
 > **Important:** `eval_policy.py` expects `--run <run_directory>` (the folder path, not the `.zip` file).
 > It automatically loads `best_model.zip` and `vecnormalize.pkl` from that directory.
 > Do **not** pass `best_model.zip` directly — you will get a `FileNotFoundError`.
+> When evaluating an LSTM checkpoint, always add `--recurrent`. Omitting it silently runs MLP-style inference on an LSTM model, producing garbage actions.
 
-**Command velocity limits** (Phase 5 v2 trained range):
+**Command velocity limits** (Phase 8 / LSTM Phase 1 — hardware-capped):
 
-| Parameter | Min | Max |
-|---|---|---|
-| `--vx` (forward) | −0.1 m/s | **+0.6 m/s** |
-| `--vy` (lateral) | −0.1 m/s | +0.1 m/s |
-| `--yaw` (turn rate) | −0.4 rad/s | +0.4 rad/s |
+| Parameter | Min | Max | Note |
+|---|---|---|---|
+| `--vx` (forward) | −0.1 m/s | **+0.40 m/s** | Empirical 5.5 Hz servo BW limit |
+| `--vy` (lateral) | −0.1 m/s | +0.1 m/s | |
+| `--yaw` (turn rate) | −0.4 rad/s | +0.4 rad/s | |
 
 ---
 
@@ -415,6 +436,8 @@ Do **not** use `--no-norm` when resuming a pre-trained policy, as this strips th
 
 ## Training History (All Runs)
 
+### MLP Policy (PPO + MlpPolicy)
+
 | Run | Cumul. Steps | Best Eval Reward | Avg Speed | CMD_VX_RANGE | σ | Key Changes |
 |---|---|---|---|---|---|---|
 | `mixed_phase2_run1` | 1M | ~3,702 | ~0.06 m/s | (−0.3, +0.4) | 0.25 | Baseline mixed-gait blending |
@@ -423,10 +446,22 @@ Do **not** use `--no-norm` when resuming a pre-trained policy, as this strips th
 | `mixed_phase4_speed` | 4M | 3,889 ± 321 (step 1.54M) | ~0.10 m/s | (−0.1, +0.6) | 0.08 → 0.15 | σ=0.08 caused collapse; reverted to 0.15 |
 | `mixed_phase5_cpg` | ~4.5M | — | — | (−0.1, +0.6) | 0.15 | Aborted — `--no-norm` stripped VecNormalize |
 | `mixed_phase5_cpg_v2` | 6M | **4,059 ± 95** (step 2.48M) | **~0.12 m/s** | (−0.1, +0.6) | 0.15 | Trot 2 Hz, correct VecNorm resume, lr=5e-5 |
+| `mixed_phase6_hw_sync` | 6.5M | ~2,182 | ~0.22 m/s | (−0.1, +0.6) | 0.15 | DR synced to hw_characterisation.json |
+| `mixed_phase7_highspeed` | 7M | ~1,800 | ~0.25 m/s | (−0.1, +0.6) | 0.15 | 30% high-speed curriculum — collapsed at step 450k |
+| `mixed_phase8_gentle_highspeed` | 7.5M | ~2,182 | ~0.22 m/s | **(−0.1, +0.40)** | 0.15 | 15% gentle curriculum; CMD_VX capped at 0.40 m/s |
 
-> **Current best model:** `runs/mixed_phase5_cpg_v2/best_model.zip` (step 2,480,000)
-> New all-time project high: **4,059.2 ± 94.5** 🏆  
-> Displacement `1.83m` over 15s — avg forward speed **0.122 m/s** with lateral drift only −0.14m
+> **MLP best model:** `runs/mixed_phase8_gentle_highspeed/best_model.zip`  
+> 100% survival at 0.22 m/s; trips above 0.40 m/s (hardware servo bandwidth limit — not RL failure).
+
+### LSTM Policy (RecurrentPPO + MlpLstmPolicy)
+
+| Run | Steps | Best Eval Reward | Architecture | N_STEPS | BATCH | Key Changes |
+|---|---|---|---|---|---|---|
+| `lstm_phase1_foundation` | ~500k | ~1,080 | LSTM(512)→FC(256)→FC(128) | 512 | 256 | Fresh training from scratch; interrupted at 17% |
+| `lstm_phase2` *(in progress)* | +2.5M | — | same | 512 | 256 | Resumed on Kaggle T4 GPU from phase 1 best_model |
+
+> **LSTM current best:** `runs/lstm_phase1_foundation/best_model.zip`  
+> Still training on Kaggle. `ep_rew_mean ~1,080`, `ep_len_mean ~1,270` steps after 500k steps — healthy upward trajectory.
 
 > **Rollout vs. Eval:** Phase 5 v2 rollout dipped to ~472 at step 2.87M (policy temporarily confused by faster CPG dynamics) before recovering. The `EvalCallback` `best_model.zip` is protected from rollout noise. Always use `evaluations.npz` to find the true best checkpoint.
 

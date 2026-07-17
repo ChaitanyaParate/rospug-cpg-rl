@@ -5,6 +5,10 @@ Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF qu
 Trains a residual PPO policy on top of a Hopf-oscillator CPG prior in MuJoCo, then transfers to hardware.  
 The policy uses a **9-dim action space** that continuously blends Trot and Walk gaits via a learned mixing weight α.
 
+Two policy architectures are supported:
+- **MLP (feedforward)** — `train_ppo.py` — fast to train, robust to latency variance, current deployment baseline.
+- **LSTM (memory-enabled)** — `train_lstm.py` — matches the Visual CPG-RL paper's `LSTM(512)→FC(256)→FC(128)` brain; better energy efficiency and velocity tracking at the cost of stricter latency calibration.
+
 ---
 
 ## Architecture
@@ -36,45 +40,62 @@ python3 pug_rl/visualize_gaits.py --gait trot
 # Or with turning
 python3 pug_rl/visualize_gaits.py --gait trot --turn-strategy tank --turn-rate 1.0
 
-# Train a new run from scratch
+# ── MLP Policy (fast, latency-robust) ─────────────────────
+# Train from scratch
 python3 pug_rl/train_ppo.py --run-name my_run --timesteps 1000000
 
-# Resume training from a checkpoint (recommended)
+# Resume MLP from checkpoint
 python3 pug_rl/train_ppo.py \
-    --resume pug_rl/runs/mixed_phase5_cpg_v2/best_model.zip \
-    --timesteps 2000000 \
-    --run-name mixed_phase6 \
-    --lr 3e-5
+    --resume pug_rl/runs/mixed_phase8_gentle_highspeed/best_model \
+    --timesteps 1000000 \
+    --run-name mixed_phase9 \
+    --lr 1e-5
 
-# Evaluate the best model (headless telemetry, straight forward)
+# ── LSTM Policy (memory-enabled, energy-efficient) ──────────
+# Train LSTM from scratch (3M steps recommended)
+python3 pug_rl/train_lstm.py \
+    --run-name lstm_phase1_foundation \
+    --timesteps 3000000 \
+    --lr 2e-4
+
+# Resume LSTM from checkpoint
+python3 pug_rl/train_lstm.py \
+    --resume pug_rl/runs/lstm_phase1_foundation/best_model \
+    --timesteps 2500000 \
+    --run-name lstm_phase2 \
+    --lr 5e-5
+
+# ── Evaluate ────────────────────────────────────────────────
+# Evaluate MLP policy
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase5_cpg_v2 \
+    --run pug_rl/runs/mixed_phase8_gentle_highspeed \
     --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0
 
-# Evaluate with live 3D MuJoCo viewer (requires X11 forwarding)
+# Evaluate LSTM policy (--recurrent flag required)
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase5_cpg_v2 \
-    --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --live
+    --run pug_rl/runs/lstm_phase1_foundation \
+    --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0 --recurrent
 
-# Record a video of the first episode (requires imageio[ffmpeg] in image)
+# Live 3D viewer with LSTM
 python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/mixed_phase5_cpg_v2 \
-    --episodes 1 --vx 0.3 --vy 0.0 --yaw 0.0 --video
+    --run pug_rl/runs/lstm_phase1_foundation \
+    --episodes 1 --vx 0.3 --recurrent --live
 
 # Launch TensorBoard (accessible at http://localhost:6006)
 tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
 ```
 
-**Command velocity limits** (Phase 5 v2 trained range):
+**Command velocity limits** (Phase 8 / LSTM Phase 1 — hardware-capped):
 
-| Parameter | Min | Max |
-|---|---|---|
-| `--vx` (forward) | −0.1 m/s | **+0.6 m/s** |
-| `--vy` (lateral) | −0.1 m/s | +0.1 m/s |
-| `--yaw` (turn rate) | −0.4 rad/s | +0.4 rad/s |
+| Parameter | Min | Max | Note |
+|---|---|---|---|
+| `--vx` (forward) | −0.1 m/s | **+0.40 m/s** | Capped to 5.5 Hz servo bandwidth limit |
+| `--vy` (lateral) | −0.1 m/s | +0.1 m/s | |
+| `--yaw` (turn rate) | −0.4 rad/s | +0.4 rad/s | |
 
 > **Note:** `eval_policy.py` uses `--run <run_dir>` (the folder) and automatically loads
-> `best_model.zip` and `vecnormalize.pkl` from that directory. Do **not** append `.zip` to the path.
+> `best_model.zip` and `vecnormalize.pkl` from that directory. Do **not** append `.zip` to the path.  
+> Add `--recurrent` when evaluating any LSTM (`train_lstm.py`) checkpoint — omitting it will silently ignore the LSTM hidden state and produce garbage actions.
 
 Available `--gait` options: `trot`, `amble`, `walk`, `all`  
 Available `--turn-strategy` options: `none`, `aa`, `asl`, `tank`  
@@ -121,7 +142,8 @@ rospug_ws/
     │   └── pug_scene.xml            # MuJoCo scene — warehouse with obstacles
     ├── visualize_gaits.py           # Hopf CPG visualiser + closed-loop IMU stabilisation
     ├── pug_env.py                   # Gymnasium environment (PugEnv) — 9-dim action space
-    ├── train_ppo.py                 # PPO training script (Stable-Baselines3)
+    ├── train_ppo.py                 # MLP-PPO training script (Stable-Baselines3)
+    ├── train_lstm.py                # RecurrentPPO LSTM training script (sb3-contrib)
     ├── eval_policy.py               # Headless / live / video policy evaluator
     ├── collect_ve_data.py           # SYNLOCO-VE: collects 50-step proprioception history dataset
     ├── train_ve.py                  # SYNLOCO-VE: trains MLP velocity estimator (512→256→128, ELU)
@@ -229,14 +251,23 @@ rospug_ws/
 | **SYNLOCO-VE — VE accuracy: MAE vx=1.29 cm/s, vy=1.17, vz=1.19** | ✅ Done |
 | **Hardware characterisation suite (17 tests, multi-joint Bode/Step/Backlash/IMU)** | ✅ Done |
 | **`hw_characterisation.json` — ground truth dataset for DR calibration** | ✅ Done |
+| **Hardware sync — `DR_LATENCY_RANGE` calibrated to 17–31 ms (Test 8)** | ✅ Done |
+| **`CMD_VX_RANGE` capped to 0.40 m/s (5.5 Hz actuator bandwidth limit)** | ✅ Done |
+| **Phase 6 — HW-sync DR calibration (`mixed_phase6_hw_sync`)** | ✅ Done |
+| **Phase 7 — High-speed curriculum attempt (30% bias — caused collapse)** | ✅ Done |
+| **Phase 8 — Gentle high-speed curriculum (15% bias — stable)** | ✅ Done |
+| **LSTM architecture — `train_lstm.py` with RecurrentPPO + LSTM(512)→FC(256)→FC(128)** | ✅ Done |
+| **LSTM Phase 1 — Foundation training (500k steps, ~1,080 eval reward)** | ✅ Done |
+| LSTM Phase 2 — Fine-tuning on Kaggle GPU | 🔲 In Progress |
 | SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |
 | Loaded actuator dynamics (Tests 6, 7 on ground) | 🔲 Next |
-| Fix `DR_LATENCY_RANGE` code contradiction (line 142 vs 643 in `pug_env.py`) | 🔲 Next |
-| Sim-to-real transfer | 🔲 In Progress |
+| Sim-to-real transfer | 🔲 Next |
 
 ---
 
 ## Training History
+
+### MLP Policy (PPO + MlpPolicy)
 
 | Run | Cumul. Steps | Best Eval Reward | Avg Speed | Key Changes |
 |---|---|---|---|---|
@@ -246,11 +277,23 @@ rospug_ws/
 | `mixed_phase4_speed` | 4M | 3,889 ± 321 | ~0.10 m/s | σ=0.08→collapse at 2.15M; reverted to 0.15 |
 | `mixed_phase5_cpg` | ~4.5M | — | — | Aborted — `--no-norm` stripped VecNormalize |
 | `mixed_phase5_cpg_v2` | 6M | **4,059 ± 95** | **~0.12 m/s** | Trot 2 Hz, correct VecNorm resume, lr=5e-5 |
+| `mixed_phase6_hw_sync` | 6.5M | ~2,182 | ~0.22 m/s | DR synced to hw_characterisation.json; latency (17–31 ms) |
+| `mixed_phase7_highspeed` | 7M | ~1,800 | ~0.25 m/s | 30% high-speed curriculum — caused collapse at step 450k |
+| `mixed_phase8_gentle_highspeed` | 7.5M | ~2,182 | ~0.22 m/s | 15% gentle curriculum; CMD_VX capped at 0.40 m/s |
 | `ve_estimator` (SYNLOCO-VE) | — | val_loss=0.001048 | MAE vx=1.3 cm/s | 500k-step dataset, 200-epoch MLP training |
 
-> **Current best model:** `pug_rl/runs/mixed_phase5_cpg_v2/best_model.zip` (step 2,480,000)
-> Best eval: **4,059.2 ± 94.5** — new all-time project high 🏆
-> Displacement: `1.83m` over 15s (avg **0.122 m/s**), lateral drift only −0.14m
+> **MLP best model:** `pug_rl/runs/mixed_phase8_gentle_highspeed/best_model.zip`  
+> 100% survival at 0.22 m/s; fails above 0.40 m/s due to hardware actuator bandwidth (not an RL failure).
+
+### LSTM Policy (RecurrentPPO + MlpLstmPolicy)
+
+| Run | Steps | Best Eval Reward | Architecture | Key Changes |
+|---|---|---|---|---|
+| `lstm_phase1_foundation` | 500k | ~1,080 | LSTM(512)→FC(256)→FC(128) | Fresh training; interrupted, resumed on Kaggle GPU |
+| `lstm_phase2` *(in progress)* | +2.5M | — | same | Kaggle T4 GPU resume from phase 1 best_model |
+
+> **LSTM current best:** `pug_rl/runs/lstm_phase1_foundation/best_model.zip`  
+> Training in progress on Kaggle. Expected to surpass MLP at ~1.5M total steps.
 
 ---
 
@@ -263,8 +306,9 @@ rospug_ws/
 |---|---|
 | **PMTG architecture**: RL policy modulates CPG setpoints rather than raw joint angles | 9-dim action space modulates `Δthigh_amp`, `Δhip_amp`, and mixing weight α on top of the Hopf CPG prior |
 | **Residual action formulation**: policy outputs *deltas* on CPG parameters | `curr_thigh_amp = base_amp + action[i]`, clamped to safe range |
-| **MLP policy on CPU is competitive with LSTM** for flat-terrain locomotion | `MlpPolicy` (SB3) on `device='cuda'` |
-| **LSTM policies are catastrophically sensitive to latency distribution shift** (>80ms) | MLP-first until obstacle dodging is reliable; LSTM deferred |
+| **MLP policy is competitive and latency-robust** for flat-terrain locomotion | `MlpPolicy` in `train_ppo.py` — MLP baseline phases 2–8 |
+| **LSTM policy has better energy efficiency and velocity tracking** | `MlpLstmPolicy` in `train_lstm.py` — LSTM(512)→FC(256)→FC(128), `DummyVecEnv` |
+| **LSTM is catastrophically sensitive to latency distribution shift** | `DR_LATENCY_RANGE` locked to empirical 17–31 ms; never widen arbitrarily |
 | **CPG warm-start**: initialising from a working CPG prior prevents degenerate standing solutions | Training starts from a working Trot CPG |
 | **Reward shaping**: exponential velocity tracking (`exp(-err²/σ)`) is smoother than L2 in early training | `r_lin = exp(-‖err‖² / 0.15)` — σ tuned per phase |
 

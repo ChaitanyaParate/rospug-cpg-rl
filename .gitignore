@@ -78,3 +78,7 @@ transient_measure.py
 
 # ── Local Model Weights ───────────────────────────────────────────────────────
 best/
+
+kaggle_training_setup
+
+/src/
