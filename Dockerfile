@@ -56,6 +56,7 @@ RUN /opt/rl_venv/bin/pip install rospkg catkin_pkg
 RUN /opt/rl_venv/bin/pip install mujoco
 RUN /opt/rl_venv/bin/pip install "gymnasium==0.29.1"
 RUN /opt/rl_venv/bin/pip install "stable-baselines3"
+RUN /opt/rl_venv/bin/pip install "sb3-contrib"
 RUN /opt/rl_venv/bin/pip install tensorboard
 
 # Fix Gazebo 9 ignition fuel hang (defunct API URL causes 5 minute startup delay)

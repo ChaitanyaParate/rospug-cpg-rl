@@ -1,7 +1,8 @@
 # ROSpug RL — Technical Reference
 
-> Detailed documentation for the MuJoCo simulation, CPG controller, IMU stabilisation, multi-gait blending, and RL pipeline design.  
-> **Status: Phase 8 complete — hardware-synced DR calibration, CMD_VX capped at 0.40 m/s. LSTM Phase 1 foundation training complete (500k steps). LSTM Phase 2 fine-tuning in progress on Kaggle GPU. Two policy architectures active: MLP (stable, deployable) and LSTM (training, higher potential).**
+> Detailed documentation for the MuJoCo simulation, CPG controller, IMU stabilisation, multi-gait blending, and RL pipeline design.
+>
+> **Status: Phase 8 complete (MLP). LSTM Phase 1 foundation training done (500k steps, deployed on hardware). 3 successful physical hardware runs completed (~96s total). Key sim-to-real gaps identified and patched (IMU fallback, quaternion fix, 50 Hz retrain pending).**
 
 ---
 
@@ -27,9 +28,10 @@
 | Metric | Measured Value | `pug_env.py` constant to set |
 |--------|---------------|------------------------------|
 | Mean RTT | 21.0 ms | `DR_LATENCY_RANGE` centre |
-| RTT p5–p95 | **17–31 ms** | ⚠️ Replace current `(50, 90)` with `(17, 31)` |
+| RTT p5–p95 | **17–31 ms** | ✅ Calibrated in current code |
 | Effective servo poll rate | **46.9 Hz** | `EFFECTIVE_POLL_HZ` |
 | 12-servo command at 100 Hz | ✅ Achievable | `COMMAND_HZ = 100` |
+| **Actual Jetson inference rate** | **~49–51 Hz** | LSTM ~14 ms → effective Hz is ~50, not 100 |
 | Worst-case spike | 111.4 ms | Include in latency buffer |
 | Encoder quantisation | **0.004189 rad/count** | `ENCODER_QUANT_RAD` |
 | Velocity observation noise | **0.197 rad/s** (1 count / poll dt) | `VELOCITY_OBS_NOISE_RAD_S` |
@@ -82,7 +84,8 @@
 | Z (vertical) | -0.00133 | 0.00261 | +0.052 (≈ g) | 0.162 |
 
 > ⚠️ Y-axis gyro noise is **6× higher** than X/Z — investigate (mechanical vibration vs. sensor). Y-axis accel bias of **+0.589 m/s²** is anomalously large and consistent across runs.  
-> ⚠️ ROS driver covariance is **141× too small** for the X-axis (0.0004 hardcoded vs. 0.0566 measured).
+> ⚠️ ROS driver covariance is **141× too small** for the X-axis (0.0004 hardcoded vs. 0.0566 measured).  
+> ⚠️ `/ros_robot_controller/imu_raw` publishes **empty quaternions (all zeros)**. `pug_rl_node.py` now reconstructs a valid quaternion from `atan2(accel)` as a fallback. The `imu_filter` complementary filter in `driver.launch` is the preferred solution when available.
 
 ## Current Status ✅
 
@@ -95,10 +98,16 @@
   - Build: `docker compose build rospug_train`
   - **Fix for `mmap` build errors**: use `apt-get update -o APT::Sandbox::User=root` (already in Dockerfile.train)
 
-- [x] **Deployment container**: `rospug-deploy:latest` *(stub — for future Jetson use)*
+- [x] **Deployment container**: `rospug-deploy:latest`
   - Base: `osrf/ros:melodic-desktop-full` (Ubuntu 18.04)
   - ROS Melodic, Gazebo, Python 3.8 venv at `/opt/rl_venv/`
   - Build: `docker compose build rospug_deploy`
+
+- [x] **Native hardware deployment** (Jetson Nano, no Docker required)
+  - Python 3.8 venv at `~/rl_venv/` on the Jetson
+  - `pug_rl_node.py` supports `_sim:=false` (hardware) and `_sim:=true` (Gazebo) modes
+  - Telemetry logged as JSONL to `~/pug_rl_logs/`
+  - 3 successful runs completed — symmetric leg motion confirmed
 
 ### MuJoCo Model (`pug_scene.xml`)
 - [x] URDF exported from xacro and stripped of ROS-only elements
@@ -196,6 +205,34 @@ python3 pug_rl/eval_policy.py \
 
 # ── TensorBoard ─────────────────────────────────────────────────
 tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
+```
+
+### Hardware Deployment (Jetson Nano — native, no Docker)
+
+```bash
+# Stop the conflicting background service (locks serial port)
+sudo systemctl stop pug_bringup.service
+sudo systemctl disable pug_bringup.service
+
+# Kill stale ROS processes
+sudo killall -9 rosmaster roslaunch python python3
+
+# Start ROS + drivers
+roscore &
+roslaunch pug_bringup driver.launch
+
+# In a new terminal — run the LSTM policy (hardware mode, 50 Hz)
+cd ~/pug/src/pug_bringup/scripts
+~/rl_venv/bin/python pug_rl_node.py \
+    _model_path:=best_model.zip \
+    _recurrent:=true \
+    _ctrl_hz:=50
+
+# Gazebo simulation mode (toggle with _sim:=true)
+~/rl_venv/bin/python pug_rl_node.py _model_path:=best_model.zip _recurrent:=true _sim:=true
+
+# View telemetry logs
+ls ~/pug_rl_logs/*.jsonl
 ```
 
 > **Important:** `eval_policy.py` expects `--run <run_directory>` (the folder path, not the `.zip` file).
@@ -457,13 +494,30 @@ Do **not** use `--no-norm` when resuming a pre-trained policy, as this strips th
 
 | Run | Steps | Best Eval Reward | Architecture | N_STEPS | BATCH | Key Changes |
 |---|---|---|---|---|---|---|
-| `lstm_phase1_foundation` | ~500k | ~1,080 | LSTM(512)→FC(256)→FC(128) | 512 | 256 | Fresh training from scratch; interrupted at 17% |
+| `lstm_phase1_foundation` | ~500k | ~1,080 | LSTM(512)→FC(256)→FC(128) | 512 | 256 | Fresh training from scratch; **deployed on physical hardware** |
 | `lstm_phase2` *(in progress)* | +2.5M | — | same | 512 | 256 | Resumed on Kaggle T4 GPU from phase 1 best_model |
 
-> **LSTM current best:** `runs/lstm_phase1_foundation/best_model.zip`  
-> Still training on Kaggle. `ep_rew_mean ~1,080`, `ep_len_mean ~1,270` steps after 500k steps — healthy upward trajectory.
+> **LSTM current best (deployed):** `runs/lstm_phase1_foundation/best_model.zip`  
+> Deployed on Jetson Nano. 3 hardware runs completed. Symmetric leg motion confirmed. IMU orientation fix applied — next run will have live roll/pitch feedback.
 
-> **Rollout vs. Eval:** Phase 5 v2 rollout dipped to ~472 at step 2.87M (policy temporarily confused by faster CPG dynamics) before recovering. The `EvalCallback` `best_model.zip` is protected from rollout noise. Always use `evaluations.npz` to find the true best checkpoint.
+> **Rollout vs. Eval:** Always use `evaluations.npz` to find the true best checkpoint — rollout reward can dip temporarily during CPG adaptation without affecting the eval-protected `best_model.zip`.
+
+---
+
+## Hardware Run Log
+
+> Logs stored in `../hardware_run_log/`. Format: CSV (early runs) and JSONL (current).
+
+| Run | Steps | Duration | Eff. Hz | Key Observations |
+|-----|-------|----------|---------|------------------|
+| `pug_rl_20230302_210227.csv` | 749 | 24s | ~31 Hz | First successful run; roll/pitch=0 (IMU bug) |
+| `pug_rl_20230302_210447.csv` | 1200 | 34s | ~35 Hz | Vel estimate drifted to +6.9 m/s (gravity not removed) |
+| `pug_rl_20260717_192301.csv` | 1839 | 39s | **~49 Hz** | Best run; 0.1% latency spikes; IMU still zeros |
+
+**Root causes identified:**
+- All 3 runs: `roll=0.0°` `pitch=0.0°` — raw IMU topic sends empty quaternions. **Fixed** in `pug_rl_node.py` via accelerometer-based quaternion reconstruction.
+- Effective Jetson Hz is ~49, not 100. **Next steps:** retrain at 50 Hz.
+- Velocity estimator drifts without valid orientation (gravity removal fails). Downstream of IMU fix.
 
 ---
 
@@ -523,17 +577,34 @@ docker compose run --rm -w /root/pug_ws rospug_train \
 
 ## Sim-to-Real Transfer (Deployment)
 
-Once training converges, the policy weights will be exported and deployed to the physical Jetson Nano:
+**Status: Active — 3 hardware runs completed.**
+
 - Connect to physical robot via WiFi (`HW*`, pw: `hiwonder`)
-- Run the ROS node subscriber script inside `rospug_deploy` container
-- Servo conversion: `servo_unit = angle_rad × (1000/π) + 500` (with per-joint sign flips defined in `pug_node.py:93–105`)
-- Pass `vecnormalize.pkl` stats to the deployment node for obs normalisation
+- Servo conversion is handled by `_action_to_pwm()` in `pug_rl_node.py`: radians → PWM using `RAD_TO_PWM = 1000/4.1888` with per-joint mechanical offsets (±45° on thighs, sign flips on calf/hip)
+- Hardware mode is activated with `_sim:=false` (default). Gazebo mode uses `_sim:=true`.
+- `vecnormalize.pkl` not yet validated on hardware — running without obs normalisation currently
+
+### Physical Tuning Offsets
+
+If legs are misaligned relative to simulation, adjust these constants at the top of `pug_rl_node.py`:
+```python
+HW_THIGH_OFFSET_FRONT = 0.25   # rad — shift front thighs forward
+HW_THIGH_OFFSET_BACK  = 0.00   # rad — shift back thighs
+HW_CALF_OFFSET_FRONT  = 0.00
+HW_CALF_OFFSET_BACK   = 0.00
+```
+
+### Pending Sim-to-Real Improvements
+1. **Retrain at 50 Hz** — Jetson achieves ~49 Hz; policy trained at 100 Hz causes CPG timing mismatch
+2. **Orientation noise DR** — add ±3–5° RPY noise to `obs[0:3]` in `pug_env.py`; raw IMU orientation is noisy
+3. **Single launch file** — `pug_rl_hw.launch` to bring up drivers + RL node in one command
+4. **VE validation** — run SYNLOCO-VE on hardware, compare against wheel odometry baseline
 
 ### Future Work: SLowRL (Safe Low-Rank Adaptation)
 If zero-shot transfer via Domain Randomization is insufficient, we will implement the **SLowRL** architecture for on-hardware fine-tuning:
-1. **Frozen Base Policy**: The weights ($W_0$) trained in simulation are frozen. The robot never loses its foundational CPG modulation skills.
-2. **LoRA Adapter**: A trainable rank-1 matrix ($A, B$) is attached to the actor's dense layers. This provides a ~99% parameter reduction, allowing the policy to rapidly learn hardware-specific nuances (like true bus latency and actuator sag) in minutes on the Jetson. The extreme low-rank bottleneck acts as an intrinsic safety filter, physically preventing the policy from learning dangerous bang-bang control spikes.
-3. **Recovery Policy Gate**: A hardcoded filter monitors pitch/roll. If safe bounds are violated, a pre-trained, task-agnostic recovery policy briefly takes over to return the robot to a static, standing nominal state.
+1. **Frozen Base Policy**: The weights ($W_0$) trained in simulation are frozen.
+2. **LoRA Adapter**: A trainable rank-1 matrix ($A, B$) is attached to the actor's dense layers — ~99% parameter reduction.
+3. **Recovery Policy Gate**: A hardcoded filter monitors pitch/roll. If safe bounds are violated, a pre-trained recovery policy briefly takes over.
 
 ---
 
@@ -557,7 +628,19 @@ If zero-shot transfer via Domain Randomization is insufficient, we will implemen
 
 ### 5. Forward velocity ceiling at ~0.10 m/s ✅ Resolved (Phase 5 v2)
 
-**Resolution:** Root cause identified as CPG stride frequency being too low (Trot = 1 Hz). Fixed by reducing Trot period from 1.00 s → 0.50 s. `train_ppo.py` VecNormalize resume bug also fixed (stats now loaded automatically on `--resume`). Phase 5 v2 confirmed the fix — new eval high of 4,059 and avg speed 0.122 m/s.
+**Resolution:** Trot period reduced 1.00 s → 0.50 s (2 Hz). VecNorm resume bug fixed. Phase 5 v2: eval high 4,059 @ 0.122 m/s.
+
+### 6. IMU reporting zero roll/pitch on hardware ✅ Fixed
+
+**Root cause:** `/ros_robot_controller/imu_raw` sends empty quaternions (w=x=y=z=0). `quat_to_rpy()` returned zeros for all fields, leaving the policy without any orientation signal.
+
+**Fix applied in `pug_rl_node.py`:** When quaternion is all-zeros, roll and pitch are estimated from `atan2(accel)` and a valid quaternion is reconstructed from those angles (using ZYX Euler → quaternion). Both `_rpy` and `_quat` are now updated, so `_build_ve_frame()` receives a correct gravity vector.
+
+### 7. Control frequency mismatch (100 Hz configured, ~50 Hz achieved) 🔲 Pending
+
+**Root cause:** LSTM inference takes ~14 ms on the Jetson. With 10 ms budgeted per step at 100 Hz, the loop overruns every step, settling at ~49 Hz. The CPG phase advances at double speed relative to what the policy expects.
+
+**Fix planned:** Retrain `pug_env.py` and `train_lstm.py` with `CTRL_HZ=50`, `SUBSTEPS=20`, `MAX_STEPS=750`, `N_STEPS=256`.
 
 ---
 

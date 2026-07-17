@@ -272,7 +272,8 @@ def main():
 
     # ── Setup Text/CSV Loggers ────────────────────────────────────────────────
     # SB3 uses TensorBoard by default, but we also want a plain text log file
-    new_logger = configure(run_dir, ["stdout", "csv", "log", "tensorboard"])
+    # 'stdout' removed from formats to prevent Kaggle Notebook from crashing due to excessive log output
+    new_logger = configure(run_dir, ["csv", "log", "tensorboard"])
     model.set_logger(new_logger)
 
     print(f"\n  Policy params : {sum(p.numel() for p in model.policy.parameters()):,}")

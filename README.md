@@ -103,7 +103,7 @@ Available `--turn-strategy` options: `none`, `aa`, `asl`, `tank`
 
 ---
 
-## Quick Start — Deployment / ROS Container
+## Quick Start — Deployment / ROS Container (Gazebo Simulation)
 
 ```bash
 # Allow Docker to use the host X11 display (for Gazebo GUI)
@@ -117,6 +117,71 @@ docker compose run --rm rospug_deploy bash
 cd ~/pug_ws
 catkin_make -DCATKIN_BLACKLIST_PACKAGES="pug_peripherals"
 source devel/setup.bash
+
+# Run the RL policy in Gazebo simulation
+~/rl_venv/bin/python src/pug_bringup/scripts/pug_rl_node.py \
+    _model_path:=best_model.zip _recurrent:=true _sim:=true
+```
+
+---
+
+## Quick Start — Physical Hardware Deployment (Jetson Nano)
+
+Connect to the robot over WiFi (`HW*`, pw: `hiwonder`) and SSH in.
+
+```bash
+# ── On the Jetson Nano ─────────────────────────────────────────
+
+# 1. Install Python 3.8 venv dependencies (one-time setup, may need --trusted-host flags on campus network)
+~/rl_venv/bin/pip install --trusted-host pypi.org --trusted-host pypi.python.org \
+    --trusted-host files.pythonhosted.org netifaces numpy scipy stable-baselines3 sb3-contrib
+
+# 2. Stop the background auto-start service (locks the serial port otherwise)
+sudo systemctl stop pug_bringup.service
+sudo systemctl disable pug_bringup.service    # prevent it restarting on reboot
+
+# 3. Kill any stale ROS processes
+sudo killall -9 rosmaster roslaunch python python3
+
+# 4. Start ROS master (in a separate terminal or screen session)
+roscore &
+
+# 5. Start the minimal hardware drivers (servos + IMU filter only — no camera, lidar)
+roslaunch pug_bringup driver.launch
+
+# 6. In a new terminal — run the RL node
+cd ~/pug/src/pug_bringup/scripts
+~/rl_venv/bin/python pug_rl_node.py \
+    _model_path:=best_model.zip \
+    _recurrent:=true \
+    _ctrl_hz:=50
+
+# ── To switch between hardware and Gazebo: ─────────────────────
+# Hardware mode (default, _sim omitted or false):
+~/rl_venv/bin/python pug_rl_node.py _model_path:=best_model.zip _recurrent:=true
+
+# Gazebo simulation mode:
+~/rl_venv/bin/python pug_rl_node.py _model_path:=best_model.zip _recurrent:=true _sim:=true
+
+# ── Telemetry logs are saved to: ───────────────────────────────
+ls ~/pug_rl_logs/*.jsonl
+```
+
+> **Warning:** When starting the RL node on hardware, the robot will attempt to stand and walk immediately. Hold it suspended by the chassis when first testing, and lower it to the ground only after verifying the leg motions look correct.
+
+---
+
+## Hardware Tuning (Physical Sim-to-Real)
+
+The following constants at the top of `pug_rl_node.py` can be tuned to correct physical mounting offsets without retraining:
+
+```python
+# ── Hardware Tuning Offsets (Radians) ─────────────────────
+# Positive = swing leg FORWARD, Negative = swing leg BACKWARD
+HW_THIGH_OFFSET_FRONT = 0.25   # Shift front thighs forward
+HW_THIGH_OFFSET_BACK  = 0.00   # Shift back thighs
+HW_CALF_OFFSET_FRONT  = 0.00
+HW_CALF_OFFSET_BACK   = 0.00
 ```
 
 ---
@@ -130,13 +195,22 @@ rospug_ws/
 ├── docker-compose.yml               # Both services: rospug_train + rospug_deploy
 ├── docker-entrypoint.sh             # Deployment entrypoint (sources ROS + workspace)
 ├── docker-entrypoint-train.sh       # Training entrypoint  (GPU check, no ROS)
+├── hardware_run_log/                # Telemetry from physical hardware runs (CSV + JSONL)
 ├── papers/
 │   ├── Visual CPG-RL.pdf            # PMTG architecture reference
 │   ├── SYNLOCO.pdf                  # CPG + RL hybrid locomotion baseline
 │   └── SYNLOCO-VE_*.pdf             # Neural velocity estimator architecture (Section 4.2)
 ├── src/
-│   └── pug_description/             # Official Hiwonder URDF, meshes, xacro
-│       └── meshes/                  # 14× .STL files
+│   ├── pug_description/             # Official Hiwonder URDF, meshes, xacro
+│   │   └── meshes/                  # 14× .STL files
+│   ├── pug_bringup/
+│   │   ├── launch/
+│   │   │   ├── driver.launch        # Minimal hardware stack (servos + IMU + camera)
+│   │   │   └── base.launch          # Full stack (includes lidar, oled, joystick)
+│   │   └── scripts/
+│   │       └── pug_rl_node.py       # RL deployment node (hardware + sim modes)
+│   └── pug_driver/
+│       └── ros_robot_controller/    # Hiwonder hardware SDK + ROS bridge
 └── pug_rl/                          # RL sub-project (see pug_rl/README.md)
     ├── models/
     │   └── pug_scene.xml            # MuJoCo scene — warehouse with obstacles
@@ -152,13 +226,14 @@ rospug_ws/
     │   ├── Y_train.npy              # (500000, 3)    — ground-truth [vx, vy, vz]
     │   └── collect_log.txt          # Data collection run log
     ├── runs/
-    │   ├── mixed_phase2_run1/           # Phase 2 baseline (eval reward ~3,702)
-    │   ├── mixed_phase2_run1_continued/ # Phase 2 continued (eval reward ~3,909)
-    │   ├── mixed_phase3_fast/           # Phase 3 — wider CMD_VX, higher W_FWD_VEL
-    │   ├── mixed_phase4_speed/          # Phase 4 — best_model at step 1.54M (3,889 ± 321)
-    │   ├── mixed_phase5_cpg/            # Phase 5 attempt 1 — failed (--no-norm bug)
-    │   ├── mixed_phase5_cpg_v2/        # Phase 5 v2 — CURRENT BEST PPO (4,059 ± 95 @ step 2.48M)
-    │   │   ├── best_model.zip       ← CURRENT BEST PPO MODEL
+    │   ├── mixed_phase5_cpg_v2/     # ← CURRENT BEST MLP (4,059 ± 95 @ step 2.48M)
+    │   │   ├── best_model.zip
+    │   │   └── vecnormalize.pkl
+    │   ├── mixed_phase8_gentle_highspeed/  # ← HW-SYNCED MLP (0.40 m/s cap)
+    │   │   ├── best_model.zip
+    │   │   └── vecnormalize.pkl
+    │   ├── lstm_phase1_foundation/   # ← CURRENT LSTM BEST (deployed on hardware)
+    │   │   ├── best_model.zip       ← DEPLOYED ON JETSON NANO
     │   │   └── vecnormalize.pkl
     │   └── ve_estimator/            # SYNLOCO-VE velocity estimator
     │       ├── ve_best.pt           ← BEST VE CHECKPOINT (epoch 197, val_loss=0.001048)
@@ -193,9 +268,10 @@ rospug_ws/
 | Metric | Value | RL Impact |
 |--------|-------|-----------|
 | Mean RTT | **21.0 ms** | True observation delay |
-| RTT p5–p95 | **17–31 ms** | Use as `DR_LATENCY_RANGE` (current code has wrong `50–90 ms` — fix before next run) |
+| RTT p5–p95 | **17–31 ms** | `DR_LATENCY_RANGE` (calibrated in `pug_env.py`) |
 | Effective observation rate | **46.9 Hz** | Cannot poll servos faster than this |
 | Command write rate (100 Hz, 12 servos) | ✅ **100.0 Hz** achieved | Policy can command at 100 Hz |
+| **Actual Jetson inference rate** | **~49–51 Hz** | LSTM takes ~14 ms; effective rate is half the configured 100 Hz |
 | Max RTT spike | 111.4 ms | Include in latency buffer; not a typical value |
 
 ### Actuator Dynamics (Unloaded)
@@ -218,7 +294,23 @@ rospug_ws/
 | Z (vertical) | -0.00133 | 0.00261 | +0.052 (≈ g) | 0.162 |
 
 > ⚠️ Y-axis accel bias (+0.589 m/s²) and gyro noise (6× X/Z) are anomalously high — investigate before EKF integration.  
-> ⚠️ ROS driver hardcodes covariance at 0.0004; measured X-axis variance is **141× larger** (0.0566).
+> ⚠️ ROS driver hardcodes covariance at 0.0004; measured X-axis variance is **141× larger** (0.0566).  
+> ⚠️ `/ros_robot_controller/imu_raw` publishes empty quaternions (zeros). The `imu_filter` complementary filter in `driver.launch` is required to get valid orientation. The `pug_rl_node.py` contains an accelerometer-based fallback for the raw topic.
+
+---
+
+## Hardware Run Log Analysis
+
+> Logs stored in: `hardware_run_log/`  
+> 3 successful runs totalling ~96 seconds of physical execution.
+
+| Run | Steps | Duration | Effective Hz | Key Observations |
+|-----|-------|----------|-------------|-----------------|
+| `pug_rl_20230302_210227.csv` | 749 | 24s | ~31 Hz | First successful run; roll/pitch=0 (IMU bug) |
+| `pug_rl_20230302_210447.csv` | 1200 | 34s | ~35 Hz | Vel drift to +6.9 m/s (IMU bug propagating) |
+| `pug_rl_20260717_192301.csv` | 1839 | 39s | **~49 Hz** | Best run; only 0.1% spikes; IMU still zeros |
+
+> **Critical finding:** All 3 runs showed `roll=0.0° pitch=0.0°` — the policy received no orientation feedback at all. The quaternion reconstruction fix has been applied in `pug_rl_node.py`. Next hardware run should show live roll/pitch values.
 
 ---
 
@@ -258,10 +350,17 @@ rospug_ws/
 | **Phase 8 — Gentle high-speed curriculum (15% bias — stable)** | ✅ Done |
 | **LSTM architecture — `train_lstm.py` with RecurrentPPO + LSTM(512)→FC(256)→FC(128)** | ✅ Done |
 | **LSTM Phase 1 — Foundation training (500k steps, ~1,080 eval reward)** | ✅ Done |
+| **`pug_rl_node.py` hardware bridge — `SetJointAngle` PWM publisher, IMU fallback, hardware/sim toggle** | ✅ Done |
+| **3 successful physical hardware runs (~96s total execution)** | ✅ Done |
+| **IMU quaternion reconstruction fix (accelerometer fallback → valid quaternion)** | ✅ Done |
+| **JSONL telemetry logging (streaming, crash-safe)** | ✅ Done |
 | LSTM Phase 2 — Fine-tuning on Kaggle GPU | 🔲 In Progress |
-| SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |
+| Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
+| Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
+| Create `pug_rl_hw.launch` single-command hardware launch | 🔲 Next |
+| Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | 🔲 Next |
 | Loaded actuator dynamics (Tests 6, 7 on ground) | 🔲 Next |
-| Sim-to-real transfer | 🔲 Next |
+| SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |
 
 ---
 
@@ -292,8 +391,8 @@ rospug_ws/
 | `lstm_phase1_foundation` | 500k | ~1,080 | LSTM(512)→FC(256)→FC(128) | Fresh training; interrupted, resumed on Kaggle GPU |
 | `lstm_phase2` *(in progress)* | +2.5M | — | same | Kaggle T4 GPU resume from phase 1 best_model |
 
-> **LSTM current best:** `pug_rl/runs/lstm_phase1_foundation/best_model.zip`  
-> Training in progress on Kaggle. Expected to surpass MLP at ~1.5M total steps.
+> **LSTM current best (deployed on hardware):** `pug_rl/runs/lstm_phase1_foundation/best_model.zip`  
+> 3 hardware runs completed. Robot walks for ~24–39s. Symmetric leg motion confirmed. IMU orientation feedback being fixed.
 
 ---
 

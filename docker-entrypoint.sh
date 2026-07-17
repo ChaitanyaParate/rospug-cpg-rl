@@ -10,4 +10,9 @@ if [ -f /root/pug_ws/devel/setup.bash ]; then
     source /root/pug_ws/devel/setup.bash
 fi
 
+# Source RL virtual environment
+if [ -f /opt/rl_venv/bin/activate ]; then
+    source /opt/rl_venv/bin/activate
+fi
+
 exec "$@"

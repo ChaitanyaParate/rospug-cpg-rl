@@ -4,8 +4,12 @@ import math
 import time
 import argparse
 import numpy as np
-import mujoco
-import mujoco.viewer
+try:
+    import mujoco
+    import mujoco.viewer
+except ImportError:
+    # Allow importing CPGController on physical hardware without MuJoCo installed
+    pass
 # ═══════════════════════════════════════════════════════════════════════════════
 # Configuration & Globals
 # ═══════════════════════════════════════════════════════════════════════════════
