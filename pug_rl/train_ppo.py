@@ -38,7 +38,7 @@ from pug_env import PugEnv
 # Defaults (override via CLI)
 # ─────────────────────────────────────────────────────────────────────────────
 TOTAL_TIMESTEPS = 1_000_000
-N_ENVS          = 8          # reduced to prevent system RAM OOM (was 16)
+N_ENVS          = 4          # matches Kaggle's 4 CPU cores for optimal parallelisation
 N_STEPS         = 2048       # 8 * 2048 = 16,384 transitions per rollout
 BATCH_SIZE      = 4096       # keeping batch size high for GPU
 N_EPOCHS        = 10

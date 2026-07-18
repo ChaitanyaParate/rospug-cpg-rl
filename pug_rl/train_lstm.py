@@ -38,8 +38,8 @@ from pug_env import PugEnv
 # Defaults (override via CLI)
 # ─────────────────────────────────────────────────────────────────────────────
 TOTAL_TIMESTEPS = 3_000_000
-N_ENVS          = 6          # reduced for LSTM GPU headroom
-N_STEPS         = 512        # LSTM truncated BPTT sequence length
+N_ENVS          = 4          # matches Kaggle's 4 CPU cores for optimal parallelisation
+N_STEPS         = 256        # LSTM truncated BPTT sequence length (matches 5.1s wall-clock at 50Hz)
 BATCH_SIZE      = 256        # LSTM uses smaller batches
 N_EPOCHS        = 4          # LSTM gradient stability
 GAMMA           = 0.99

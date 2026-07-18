@@ -71,14 +71,14 @@ from visualize_gaits import (
 MODEL_PATH  = os.path.join(os.path.dirname(__file__), "models", "pug_scene.xml")
 
 # Timing
-CTRL_HZ     = 100            # policy decision frequency (Hz)
-PHYS_HZ     = 1000           # MuJoCo timestep frequency (Hz)
-SUBSTEPS    = PHYS_HZ // CTRL_HZ   # physics steps per policy step = 10
+CTRL_HZ     = 50             # policy decision frequency (Hz)
+PHYS_HZ     = 1000           # physics integration frequency (Hz)
+SUBSTEPS    = PHYS_HZ // CTRL_HZ   # physics steps per policy step = 20
 DT_PHYS     = 1.0 / PHYS_HZ       # 0.001 s
-DT_CTRL     = 1.0 / CTRL_HZ       # 0.01 s
+DT_CTRL     = 1.0 / CTRL_HZ       # 0.02 s
 
-# Episode
-MAX_STEPS   = 1500           # 15 s at CTRL_HZ — chosen to exceed the 14-s right-split
+# Episode limits
+MAX_STEPS   = 750            # 15 s at CTRL_HZ — chosen to exceed the 14-s right-split
                              # settling transient measured in E-nodist experiments.
 SPAWN_HEIGHT = 0.016         # m — just enough for feet to settle (verified in sim)
 
@@ -197,11 +197,14 @@ HW_LINKAGE_BACKLASH_RAD  = 0.001466   # rad — four-bar linkage play (calf only
 #                                       = calf_backlash − thigh_backlash
 #
 # IMU Static Characterisation (Test 10, n=250 samples, standstill, flat surface)
-# Body frame: X=forward, Y=lateral, Z=up
-HW_GYRO_BIAS_RAD_S = np.array([ 0.011689, -0.005246, -0.001326])  # [X, Y, Z] rad/s
-HW_GYRO_NOISE_STD  = np.array([ 0.002291,  0.014230,  0.002612])  # [X, Y, Z] rad/s
-HW_ACCEL_BIAS_MS2  = np.array([ 0.04585,   0.58927,   9.85860 ])  # [X, Y, Z] m/s² (Z≈g ✓)
-HW_ACCEL_NOISE_STD = np.array([ 0.23771,   0.033465,  0.16211 ])  # [X, Y, Z] m/s²
+HW_GYRO_BIAS_RAD_S       = np.array([0.01169, -0.00525, -0.00133]) # rad/s [X, Y, Z]
+HW_GYRO_NOISE_STD        = np.array([0.00229,  0.01423,  0.00261]) # rad/s
+HW_ACCEL_BIAS_MS2        = np.array([0.046,    0.589,    0.052])   # m/s² [X, Y, Z]
+HW_ACCEL_NOISE_STD       = np.array([0.238,    0.033,    0.162])   # m/s²
+
+# Accelerometer-derived orientation noise (hardware: atan2 estimation on moving robot)
+# Measured empirically: ~0.05 rad (~3°) std when walking, ~0.02 rad at standstill
+HW_RPY_NOISE_STD_WALK    = np.array([0.05, 0.05, 0.0], dtype=np.float32)  # rad, yaw ignored
 # ⚠ Y-axis accel bias = +0.589 m/s² — anomalously large.
 #   Do NOT zero in software without understanding source (firmware vs. board misalignment).
 # ⚠ Y-axis gyro noise = 0.0142 rad/s — 6× higher than X/Z. Investigate root cause.
@@ -275,6 +278,7 @@ class PugEnv(gym.Env):
         # Initialised to zero; DR injects hardware-measured noise distributions
         self._imu_gyro_bias = np.zeros(3, dtype=np.float32)  # rad/s [X, Y, Z]
         self._imu_accel_bias = np.zeros(2, dtype=np.float32) # m/s² [X, Y] only
+        self._imu_rpy_noise_std = np.zeros(3, dtype=np.float32) # rad [Roll, Pitch, Yaw]
 
         # ── Spaces ────────────────────────────────────────────────────────────
         obs_high = np.full(OBS_DIM, np.inf, dtype=np.float32)
@@ -485,7 +489,6 @@ class PugEnv(gym.Env):
         roll, pitch = self._get_roll_pitch()
         qw, qx, qy, qz = d.qpos[3:7]
         yaw = math.atan2(2*(qw*qz + qx*qy), 1 - 2*(qy*qy + qz*qz))
-        obs[OBS_RPY_START   :OBS_ANGVEL_START] = [roll, pitch, yaw]
 
         # ── IMU sensors (with hardware-measured noise injection from DR) ────────
         # _imu_gyro_bias and _imu_accel_bias are zero when domain_rand=False
@@ -493,6 +496,12 @@ class PugEnv(gym.Env):
             d.sensordata[SENSOR_GYRO_SLICE] + self._imu_gyro_bias
         )
         obs[OBS_LINVEL_START:OBS_JPOS_START  ] = d.sensordata[SENSOR_LINVEL_SLICE]
+
+        # ── IMU roll/pitch (with orientation noise if DR enabled) ───────────────
+        roll_noisy  = roll  + self._rng.normal(0, self._imu_rpy_noise_std[0])
+        pitch_noisy = pitch + self._rng.normal(0, self._imu_rpy_noise_std[1])
+        
+        obs[OBS_RPY_START   :OBS_ANGVEL_START] = [roll_noisy, pitch_noisy, yaw]
 
         # ── Proprioception ─────────────────────────────────────────────────────
         obs[OBS_JPOS_START:OBS_JVEL_START] = d.qpos[7:19]
@@ -727,6 +736,11 @@ class PugEnv(gym.Env):
             ),
             -1.5, 1.5
         ).astype(np.float32)
+        
+        # ── Orientation noise (accelerometer-derived RPY — hardware has no gyro fusion) ─
+        # Randomly scale noise std between 0 (perfect IMU) and 1.5× worst-case
+        scale = self._rng.uniform(0.0, 1.5)
+        self._imu_rpy_noise_std = HW_RPY_NOISE_STD_WALK * scale
 
     def _sample_command(self) -> np.ndarray:
         """Sample a random target velocity within physical limits.
