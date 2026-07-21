@@ -1,0 +1,992 @@
+#!/home/hiwonder/rl_venv/bin/python
+# -*- coding: utf-8 -*-
+"""
+pug_rl_node.py — ROSpug Gazebo RL Policy Bridge
+================================================
+Loads the trained PPO best_model.zip + vecnormalize.pkl and drives the
+Gazebo simulated ROSpug by:
+
+  1. Subscribing to /pug/joint_states  (sensor_msgs/JointState @ 100 Hz)
+  2. Subscribing to /pug/imu/data      (sensor_msgs/Imu @ 200 Hz)
+  3. Running the CPG (Trot + Walk blended) and building the 65-dim obs vector
+  4. Calling model.predict() at CTRL_HZ (100 Hz)
+  5. Publishing Float64 to each /pug/<joint>_position_controller/command
+
+Observation vector layout (must exactly match pug_env.py OBS_DIM=65):
+  [0:3]   base RPY              (from IMU quaternion)
+  [3:6]   base angular velocity (from IMU angular_velocity)
+  [6:9]   base linear velocity  (SYNLOCO-VE neural estimate OR IMU integration fallback)
+  [9:21]  joint positions (12)
+  [21:33] joint velocities (12)
+  [33:42] previous action (9)
+  [42:45] command velocity (vx, vy, yaw_rate)
+  [45:57] LiDAR 12 sectors      (zero-filled at 12.0 m — no obstacles)
+  [57:65] CPG thigh phase sin/cos × 4 legs
+
+Velocity estimation — SYNLOCO-VE Neural Estimator:
+  A 3-layer MLP (512→256→128, ELU) trained on 500k steps of simulation data
+  estimates trunk linear velocity from a 50-step sliding window of 42-dim
+  proprioceptive features. This replaces the drifting IMU integration after
+  the 50-step warm-up window is filled.
+
+  VE proprioceptive frame (42-dim):
+    [0:3]   Angular velocity (gyro)
+    [3:6]   Gravity vector in body frame (from quaternion)
+    [6:18]  Joint positions (12)
+    [18:30] Joint velocities (12)
+    [30:33] Command velocity (vx*, vy*, wz*)
+    [33:42] Previous action (9)
+
+  Fallback: For the first 50 steps (before the history buffer is primed),
+  the legacy IMU exponential-decay integration is used instead.
+
+Joint order (must match MuJoCo pug_env IDX):
+  MuJoCo ctrl[i]:
+    [0]  lf_joint  [1]  lf_thigh  [2]  lf_calf
+    [3]  lb_joint  [4]  lb_thigh  [5]  lb_calf
+    [6]  rf_joint  [7]  rf_thigh  [8]  rf_calf
+    [9]  rb_joint  [10] rb_thigh  [11] rb_calf
+
+  ROS topic names:  /pug/{lf,lb,rf,rb}_{joint,thigh,calf}_position_controller/command
+"""
+
+import os
+import sys
+import math
+import time
+import collections
+import time
+import collections
+import json
+
+# ---------------------------------------------------------------------------
+# numpy._core compatibility shim
+# The best_model.zip was saved with numpy 2.x (training image, Python 3.12).
+# This deploy image uses numpy 1.24.x (max available for Python 3.8).
+# numpy 2.x renamed numpy.core -> numpy._core. cloudpickle stores the fully
+# qualified module path, so we inject a sys.modules alias before any import
+# so that cloudpickle.loads() can find 'numpy._core.*' on numpy 1.x.
+# ---------------------------------------------------------------------------
+import numpy as _np_bootstrap
+if not hasattr(_np_bootstrap, '_core'):
+    import numpy.core as _numpy_core
+    sys.modules.setdefault('numpy._core', _numpy_core)
+    # Also alias common submodules that cloudpickle may reference
+    for _sub in ('multiarray', 'umath', 'numeric', 'fromnumeric',
+                 'function_base', 'shape_base', 'fromnumeric'):
+        _full = 'numpy._core.' + _sub
+        _orig = 'numpy.core.' + _sub
+        if _full not in sys.modules:
+            try:
+                import importlib as _il
+                sys.modules[_full] = _il.import_module(_orig)
+            except ImportError:
+                pass
+del _np_bootstrap
+
+import numpy as np
+
+# ── ROS imports (must come before SB3 to avoid OpenCV conflicts) ──────────────
+import rospy
+from std_msgs.msg import Float64
+from sensor_msgs.msg import JointState, Imu
+try:
+    from ros_robot_controller.msg import SetJointAngle
+except ImportError:
+    SetJointAngle = None
+
+# Add pug_rl to sys.path so we can import CPGController
+# Script location: src/pug_bringup/scripts/pug_rl_node.py
+# 3 levels up   : src/pug_bringup/  ->  src/  ->  pug_ws/
+_WS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', 'pug_rl')
+sys.path.insert(0, os.path.abspath(_WS))
+
+from visualize_gaits import (
+    CPGController, IDX,
+    HIP_SIGN, THIGH_SIGN, CALF_SIGN,
+    HIP_AMP, THIGH_AMP, CALF_AMP,
+    GAITS,
+)
+
+# ── SB3 (loaded after path setup) ────────────────────────────────────────────
+import gymnasium as gym
+from stable_baselines3 import PPO
+from stable_baselines3.common.vec_env import VecNormalize, DummyVecEnv
+
+# ── Constants (mirrors pug_env.py) ────────────────────────────────────────────
+CTRL_HZ          = 50             # matches actual Jetson Nano throughput
+DT_CTRL          = 1.0 / CTRL_HZ
+DT_PHYS          = 0.001              # CPG integrates at 1 kHz for smooth oscillation
+SUBSTEPS         = int(DT_CTRL / DT_PHYS)   # 10 physics steps per policy step
+
+THIGH_DELTA_SCALE = 0.25
+HIP_DELTA_SCALE   = 0.15
+K_PITCH           = 1.5
+K_ROLL            = -0.4
+
+# ── Hardware Tuning Offsets (Radians) ─────────────────────────────────────────
+# Positive = swing leg FORWARD, Negative = swing leg BACKWARD
+HW_THIGH_OFFSET_FRONT = 0.00   # zero offset confirmed best on hardware
+HW_THIGH_OFFSET_BACK  = 0.00   # Shift back thighs
+HW_CALF_OFFSET_FRONT  = 0.00
+HW_CALF_OFFSET_BACK   = 0.00
+
+# Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
+# τ=2s means velocity decays to 1/e in 2 seconds when no acceleration input
+VEL_DECAY_TAU     = 2.0
+
+# SYNLOCO-VE constants (must match train_ve.py / collect_ve_data.py)
+VE_HIST_LEN  = 50     # 50-step history window
+VE_OBS_DIM   = 42     # proprioceptive dims per step
+VE_INPUT_DIM = VE_HIST_LEN * VE_OBS_DIM   # 2100
+
+LIDAR_FILL_VALUE  = 12.0   # metres — "no obstacle" fill for all 12 sectors
+
+# Leg order for action decoding (matches pug_env.py LEG_ORDER)
+LEG_ORDER = ['lf', 'lb', 'rf', 'rb']
+
+# ── Ordered joint names in ROS (must match MuJoCo ctrl index order) ───────────
+# MuJoCo ctrl[i] order: lf_joint, lf_thigh, lf_calf, lb_joint, lb_thigh, lb_calf,
+#                        rf_joint, rf_thigh, rf_calf, rb_joint, rb_thigh, rb_calf
+JOINT_CMD_TOPICS = [
+    '/pug/lf_joint_position_controller/command',
+    '/pug/lf_thigh_position_controller/command',
+    '/pug/lf_calf_position_controller/command',
+    '/pug/lb_joint_position_controller/command',
+    '/pug/lb_thigh_position_controller/command',
+    '/pug/lb_calf_position_controller/command',
+    '/pug/rf_joint_position_controller/command',
+    '/pug/rf_thigh_position_controller/command',
+    '/pug/rf_calf_position_controller/command',
+    '/pug/rb_joint_position_controller/command',
+    '/pug/rb_thigh_position_controller/command',
+    '/pug/rb_calf_position_controller/command',
+]
+
+# ROS JointState name → ctrl index mapping
+# The /pug/joint_states message uses these joint names
+JOINT_NAME_TO_IDX = {
+    'lf_joint': 0, 'lf_thigh': 1, 'lf_calf': 2,
+    'lb_joint': 3, 'lb_thigh': 4, 'lb_calf': 5,
+    'rf_joint': 6, 'rf_thigh': 7, 'rf_calf': 8,
+    'rb_joint': 9, 'rb_thigh': 10, 'rb_calf': 11,
+}
+
+
+def quat_to_rpy(w, x, y, z):
+    """Convert quaternion (w,x,y,z) to roll, pitch, yaw (radians)."""
+    roll  = math.atan2(2*(w*x + y*z), 1 - 2*(x*x + y*y))
+    pitch = math.asin(max(-1.0, min(1.0, 2*(w*y - z*x))))
+    yaw   = math.atan2(2*(w*z + x*y), 1 - 2*(y*y + z*z))
+    return roll, pitch, yaw
+
+
+def remove_gravity(ax, ay, az, roll, pitch):
+    """
+    Remove gravity vector (0,0,9.81 m/s²) from IMU linear_acceleration,
+    returning the body's true linear acceleration in world frame.
+    The IMU measures in body frame; we rotate gravity to body frame and subtract.
+    """
+    g = 9.81
+    # Gravity in body frame
+    gx = -g * math.sin(pitch)
+    gy =  g * math.cos(pitch) * math.sin(roll)
+    gz =  g * math.cos(pitch) * math.cos(roll)
+    return ax - gx, ay - gy, az - gz
+
+
+class PugRLNode:
+    """ROS node that runs the trained PPO policy and drives the Gazebo robot."""
+
+    def __init__(self):
+        rospy.init_node('pug_rl_node', anonymous=False)
+
+        # ── Parameters ────────────────────────────────────────────────────────
+        self.model_path   = rospy.get_param('~model_path')
+        self.vecnorm_path = rospy.get_param('~vecnorm_path', '')
+        self.ve_model_path = rospy.get_param('~ve_model_path', '')
+        self.target_vx    = float(rospy.get_param('~cmd_vx',  0.3))
+        self.target_vy    = float(rospy.get_param('~cmd_vy',  0.0))
+        self.target_yaw   = float(rospy.get_param('~cmd_yaw', 0.0))
+        self.cmd_vx       = 0.0
+        self.cmd_vy       = 0.0
+        self.cmd_yaw      = 0.0
+        ctrl_hz           = int(rospy.get_param('~ctrl_hz', CTRL_HZ))
+        self.recurrent    = rospy.get_param('~recurrent', False)
+        self.sim          = rospy.get_param('~sim', False)
+        log_dir           = rospy.get_param('~log_dir', os.path.expanduser('~/pug_rl_logs'))
+        self._dt          = 1.0 / ctrl_hz
+
+        # ── Recovery Gate parameters ───────────────────────────────────────────
+        # Thresholds to ENTER recovery (robot is clearly falling)
+        self._recover_pitch_thresh = float(rospy.get_param('~recovery_pitch_thresh', 20.0))  # deg
+        self._recover_roll_thresh  = float(rospy.get_param('~recovery_roll_thresh',  15.0))  # deg
+        # Thresholds to EXIT recovery (robot has stabilised enough for RL)
+        self._resume_pitch_thresh  = float(rospy.get_param('~resume_pitch_thresh',  15.0))   # deg
+        self._resume_roll_thresh   = float(rospy.get_param('~resume_roll_thresh',   12.0))   # deg
+        self._resume_hold_secs     = float(rospy.get_param('~resume_hold_secs',      0.3))   # seconds stable before resume
+
+        # Recovery gate runtime state
+        self._recovery_active       = False
+        self._recovery_stable_since = None   # timestamp when we first saw OK orientation
+        self._recovery_started_at   = None   # timestamp when recovery was entered (for logging only)
+        # PD gains matching Hiwonder self_balancing.py (Kp=0.12 pitch, Kp=0.15 roll, Kd=0.0002)
+        self._rec_kp_pitch  =  0.12
+        self._rec_kp_roll   =  0.15
+        self._rec_kd        =  0.0002
+        self._rec_pitch_int =  0.0   # integrating PD output (pose offset, not raw PID output)
+        self._rec_roll_int  =  0.0
+        self._rec_pitch_last_err = 0.0
+        self._rec_roll_last_err  = 0.0
+        self._rec_pitch_init     = None  # calibrated zero-point (set on first recovery activation)
+        self._rec_roll_init      = None
+        self._rec_last_t         = None
+
+        rospy.loginfo(f"[pug_rl] model     : {self.model_path}")
+        rospy.loginfo(f"[pug_rl] vecnorm   : {self.vecnorm_path or '(none)'}")
+        rospy.loginfo(f"[pug_rl] ve_model  : {self.ve_model_path or '(none — IMU fallback)'}")
+        rospy.loginfo(f"[pug_rl] recurrent : {self.recurrent}")
+        rospy.loginfo(f"[pug_rl] sim mode  : {self.sim}")
+        rospy.loginfo(f"[pug_rl] target vel: vx={self.target_vx} vy={self.target_vy} yaw={self.target_yaw}")
+        rospy.loginfo(f"[pug_rl] ctrl_hz   : {ctrl_hz}")
+
+
+        # ── State buffers ──────────────────────────────────────────────────────
+        self._joint_pos  = np.zeros(12)
+        self._joint_vel  = np.zeros(12)
+        self._rpy        = np.zeros(3)   # roll, pitch, yaw
+        self._quat       = np.array([1.0, 0.0, 0.0, 0.0]) # w, x, y, z
+        self._ang_vel    = np.zeros(3)   # gyro xyz
+        self._lin_vel    = np.zeros(3)   # velocity estimate (VE or IMU fallback)
+        self._accel_body = np.zeros(3)   # raw IMU linear_acceleration (for fallback)
+        self._prev_action = np.zeros(9)
+        self._imu_recv   = False
+        self._js_recv    = False
+        self._imu_stamp  = 0.0   # ROS time of last IMU message
+        self._js_stamp   = 0.0   # ROS time of last JointState message
+
+        # ── VE history buffer ──────────────────────────────────────────────────
+        # Sliding window of 50 proprioceptive frames; filled as steps arrive.
+        # Until full, we fall back to IMU integration for velocity.
+        self._ve_hist = collections.deque(maxlen=VE_HIST_LEN)
+        self._ve_active = False    # True once history buffer is primed
+
+        # ── CPG controllers (mirrors pug_env.py reset) ─────────────────────────
+        self._cpg_trot = CPGController(gait_id=1)
+        self._cpg_walk = CPGController(gait_id=3)
+        self._cpg_trot_native_omega = self._cpg_trot.omega[0]
+        self._cpg_walk_native_omega = self._cpg_walk.omega[0]
+
+        # ── Load model ────────────────────────────────────────────────────────
+        rospy.loginfo(f"[pug_rl] Loading {'RecurrentPPO' if self.recurrent else 'PPO'} policy ...")
+        custom_objects = {
+            'observation_space': gym.spaces.Box(-np.inf, np.inf, shape=(65,), dtype=np.float32),
+            'action_space': gym.spaces.Box(-1.0, 1.0, shape=(9,), dtype=np.float32),
+            'clip_range': lambda _: 0.2,
+            'lr_schedule': lambda _: 0.0003,
+        }
+        if self.recurrent:
+            from sb3_contrib import RecurrentPPO
+            self._model = RecurrentPPO.load(self.model_path, device='cpu', custom_objects=custom_objects)
+        else:
+            self._model = PPO.load(self.model_path, device='cpu', custom_objects=custom_objects)
+        rospy.loginfo(f"[pug_rl] Policy params: {sum(p.numel() for p in self._model.policy.parameters()):,}")
+
+        # ── Load SYNLOCO-VE TorchScript velocity estimator ────────────────────
+        import torch
+        self._ve_model = None
+        if self.ve_model_path and os.path.exists(self.ve_model_path):
+            self._ve_model = torch.jit.load(self.ve_model_path, map_location='cpu')
+            self._ve_model.eval()
+            rospy.loginfo(f"[pug_rl] VE model loaded ✓  ({VE_INPUT_DIM}-dim input, 3-dim output)")
+        else:
+            rospy.logwarn("[pug_rl] VE model not found — falling back to IMU velocity integration")
+
+        # ── Load VecNormalize stats ────────────────────────────────────────────
+        # Supports two formats:
+        #   1. obs_stats.npz  — portable (works on any NumPy version, use this on Jetson)
+        #   2. vecnormalize.pkl — SB3 native (only works if NumPy version matches)
+        self._obs_mean  = None   # (65,) float32
+        self._obs_var   = None   # (65,) float32
+        self._obs_clip  = 10.0
+        self._obs_eps   = 1e-8
+
+        npz_path = self.vecnorm_path.replace('.pkl', '.npz') if self.vecnorm_path else ''
+        # Try .npz first (Jetson-safe)
+        if npz_path and os.path.exists(npz_path):
+            data = np.load(npz_path)
+            self._obs_mean = data['mean'].astype(np.float32)
+            self._obs_var  = data['var'].astype(np.float32)
+            self._obs_clip = float(data.get('clip_obs', 10.0))
+            self._obs_eps  = float(data.get('epsilon',  1e-8))
+            rospy.loginfo(f"[pug_rl] VecNormalize stats loaded ✓ (from .npz, clip={self._obs_clip})")
+        elif self.vecnorm_path and os.path.exists(self.vecnorm_path):
+            # Fallback: try loading the pkl (works on dev machine with matching NumPy)
+            try:
+                dummy = DummyVecEnv([lambda: _DummyGymEnv(obs_dim=65, act_dim=9)])
+                vn = VecNormalize.load(self.vecnorm_path, dummy)
+                vn.training = False; vn.norm_reward = False
+                self._obs_mean = vn.obs_rms.mean.astype(np.float32)
+                self._obs_var  = vn.obs_rms.var.astype(np.float32)
+                self._obs_clip = float(vn.clip_obs)
+                rospy.loginfo("[pug_rl] VecNormalize stats loaded ✓ (from .pkl)")
+            except Exception as e:
+                rospy.logwarn(f"[pug_rl] vecnormalize.pkl failed to load: {e}")
+                rospy.logwarn("[pug_rl] Use obs_stats.npz instead — run export_obs_stats.py on dev machine")
+        else:
+            rospy.logwarn("[pug_rl] No obs normalisation stats found — running WITHOUT normalisation")
+
+        # ── Publishers ────────────────────────────────────────────────────────
+        if self.sim:
+            self._cmd_pubs = [
+                rospy.Publisher(topic, Float64, queue_size=1)
+                for topic in JOINT_CMD_TOPICS
+            ]
+        else:
+            if SetJointAngle is None:
+                rospy.logfatal("[pug_rl] Hardware mode requested (~sim:=false) but ros_robot_controller.msg is missing!")
+                sys.exit(1)
+            self._hw_pub = rospy.Publisher('/ros_robot_controller/robot/set_joint_angle', SetJointAngle, queue_size=1)
+
+        # ── Subscribers ───────────────────────────────────────────────────────
+        if self.sim:
+            rospy.Subscriber('/pug/joint_states', JointState, self._cb_joint_states, queue_size=1)
+            rospy.Subscriber('/pug/imu/data',     Imu,        self._cb_imu,          queue_size=1)
+        else:
+            # Use the filtered IMU topic from imu_complementary_filter
+            rospy.Subscriber('/imu/data', Imu, self._cb_imu, queue_size=1)
+            self._js_recv = True  # We don't wait for joint states on real hardware
+
+        # ── Recovery Gate: no separate publisher needed ────────────────────────
+        # Recovery commands joints DIRECTLY via self._hw_pub (same path as RL).
+        # pug_node.py is NOT running, so /pug_control/pose does nothing.
+        self._pre_recovery_joints = None   # joint angles when recovery was entered
+
+        # ── Telemetry JSON logger ──────────────────────────────────────────────
+        os.makedirs(log_dir, exist_ok=True)
+        run_ts   = time.strftime('%Y%m%d_%H%M%S')
+        log_path = os.path.join(log_dir, f'pug_rl_{run_ts}.jsonl')
+        self._log_file = open(log_path, 'w')
+        
+        self._joint_names = [
+            'lf_joint','lf_thigh','lf_calf',
+            'lb_joint','lb_thigh','lb_calf',
+            'rf_joint','rf_thigh','rf_calf',
+            'rb_joint','rb_thigh','rb_calf',
+        ]
+        rospy.loginfo(f"[pug_rl] Telemetry logging → {log_path}")
+
+        rospy.loginfo("[pug_rl] Waiting for first sensor messages ...")
+        while not rospy.is_shutdown():
+            if self._imu_recv and self._js_recv:
+                break
+            time.sleep(0.05)
+        rospy.loginfo("[pug_rl] Sensors ready — starting control loop")
+
+        # ── Startup sequence ──────────────────────────────────────────────────
+        rate = rospy.Rate(CTRL_HZ)
+
+        if self.sim:
+            # Gazebo: run CPG warm-up so the physics engine settles
+            rospy.loginfo("[pug_rl] CPG warm-up (0.5 s in simulation time) ...")
+            warm_control_steps = int(0.5 / DT_CTRL)
+            for _ in range(warm_control_steps):
+                for _ in range(SUBSTEPS):
+                    theta_walk = self._cpg_walk.step(DT_PHYS)
+                    self._cpg_trot.step(DT_PHYS)
+                ctrl = self._cpg_to_joints(theta_walk, np.zeros(4), np.zeros(4), gait_id=3)
+                self._publish_joints(ctrl)
+                if rospy.is_shutdown():
+                    break
+                rate.sleep()
+            for _ in range(20):
+                rate.sleep()
+            rospy.loginfo("[pug_rl] Warm-up done — handing control to policy")
+
+        else:
+            # Hardware: skip CPG warm-up (it produces asymmetric leg positions).
+            # Instead, command a neutral standing pose for 1 second so all legs
+            # reach a stable symmetric ground-contact position before RL starts.
+            #
+            # Neutral stance (radians, same index order as ctrl array):
+            # [lf_joint, lf_thigh, lf_calf, lb_joint, lb_thigh, lb_calf,
+            #  rf_joint, rf_thigh, rf_calf, rb_joint, rb_thigh, rb_calf]
+            # NEUTRAL_STAND values are in ctrl (MuJoCo) space.
+            # _action_to_pwm applies these fixed per-channel transforms:
+            #   FR/FL thigh: ctrl + ±0.785 rad offset → physical angle
+            #   BR/BL thigh: ctrl - ±0.785 rad offset → physical angle
+            #   FR calf: negated;  FL calf: positive;  BR calf: positive;  BL calf: negated
+            #
+            # For a symmetric crouched stance (~35° thigh, ~45° calf fold):
+            #   All hip   = 0.0   (no lateral lean)
+            #   All thigh = 0.0   (the ±π/4 PWM bias already centres them physically)
+            #   All calf  = +0.40 (positive ctrl → folded inward for front, outward for back
+            #                      after negation in _action_to_pwm → ground contact)
+            NEUTRAL_STAND = np.array([
+                 0.00,   0.00,  +0.40,   # LF  hip / thigh / calf
+                 0.00,   0.00,  +0.40,   # LB
+                 0.00,   0.00,  +0.40,   # RF
+                 0.00,   0.00,  +0.40,   # RB
+            ], dtype=np.float32)
+
+            rospy.loginfo("[pug_rl] Hardware mode — sending neutral stand pose for 1.0s ...")
+            stand_steps = int(1.0 / DT_CTRL)
+            for _ in range(stand_steps):
+                self._publish_joints(NEUTRAL_STAND)
+                if rospy.is_shutdown():
+                    break
+                rate.sleep()
+            rospy.loginfo("[pug_rl] Stand complete — handing control to RL policy")
+
+            # Also advance CPG in the background so it starts from a consistent phase
+            for _ in range(stand_steps * SUBSTEPS):
+                self._cpg_trot.step(DT_PHYS)
+                self._cpg_walk.step(DT_PHYS)
+
+        # Prime VE history buffer with the current static state
+        self._ve_hist.clear()
+        static_frame = self._build_ve_frame()
+        for _ in range(VE_HIST_LEN):
+            self._ve_hist.append(static_frame)
+        self._lin_vel[:] = 0.0
+
+    # ── Callbacks ─────────────────────────────────────────────────────────────
+
+    def _cb_joint_states(self, msg: JointState):
+        for i, name in enumerate(msg.name):
+            idx = JOINT_NAME_TO_IDX.get(name)
+            if idx is not None:
+                self._joint_pos[idx] = msg.position[i]
+                self._joint_vel[idx] = msg.velocity[i]
+        self._js_stamp = msg.header.stamp.to_sec()
+        self._js_recv = True
+
+    def _cb_imu(self, msg: Imu):
+        q = msg.orientation
+        la = msg.linear_acceleration
+        self._accel_body[:] = [la.x, la.y, la.z]
+
+        # Hardware fallback: If the orientation is empty (e.g. from raw IMU topic),
+        # estimate roll and pitch directly from the gravity vector.
+        if q.w == 0.0 and q.x == 0.0 and q.y == 0.0 and q.z == 0.0:
+            roll  = math.atan2(la.y, la.z)
+            pitch = math.atan2(-la.x, math.sqrt(la.y**2 + la.z**2))
+            yaw   = 0.0
+            # Reconstruct a valid quaternion so _quat is never all-zeros.
+            # This is critical: _build_ve_frame() uses _quat to compute
+            # the gravity vector. Without this, the policy sees gz=-1 always.
+            cr, sr = math.cos(roll/2), math.sin(roll/2)
+            cp, sp = math.cos(pitch/2), math.sin(pitch/2)
+            cy, sy = math.cos(yaw/2), math.sin(yaw/2)
+            self._quat[:] = [
+                cr*cp*cy + sr*sp*sy,  # w
+                sr*cp*cy - cr*sp*sy,  # x
+                cr*sp*cy + sr*cp*sy,  # y
+                cr*cp*sy - sr*sp*cy,  # z
+            ]
+        else:
+            self._quat[:] = [q.w, q.x, q.y, q.z]
+            roll, pitch, yaw = quat_to_rpy(q.w, q.x, q.y, q.z)
+
+        self._rpy[:] = [roll, pitch, yaw]
+
+        av = msg.angular_velocity
+        self._ang_vel[:] = [av.x, av.y, av.z]
+        
+        self._imu_stamp = msg.header.stamp.to_sec()
+        self._imu_recv = True
+
+    # ── CPG → joint commands (mirrors pug_env._cpg_to_joints) ────────────────
+
+    def _cpg_to_joints(self, theta: np.ndarray,
+                        delta_thigh: np.ndarray, delta_hip: np.ndarray,
+                        gait_id: int) -> np.ndarray:
+        roll, pitch = self._rpy[0], self._rpy[1]
+        ctrl = np.zeros(12)
+        for i, leg in enumerate(LEG_ORDER):
+            i_hip, i_thigh, i_calf = IDX[leg]
+            hs = HIP_SIGN[leg]
+            ts = THIGH_SIGN[leg]
+            cs = CALF_SIGN[leg]
+
+            curr_hip_amp   = HIP_AMP   + delta_hip[i]
+            curr_thigh_amp = THIGH_AMP + delta_thigh[i]
+
+            # Base offsets computed dynamically from forward velocity (Robilliard 2007)
+            dynamic_duty_factor = max(0.40, min(0.75, 0.75 - 0.5 * abs(self.cmd_vx)))
+            calf_offset = CALF_AMP * math.sin(math.pi * (dynamic_duty_factor - 0.5))
+            hip_base    = 0.0
+
+            # Pitch compensation
+            if leg in ['lf', 'rf']:
+                calf_offset += K_PITCH * pitch
+            else:
+                calf_offset -= K_PITCH * pitch
+
+            # Roll compensation
+            if leg in ['lf', 'lb']:
+                hip_base -= K_ROLL * roll
+            else:
+                hip_base += K_ROLL * roll
+
+            ctrl[i_hip]   = hs * (curr_hip_amp * theta[i_hip]) + hip_base
+            ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh])
+            ctrl[i_calf]  = cs * max(0.0, CALF_AMP * theta[i_calf] - calf_offset)
+
+        return ctrl
+
+    # ── Velocity estimation ───────────────────────────────────────────────────
+
+    def _build_ve_frame(self) -> np.ndarray:
+        """
+        Build a single 42-dim proprioceptive frame for the VE history buffer.
+        Layout must exactly match collect_ve_data.py:extract_base_obs():
+          [0:3]   angular velocity (gyro)
+          [3:6]   gravity vector in body frame
+          [6:18]  joint positions
+          [18:30] joint velocities
+          [30:33] command velocity
+          [33:42] previous action
+        """
+        frame = np.zeros(VE_OBS_DIM, dtype=np.float32)
+
+        # [0:3] angular velocity from IMU gyro
+        frame[0:3] = self._ang_vel
+
+        # [3:6] gravity vector in body frame from quaternion
+        # Exact match to collect_ve_data.py MuJoCo extraction:
+        qw, qx, qy, qz = self._quat
+        gx = -2.0 * (qx*qz - qw*qy)
+        gy = -2.0 * (qy*qz + qw*qx)
+        gz = -(1.0 - 2.0*(qx*qx + qy*qy))
+        frame[3] = gx
+        frame[4] = gy
+        frame[5] = gz
+
+        # [6:18] joint positions
+        frame[6:18] = self._joint_pos
+
+        # [18:30] joint velocities
+        frame[18:30] = self._joint_vel
+
+        # [30:33] command velocity
+        frame[30] = self.cmd_vx
+        frame[31] = self.cmd_vy
+        frame[32] = self.cmd_yaw
+
+        # [33:42] previous policy action
+        frame[33:42] = self._prev_action
+
+        return frame
+
+    def _update_velocity(self):
+        """
+        Update the trunk velocity estimate using IMU exponential-decay integration.
+
+        ── Why VE is NOT used in Gazebo ────────────────────────────────────────
+        The SYNLOCO-VE model is LOADED and validated at startup but not active.
+
+        Root cause — sim-to-sim domain gap:
+          The VE was trained on MuJoCo data (d.qpos, d.qvel at 1 kHz, kp=25
+          direct position actuators). In Gazebo, joints are driven by PID effort
+          controllers via ROS topics. The PID introduces lag, overshoot, and ODE
+          solver differences that put the joint velocity signature completely
+          out-of-distribution for the MuJoCo-trained MLP.
+
+          The same concern exists for real hardware (sim-to-real gap): real
+          servos have backlash, compliance, and friction that MuJoCo doesn't
+          model. However, real encoder readings (actual angles) are likely closer
+          to MuJoCo's qpos than Gazebo's PID-simulated joint_states.
+
+        ── Hardware Deployment Plan ─────────────────────────────────────────────
+        On the Jetson Nano, validate the VE as follows:
+          1. Run the robot for 30s and record encoder+IMU data.
+          2. Compare VE estimate to ground truth from wheel odometry or OptiTrack.
+          3. If MAE < 5 cm/s: enable VE by passing ~use_ve:=true.
+          4. If MAE > 5 cm/s: collect 50k steps of hardware data and fine-tune
+             ve_best.pt for ~20 epochs before deploying.
+        ─────────────────────────────────────────────────────────────────────────
+        """
+        roll, pitch = self._rpy[0], self._rpy[1]
+        ax, ay, az = remove_gravity(
+            self._accel_body[0], self._accel_body[1], self._accel_body[2],
+            roll, pitch
+        )
+        self._lin_vel[0] += ax * self._dt
+        self._lin_vel[1] += ay * self._dt
+        self._lin_vel[2] += az * self._dt
+        decay = math.exp(-self._dt / VEL_DECAY_TAU)
+        self._lin_vel *= decay
+
+    # ── Observation builder ───────────────────────────────────────────────────
+
+    def _build_obs(self, cpg_thigh_phases: np.ndarray) -> np.ndarray:
+        """Build the 65-dim observation vector matching pug_env.py."""
+        obs = np.zeros(65, dtype=np.float32)
+        # [0:3]  RPY
+        obs[0:3] = self._rpy
+        # [3:6]  angular velocity
+        obs[3:6] = self._ang_vel
+        # [6:9]  linear velocity (IMU-integrated)
+        obs[6:9] = self._lin_vel
+        # [9:21] joint positions
+        obs[9:21] = self._joint_pos
+        # [21:33] joint velocities
+        obs[21:33] = self._joint_vel
+        # [33:42] previous action (9-dim)
+        obs[33:42] = self._prev_action
+        # [42:45] command velocity
+        obs[42] = self.cmd_vx
+        obs[43] = self.cmd_vy
+        obs[44] = self.cmd_yaw
+        # [45:57] LiDAR — zero-filled at max range (no obstacles in empty world)
+        obs[45:57] = LIDAR_FILL_VALUE
+        # [57:65] CPG thigh phase sin/cos × 4 legs
+        obs[57:65] = cpg_thigh_phases
+        return obs
+
+    # ── Joint publisher ───────────────────────────────────────────────────────
+
+    def _action_to_pwm(self, ctrl: np.ndarray) -> list:
+        # ctrl array matches LEG_ORDER: lf, lb, rf, rb
+        # lf: [0]hip, [1]thigh, [2]calf
+        # lb: [3]hip, [4]thigh, [5]calf
+        # rf: [6]hip, [7]thigh, [8]calf
+        # rb: [9]hip, [10]thigh, [11]calf
+        
+        # PWM array needs to be flattened (3x4):
+        # [FR_calf, FL_calf, BR_calf, BL_calf, FR_thigh, FL_thigh, BR_thigh, BL_thigh, FR_hip, FL_hip, BR_hip, BL_hip]
+        pwm = [0] * 12
+        RAD_TO_PWM = 1000.0 / 4.1887902047863905 # 240 degrees in rad
+        
+        # FR (rf)
+        pwm[0] = -(ctrl[8] + HW_CALF_OFFSET_FRONT) * RAD_TO_PWM + 500     # FR calf
+        pwm[4] = (ctrl[7] + HW_THIGH_OFFSET_FRONT - 0.78539816) * RAD_TO_PWM + 500  # FR thigh
+        pwm[8] = ctrl[6] * RAD_TO_PWM + 600      # FR hip
+        
+        # FL (lf)
+        pwm[1] = (ctrl[2] + HW_CALF_OFFSET_FRONT) * RAD_TO_PWM + 500      # FL calf
+        pwm[5] = (ctrl[1] + HW_THIGH_OFFSET_FRONT + 0.78539816) * RAD_TO_PWM + 500  # FL thigh
+        pwm[9] = ctrl[0] * RAD_TO_PWM + 400      # FL hip
+        
+        # BR (rb)
+        pwm[2] = (ctrl[11] + HW_CALF_OFFSET_BACK) * RAD_TO_PWM + 500     # BR calf
+        pwm[6] = (ctrl[10] + HW_THIGH_OFFSET_BACK - 0.78539816) * RAD_TO_PWM + 500 # BR thigh
+        pwm[10] = ctrl[9] * RAD_TO_PWM + 600     # BR hip
+        
+        # BL (lb)
+        pwm[3] = -(ctrl[5] + HW_CALF_OFFSET_BACK) * RAD_TO_PWM + 500     # BL calf
+        pwm[7] = (ctrl[4] + HW_THIGH_OFFSET_BACK + 0.78539816) * RAD_TO_PWM + 500  # BL thigh
+        pwm[11] = ctrl[3] * RAD_TO_PWM + 400     # BL hip
+        
+        # Clip to safe PWM bounds (100 degrees = 416.67 PWM from center)
+        CENTERS = [500, 500, 500, 500, 500, 500, 500, 500, 600, 400, 600, 400]
+        MAX_OFFSET = 100.0 * (1000.0 / 240.0) # 100 degrees in PWM units (~416.67)
+        
+        clipped_pwm = []
+        for c, p in zip(CENTERS, pwm):
+            p_bound = max(c - MAX_OFFSET, min(c + MAX_OFFSET, float(p)))
+            p_bound = max(0.0, min(1000.0, p_bound))
+            clipped_pwm.append(p_bound)
+            
+        return clipped_pwm
+
+    def _publish_joints(self, ctrl: np.ndarray):
+        """Publish 12 joint position commands (sim or hardware)."""
+        if self.sim:
+            for i, pub in enumerate(self._cmd_pubs):
+                pub.publish(Float64(data=float(ctrl[i])))
+        else:
+            # Hardware mode: pack into SetJointAngle msg
+            msg = SetJointAngle()
+            msg.joint_angle = self._action_to_pwm(ctrl)
+            msg.duration = self._dt
+            self._hw_pub.publish(msg)
+            # Open-loop tracking: assume servos immediately reached commanded pos
+            self._joint_pos[:] = ctrl
+            self._joint_vel[:] = 0.0
+
+    # ── Recovery Policy Gate ──────────────────────────────────────────────────────
+
+    def _recovery_gate(self, lstm_states):
+        """
+        Checks orientation and IMU freshness. If unsafe OR the IMU has gone stale
+        (no new data for >0.5s), freezes servos at the neutral stand pose and waits
+        until orientation recovers before handing back to RL.
+
+        pug_node.py is NOT running — commands SetJointAngle directly.
+        """
+        roll_deg  = math.degrees(self._rpy[0])
+        pitch_deg = math.degrees(self._rpy[1])
+        now = time.time()
+
+        # ── IMU staleness check ────────────────────────────────────────────────
+        # If the IMU topic stops publishing (e.g. driver crash or USB dropout),
+        # _imu_stamp stops advancing. Treat stale IMU as unsafe immediately.
+        IMU_STALE_SECS = 0.5
+        imu_age = now - self._imu_stamp  # wall-clock age of last IMU message
+        imu_stale = (self._imu_stamp > 0.0 and imu_age > IMU_STALE_SECS)
+
+        # ── Enter recovery ─────────────────────────────────────────────────────
+        is_unsafe = (abs(pitch_deg) > self._recover_pitch_thresh or
+                     abs(roll_deg)  > self._recover_roll_thresh)
+
+        if (is_unsafe or imu_stale) and not self._recovery_active:
+            self._pre_recovery_joints   = self._joint_pos.copy()
+            self._recovery_stable_since = None
+            self._recovery_started_at   = now
+            self._recovery_active       = True
+            if imu_stale:
+                rospy.logwarn(
+                    f"[pug_rl] \u26a0\ufe0f  RECOVERY GATE activated (IMU STALE {imu_age:.2f}s)  "
+                    f"pitch={pitch_deg:+.1f}\u00b0  roll={roll_deg:+.1f}\u00b0"
+                )
+            else:
+                rospy.logwarn(
+                    f"[pug_rl] \u26a0\ufe0f  RECOVERY GATE activated  "
+                    f"pitch={pitch_deg:+.1f}\u00b0  roll={roll_deg:+.1f}\u00b0"
+                )
+
+        # ── Hold NEUTRAL_STAND while recovering ────────────────────────────────
+        # Do NOT freeze at _pre_recovery_joints (the tipping pose) — instead,
+        # command the neutral stand so legs can push back to a stable stance.
+        if self._recovery_active:
+            if not self.sim:
+                # Re-use the same neutral stand values from the startup sequence
+                _NEUTRAL_STAND = np.array([
+                    0.00,  0.00,  +0.40,   # LF
+                    0.00,  0.00,  +0.40,   # LB
+                    0.00,  0.00,  +0.40,   # RF
+                    0.00,  0.00,  +0.40,   # RB
+                ], dtype=np.float32)
+                msg = SetJointAngle()
+                msg.joint_angle = self._action_to_pwm(_NEUTRAL_STAND)
+                msg.duration    = self._dt
+                self._hw_pub.publish(msg)
+
+            # Only exit recovery once IMU is fresh AND orientation is stable
+            imu_fresh = (imu_age <= IMU_STALE_SECS)
+            is_stable = (imu_fresh and
+                         abs(pitch_deg) < self._resume_pitch_thresh and
+                         abs(roll_deg)  < self._resume_roll_thresh)
+
+            if is_stable:
+                if self._recovery_stable_since is None:
+                    self._recovery_stable_since = now
+                elif now - self._recovery_stable_since >= self._resume_hold_secs:
+                    self._recovery_active = False
+                    self._recovery_stable_since = None
+                    elapsed = now - self._recovery_started_at
+                    rospy.loginfo(
+                        f"[pug_rl] \u2705 Recovery complete ({elapsed:.1f}s) \u2014 handing back to RL  "
+                        f"pitch={pitch_deg:+.1f}\u00b0  roll={roll_deg:+.1f}\u00b0"
+                    )
+            else:
+                self._recovery_stable_since = None
+
+            return True, lstm_states
+
+        return False, lstm_states
+
+    # ── Main control loop ─────────────────────────────────────────────────────
+
+    def run(self):
+        rate  = rospy.Rate(CTRL_HZ)
+        step  = 0
+        t_run = time.time()
+
+        lstm_states   = None
+        episode_start = np.array([True])
+
+        # Velocity ramp-up limit (~2 seconds to reach 0.3 m/s)
+        accel_limit = 0.15
+        max_delta   = accel_limit * self._dt
+
+        while not rospy.is_shutdown():
+            t0 = time.time()
+
+            # ── Recovery Gate — check BEFORE policy inference ──────────────────────
+            # Enabled only on hardware (sim has no real falling risk)
+            if not self.sim:
+                in_recovery, lstm_states = self._recovery_gate(lstm_states)
+                if in_recovery:
+                    # Reset command velocity to 0 to prevent lunging upon resume
+                    self.cmd_vx = 0.0
+                    self.cmd_vy = 0.0
+                    self.cmd_yaw = 0.0
+                    rate.sleep()
+                    continue  # skip RL inference entirely while recovering
+
+            # ── Velocity Ramp-up ───────────────────────────────────────────────────
+            self.cmd_vx  = np.clip(self.target_vx,  self.cmd_vx  - max_delta, self.cmd_vx  + max_delta)
+            self.cmd_vy  = np.clip(self.target_vy,  self.cmd_vy  - max_delta, self.cmd_vy  + max_delta)
+            self.cmd_yaw = np.clip(self.target_yaw, self.cmd_yaw - max_delta, self.cmd_yaw + max_delta)
+
+            # Decode previous action for gait mixing
+            alpha       = (self._prev_action[8] + 1.0) / 2.0
+            delta_thigh = self._prev_action[:4] * THIGH_DELTA_SCALE
+            delta_hip   = self._prev_action[4:8] * HIP_DELTA_SCALE
+
+            # Advance CPG (SUBSTEPS × DT_PHYS = DT_CTRL seconds of physics)
+            omega_blend = alpha * self._cpg_trot_native_omega + (1.0 - alpha) * self._cpg_walk_native_omega
+            self._cpg_trot.omega[:] = omega_blend
+            self._cpg_walk.omega[:] = omega_blend
+
+            for _ in range(SUBSTEPS):
+                theta_trot = self._cpg_trot.step(DT_PHYS)
+                theta_walk = self._cpg_walk.step(DT_PHYS)
+
+            ctrl_trot = self._cpg_to_joints(theta_trot, delta_thigh, delta_hip, gait_id=1)
+            ctrl_walk = self._cpg_to_joints(theta_walk, delta_thigh, delta_hip, gait_id=3)
+            ctrl = alpha * ctrl_trot + (1.0 - alpha) * ctrl_walk
+
+            # Update velocity estimate
+            self._update_velocity()
+
+            # Build CPG phase features (sin/cos of thigh phase for 4 legs)
+            thigh_indices = [IDX[leg][1] for leg in LEG_ORDER]  # [1,4,7,10]
+            cpg_phases = np.zeros(8)
+            for k, ti in enumerate(thigh_indices):
+                phase_y = theta_trot[ti]
+                phase_x = self._cpg_trot.x[ti]
+                cpg_phases[2*k]   = phase_y
+                cpg_phases[2*k+1] = phase_x
+
+            obs = self._build_obs(cpg_phases)
+
+            # Apply obs normalisation (clip((obs - mean) / sqrt(var + eps), -clip_obs, +clip_obs))
+            if self._obs_mean is not None:
+                obs_norm = np.clip(
+                    (obs - self._obs_mean) / np.sqrt(self._obs_var + self._obs_eps),
+                    -self._obs_clip, self._obs_clip
+                ).astype(np.float32)
+            else:
+                obs_norm = obs
+
+            # Policy inference — timed for latency logging
+            t_inf_start = time.time()
+            if self.recurrent:
+                action, lstm_states = self._model.predict(
+                    obs_norm, state=lstm_states, episode_start=episode_start, deterministic=True
+                )
+                episode_start = np.array([False])
+            else:
+                action, _ = self._model.predict(obs_norm, deterministic=True)
+            inference_ms = (time.time() - t_inf_start) * 1000.0
+            action = np.clip(action, -1.0, 1.0)
+
+            # Apply policy deltas on top of CPG
+            delta_thigh_new = action[:4] * THIGH_DELTA_SCALE
+            delta_hip_new   = action[4:8] * HIP_DELTA_SCALE
+            alpha_new       = (action[8] + 1.0) / 2.0
+
+            ctrl_trot_p = self._cpg_to_joints(theta_trot, delta_thigh_new, delta_hip_new, gait_id=1)
+            ctrl_walk_p = self._cpg_to_joints(theta_walk, delta_thigh_new, delta_hip_new, gait_id=3)
+            ctrl_policy = alpha_new * ctrl_trot_p + (1.0 - alpha_new) * ctrl_walk_p
+
+            self._publish_joints(ctrl_policy)
+            self._prev_action = action.copy()
+
+            step += 1
+            step_ms = (time.time() - t0) * 1000.0
+
+            # ── Telemetry JSON row ─────────────────────────────────────────────
+            log_data = {
+                "step": step,
+                "ros_time": round(rospy.Time.now().to_sec(), 6),
+                "wall_time": round(time.time() - t_run, 6),
+                "imu": {
+                    "roll_deg": round(math.degrees(self._rpy[0]), 4),
+                    "pitch_deg": round(math.degrees(self._rpy[1]), 4),
+                    "yaw_deg": round(math.degrees(self._rpy[2]), 4),
+                },
+                "gyro": {
+                    "x": round(self._ang_vel[0], 4), "y": round(self._ang_vel[1], 4), "z": round(self._ang_vel[2], 4)
+                },
+                "accel_raw": {
+                    "x": round(self._accel_body[0], 4), "y": round(self._accel_body[1], 4), "z": round(self._accel_body[2], 4)
+                },
+                "vel_est": {
+                    "x": round(self._lin_vel[0], 4), "y": round(self._lin_vel[1], 4), "z": round(self._lin_vel[2], 4)
+                },
+                "cmd": {
+                    "vx": round(self.cmd_vx, 4), "vy": round(self.cmd_vy, 4), "yaw": round(self.cmd_yaw, 4)
+                },
+                "joints": {
+                    name: {
+                        "pos": round(self._joint_pos[i], 4),
+                        "vel": round(self._joint_vel[i], 4),
+                        "cmd": round(ctrl_policy[i], 4)
+                    } for i, name in enumerate(self._joint_names)
+                },
+                "action": {
+                    "delta_thigh": [round(float(v), 4) for v in action[:4]],
+                    "delta_hip": [round(float(v), 4) for v in action[4:8]],
+                    "alpha_raw": round(float(action[8]), 4)
+                },
+                "cpg": {
+                    "gait_alpha_blended": round(float(alpha_new), 4),
+                    "omega": round(float(omega_blend), 4)
+                },
+                "latency_ms": {
+                    "inference": round(inference_ms, 3),
+                    "step": round(step_ms, 3)
+                },
+                "recovery_mode": self._recovery_active,
+                "stamps": {
+                    "imu": round(self._imu_stamp, 6),
+                    "js": round(self._js_stamp, 6)
+                }
+            }
+            self._log_file.write(json.dumps(log_data) + '\n')
+
+            # Flush every 100 steps (~1 second) to avoid data loss on crash
+            if step % 100 == 0:
+                self._log_file.flush()
+                vx = self._lin_vel[0]
+                roll, pitch = self._rpy[0], self._rpy[1]
+                rospy.loginfo(
+                    f"[pug_rl] T={step/CTRL_HZ:.0f}s  vx={vx:+.3f}(cmd={self.cmd_vx:.2f})"
+                    f"  roll={math.degrees(roll):+.1f}°  pitch={math.degrees(pitch):+.1f}°"
+                    f"  α={alpha_new:.2f}  inf={inference_ms:.1f}ms"
+                )
+
+            rate.sleep()
+
+
+# ── Minimal dummy gym env for VecNormalize.load() ─────────────────────────────
+
+import gymnasium as gym
+class _DummyGymEnv(gym.Env):
+    """Minimal stub that satisfies VecNormalize's env interface."""
+    def __init__(self, obs_dim, act_dim):
+        import gymnasium as gym
+        import numpy as np
+        self.observation_space = gym.spaces.Box(-np.inf, np.inf, shape=(obs_dim,), dtype=np.float32)
+        self.action_space      = gym.spaces.Box(-1.0, 1.0, shape=(act_dim,), dtype=np.float32)
+        self.reward_range      = (-float('inf'), float('inf'))
+        self.spec              = None
+        self.metadata          = {}
+
+    def reset(self, **kwargs):
+        return np.zeros(self.observation_space.shape, dtype=np.float32), {}
+
+    def step(self, action):
+        obs = np.zeros(self.observation_space.shape, dtype=np.float32)
+        return obs, 0.0, False, False, {}
+
+
+# ── Entry point ───────────────────────────────────────────────────────────────
+
+if __name__ == '__main__':
+    node = None
+    try:
+        node = PugRLNode()
+        node.run()
+    except rospy.ROSInterruptException:
+        pass
+    finally:
+        if node is not None and hasattr(node, '_log_file'):
+            node._log_file.flush()
+            node._log_file.close()
+            rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
