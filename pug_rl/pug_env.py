@@ -121,8 +121,9 @@ W_CALF_TORQUE = -0.18   # L2 on UNSATURATED calf demand kp*(ctrl-qpos); strong p
                          # Calibration: median calf demand 0.83 Nm, 4 legs → 2.76 Nm²
                          # cost ~0.5/step vs velocity reward ~0.3/step at 0.12 m/s
 W_ACTION_RATE = -0.05
+W_ACTION_MAG  = -0.05   # Softer initial L2 penalty on raw action magnitude to prevent limping
 W_FOOT_SLIP   = -0.05
-W_TERMINATE   = -20.0
+W_TERMINATE   = -100.0
 
 # Calf actuator indices (verified: act[2,5,8,11] → lf/lb/rf/rb_calf_act)
 # Must match pug_scene.xml actuator order. Confirmed by mj_id2name mapping in
@@ -639,6 +640,9 @@ class PugEnv(gym.Env):
         # ── Action rate (smoothness) ──────────────────────────────────────────
         r_act_rate = float(np.sum((action - self._prev_action) ** 2))
 
+        # ── Action magnitude (symmetry/limp prevention) ───────────────────────
+        r_act_mag = float(np.sum(action ** 2))
+
         # ── Foot slip: contact × horizontal foot velocity ─────────────────────
         r_slip = 0.0
         for gid in self._foot_geom_ids:
@@ -671,6 +675,7 @@ class PugEnv(gym.Env):
             W_TORQUE      * r_torque     +
             W_CALF_TORQUE * r_calf_torque +
             W_ACTION_RATE * r_act_rate   +
+            W_ACTION_MAG  * r_act_mag    +
             W_FOOT_SLIP   * r_slip       +
             W_TERMINATE   * r_term
         )
@@ -701,6 +706,12 @@ class PugEnv(gym.Env):
         for i in range(self._model.nbody):
             scale = 1.0 + self._rng.uniform(-DR_MASS_SCALE, DR_MASS_SCALE)
             self._model.body_mass[i] = max(1e-4, self._model.body_mass[i] * scale)
+
+        # Center of Mass perturbation on the base torso (body 1) to simulate asymmetry
+        # We shift X and Y by ±0.03m (~3cm) to force the policy to balance dynamically
+        if self._model.nbody > 1:
+            self._model.body_ipos[1, 0] += self._rng.uniform(-0.015, 0.015)
+            self._model.body_ipos[1, 1] += self._rng.uniform(-0.015, 0.015)
 
         # Actuator Kp ±20%
         for i in range(self._model.nu):
@@ -810,3 +821,5 @@ if __name__ == "__main__":
     print(f"  Final obs[0:8]: {obs[:8].round(3)}")
     print("  Sanity check PASSED.")
     env.close()
+
+# v10

@@ -112,6 +112,18 @@ class VideoRecorderCallback(BaseCallback):
         return True
 
 
+class SaveVecNormalizeCallback(BaseCallback):
+    """Saves vecnormalize.pkl alongside best_model.zip when EvalCallback triggers."""
+    def __init__(self, save_path: str, verbose=0):
+        super().__init__(verbose)
+        self.save_path = save_path
+
+    def _on_step(self) -> bool:
+        if hasattr(self.training_env, "save"):
+            self.training_env.save(os.path.join(self.save_path, "vecnormalize.pkl"))
+        return True
+
+
 def main():
     parser = argparse.ArgumentParser(description="ROSpug PPO training")
     parser.add_argument("--timesteps",  type=int,   default=TOTAL_TIMESTEPS,
@@ -226,6 +238,7 @@ def main():
         deterministic=True,
         render=False,
         verbose=1,
+        callback_on_new_best=SaveVecNormalizeCallback(save_path=run_dir)
     )
     video_cb = VideoRecorderCallback(
         run_dir=run_dir, 

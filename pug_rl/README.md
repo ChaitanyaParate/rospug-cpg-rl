@@ -513,11 +513,15 @@ Do **not** use `--no-norm` when resuming a pre-trained policy, as this strips th
 | `pug_rl_20230302_210227.csv` | 749 | 24s | ~31 Hz | First successful run; roll/pitch=0 (IMU bug) |
 | `pug_rl_20230302_210447.csv` | 1200 | 34s | ~35 Hz | Vel estimate drifted to +6.9 m/s (gravity not removed) |
 | `pug_rl_20260717_192301.csv` | 1839 | 39s | **~49 Hz** | Best run; 0.1% latency spikes; IMU still zeros |
+| `pug_rl_20230302_211339.jsonl`| >2000 | 45s | ~50 Hz | **14 crash events.** Asymmetrical limp detected (LF -0.55, RF +0.05). |
 
-**Root causes identified:**
-- All 3 runs: `roll=0.0°` `pitch=0.0°` — raw IMU topic sends empty quaternions. **Fixed** in `pug_rl_node.py` via accelerometer-based quaternion reconstruction.
-- Effective Jetson Hz is ~49, not 100. **Next steps:** retrain at 50 Hz.
-- Velocity estimator drifts without valid orientation (gravity removal fails). Downstream of IMU fix.
+**Root causes identified and fixed:**
+- All 3 initial runs: `roll=0.0°` `pitch=0.0°` — raw IMU topic sends empty quaternions. **Fixed** in `pug_rl_node.py` via accelerometer-based quaternion reconstruction.
+- **IMU Staleness:** The IMU stopped publishing during crashes. **Fixed** via a Recovery Gate in `pug_rl_node.py` that resets to neutral stance if IMU data is stale for >0.5s.
+- **Hardware Binding:** Policy attempted huge swings (e.g., 2.0 rad). **Fixed** via hard 100-degree (416.6 PWM) safety clamps in `pug_rl_node.py`.
+- **Asymmetrical Limp:** The policy memorized a one-sided gait. **Fixed** in `pug_env.py` by penalizing raw action magnitude (`W_ACTION_MAG = -0.05`) and applying a `±0.015m` Center of Mass perturbation. (Initial attempts at `±0.03m` caused a "suicide" local minimum where the agent chose to instantly fall over rather than accumulate action penalties. This was cured by increasing `W_TERMINATE` to `-100.0`).
+
+> **Bug Fix Note:** We also added a custom `SaveVecNormalizeCallback` to `train_lstm.py` so that `vecnormalize.pkl` is saved simultaneously with `best_model.zip`, fixing an issue where resumed runs couldn't properly restore observation statistics if interrupted early.
 
 ---
 

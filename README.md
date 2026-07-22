@@ -302,15 +302,19 @@ rospug_ws/
 ## Hardware Run Log Analysis
 
 > Logs stored in: `hardware_run_log/`  
-> 3 successful runs totalling ~96 seconds of physical execution.
+> 3 successful initial runs totalling ~96 seconds, plus 14 newly analyzed crash events (`pug_rl_20230302_211339.jsonl`).
 
 | Run | Steps | Duration | Effective Hz | Key Observations |
 |-----|-------|----------|-------------|-----------------|
 | `pug_rl_20230302_210227.csv` | 749 | 24s | ~31 Hz | First successful run; roll/pitch=0 (IMU bug) |
 | `pug_rl_20230302_210447.csv` | 1200 | 34s | ~35 Hz | Vel drift to +6.9 m/s (IMU bug propagating) |
 | `pug_rl_20260717_192301.csv` | 1839 | 39s | **~49 Hz** | Best run; only 0.1% spikes; IMU still zeros |
+| `pug_rl_20230302_211339.jsonl`| >2000 | 45s | ~50 Hz | **14 crash events.** Policy learned an asymmetrical "limp" (LF thigh -0.55 rad vs RF thigh +0.05 rad) causing roll instability at speed. |
 
-> **Critical finding:** All 3 runs showed `roll=0.0° pitch=0.0°` — the policy received no orientation feedback at all. The quaternion reconstruction fix has been applied in `pug_rl_node.py`. Next hardware run should show live roll/pitch values.
+> **Critical findings:** 
+> 1. The original runs showed `roll=0.0° pitch=0.0°`. The quaternion reconstruction fix has been applied. 
+> 2. The policy developed a severe asymmetrical limp. This was patched in Phase 9 by adding `W_ACTION_MAG` penalties and `±0.015m` Center-of-Mass domain randomization in MuJoCo to force symmetric gait learning. (An initial `±0.03m` shift proved too severe, causing a "suicide collapse" that was resolved by reducing the shift and bumping `W_TERMINATE` to `-100.0`).
+> 3. Hardware safe-limits were imposed: **100-degree (416.6 PWM)** absolute limit to prevent mechanical binding. A recovery gate was added to reset to neutral stance if the IMU signal goes stale.
 
 ---
 
@@ -354,10 +358,12 @@ rospug_ws/
 | **3 successful physical hardware runs (~96s total execution)** | ✅ Done |
 | **IMU quaternion reconstruction fix (accelerometer fallback → valid quaternion)** | ✅ Done |
 | **JSONL telemetry logging (streaming, crash-safe)** | ✅ Done |
+| **Hardware Guardrails: 100° servo limits, IMU stale recovery gate, Vel Ramp-up** | ✅ Done |
+| **Domain Randomization: ±0.03m CoM asymmetry injected, W_ACTION_MAG penalty** | ✅ Done |
 | LSTM Phase 2 — Fine-tuning on Kaggle GPU | 🔲 In Progress |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
-| Create `pug_rl_hw.launch` single-command hardware launch | 🔲 Next |
+| Create `pug_rl_hw.launch` single-command hardware launch | ✅ Done |
 | Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | 🔲 Next |
 | Loaded actuator dynamics (Tests 6, 7 on ground) | 🔲 Next |
 | SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |

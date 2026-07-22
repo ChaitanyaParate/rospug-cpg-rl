@@ -440,6 +440,10 @@ def main():
                         help="Proportional gain for IMU-based pitch stabilization (modulates calf extension)")
     parser.add_argument("--k-roll", type=float, default=None,
                         help="Proportional gain for IMU-based roll stabilization (modulates hip splay)")
+    parser.add_argument("--com-offset-x", type=float, default=0.0,
+                        help="Shift the base torso Center of Mass in X direction (meters) to test asymmetry")
+    parser.add_argument("--com-offset-y", type=float, default=0.0,
+                        help="Shift the base torso Center of Mass in Y direction (meters) to test asymmetry")
     args = parser.parse_args()
 
     # Auto-detect headless: no DISPLAY env var means no X11 available
@@ -449,6 +453,13 @@ def main():
 
     print(f"Loading: {MODEL_PATH}")
     model = mujoco.MjModel.from_xml_path(MODEL_PATH)
+    
+    if args.com_offset_x != 0.0 or args.com_offset_y != 0.0:
+        if model.nbody > 1:
+            model.body_ipos[1, 0] += args.com_offset_x
+            model.body_ipos[1, 1] += args.com_offset_y
+            print(f"  [Sim] Applied CoM offset: X={args.com_offset_x:.3f}m, Y={args.com_offset_y:.3f}m")
+
     data = mujoco.MjData(model)
 
     # Physics are now correctly defined in the XML (source of truth)
