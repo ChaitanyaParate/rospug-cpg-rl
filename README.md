@@ -359,8 +359,10 @@ rospug_ws/
 | **IMU quaternion reconstruction fix (accelerometer fallback → valid quaternion)** | ✅ Done |
 | **JSONL telemetry logging (streaming, crash-safe)** | ✅ Done |
 | **Hardware Guardrails: 100° servo limits, IMU stale recovery gate, Vel Ramp-up** | ✅ Done |
-| **Domain Randomization: ±0.03m CoM asymmetry injected, W_ACTION_MAG penalty** | ✅ Done |
-| LSTM Phase 2 — Fine-tuning on Kaggle GPU | 🔲 In Progress |
+| **Domain Randomization: ±0.015m CoM asymmetry injected, W_ACTION_MAG penalty** | ✅ Done |
+| **Suicide Collapse Fix: W_TERMINATE penalty increased to -100.0** | ✅ Done |
+| **Checkpoint Bug Fix: SaveVecNormalizeCallback added to train_lstm.py** | ✅ Done |
+| **LSTM Phase 2, 3, & 4 — Symmetry recovery and fine-tuning on Kaggle** | ✅ Done |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
 | Create `pug_rl_hw.launch` single-command hardware launch | ✅ Done |
