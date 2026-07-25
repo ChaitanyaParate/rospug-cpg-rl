@@ -18,6 +18,7 @@ import argparse
 import os
 import sys
 import time
+from typing import Callable
 
 import numpy as np
 from stable_baselines3 import PPO
@@ -49,6 +50,16 @@ ENT_COEF        = 0.01       # small entropy bonus to encourage exploration
 LR              = 3e-4
 # GAIT_BETA is no longer needed because PugEnv automatically instantiates both Trot and Walk CPGs
 SEED            = 42
+
+def linear_schedule(initial_value: float) -> Callable[[float], float]:
+    """
+    Linear learning rate schedule.
+    :param initial_value: Initial learning rate.
+    :return: schedule that computes current learning rate depending on remaining progress
+    """
+    def func(progress_remaining: float) -> float:
+        return progress_remaining * initial_value
+    return func
 
 # Hardware reference: pug_rl/HW_CHARACTERISATION_README.md
 # Key limits informing these defaults:
@@ -242,7 +253,7 @@ def main():
             env=train_env,
             device="cuda",
             tensorboard_log=os.path.join("pug_rl", "runs"),
-            custom_objects={"learning_rate": args.lr}
+            custom_objects={"learning_rate": linear_schedule(args.lr)}
         )
         model.set_env(train_env)
     else:
@@ -256,7 +267,7 @@ def main():
             gae_lambda=GAE_LAMBDA,
             clip_range=CLIP_RANGE,
             ent_coef=ENT_COEF,
-            learning_rate=args.lr,
+            learning_rate=linear_schedule(args.lr),
             verbose=1,
             seed=args.seed,
             device="cuda",

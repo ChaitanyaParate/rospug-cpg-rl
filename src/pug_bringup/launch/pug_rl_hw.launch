@@ -4,11 +4,16 @@
   <!-- Starts ONLY the drivers needed for RL inference (no camera, no lidar) -->
   <!-- Usage: roslaunch pug_bringup pug_rl_hw.launch model_path:=/path/to/best_model.zip -->
 
-  <arg name="model_path"   default="/home/hiwonder/pug/src/pug_bringup/scripts/best_model.zip"/>
-  <arg name="vecnorm_path" default="/home/hiwonder/pug/src/pug_bringup/scripts/obs_stats.npz"/>
-  <arg name="ctrl_hz"      default="50"/>
-  <arg name="cmd_vx"       default="0.3"/>
-  <arg name="recurrent"    default="true"/>
+  <arg name="model_path"    default="/home/hiwonder/pug/src/pug_bringup/scripts/best_model.zip"/>
+  <arg name="vecnorm_path"  default="/home/hiwonder/pug/src/pug_bringup/scripts/obs_stats.npz"/>
+  <arg name="ctrl_hz"       default="50"/>
+  <!-- Reduced from 0.3 → 0.15 m/s: gives policy more stability margin
+       while it re-learns symmetric gait under new domain randomization. -->
+  <arg name="cmd_vx"        default="0.15"/>
+  <arg name="recurrent"     default="true"/>
+  <!-- Alpha EMA smoothing coefficient (0=instant switch, 1=never changes).
+       0.85 gives ~3-step (~0.06s) gait transition time constant at 50 Hz. -->
+  <arg name="alpha_ema_tau" default="0.85"/>
 
   <!-- 1. Hardware controller: servos + IMU only (no camera/lidar) -->
   <include file="$(find ros_robot_controller)/launch/ros_robot_controller_node.launch">
@@ -36,11 +41,12 @@
   <!-- 3. RL inference node -->
   <node name="pug_rl" pkg="pug_bringup" type="pug_rl_node.py"
         output="screen" launch-prefix="$(env HOME)/rl_venv/bin/python">
-    <param name="model_path"   value="$(arg model_path)"/>
-    <param name="vecnorm_path" value="$(arg vecnorm_path)"/>
-    <param name="ctrl_hz"      value="$(arg ctrl_hz)"/>
-    <param name="cmd_vx"       value="$(arg cmd_vx)"/>
-    <param name="recurrent"    value="$(arg recurrent)"/>
-    <param name="sim"          value="false"/>
+    <param name="model_path"    value="$(arg model_path)"/>
+    <param name="vecnorm_path"  value="$(arg vecnorm_path)"/>
+    <param name="ctrl_hz"       value="$(arg ctrl_hz)"/>
+    <param name="cmd_vx"        value="$(arg cmd_vx)"/>
+    <param name="recurrent"     value="$(arg recurrent)"/>
+    <param name="alpha_ema_tau" value="$(arg alpha_ema_tau)"/>
+    <param name="sim"           value="false"/>
   </node>
 </launch>

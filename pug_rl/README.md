@@ -495,7 +495,8 @@ Do **not** use `--no-norm` when resuming a pre-trained policy, as this strips th
 | Run | Steps | Best Eval Reward | Architecture | N_STEPS | BATCH | Key Changes |
 |---|---|---|---|---|---|---|
 | `lstm_phase1_foundation` | ~500k | ~1,080 | LSTM(512)→FC(256)→FC(128) | 512 | 256 | Fresh training from scratch; **deployed on physical hardware** |
-| `lstm_phase2` *(in progress)* | +2.5M | — | same | 512 | 256 | Resumed on Kaggle T4 GPU from phase 1 best_model |
+| `lstm_phase2` to `5` | +2.5M | — | same | 512 | 256 | Resumed on Kaggle T4 GPU from phase 1 best_model |
+| `lstm_phase6_foundation` | +448k | ~212 | same | 512 | 256 | Resolving asymmetrical limp via penalty fixes; currently in early survival phase (~240 steps eval). |
 
 > **LSTM current best (deployed):** `runs/lstm_phase1_foundation/best_model.zip`  
 > Deployed on Jetson Nano. 3 hardware runs completed. Symmetric leg motion confirmed. IMU orientation fix applied — next run will have live roll/pitch feedback.
@@ -521,8 +522,11 @@ Do **not** use `--no-norm` when resuming a pre-trained policy, as this strips th
 - **Hardware Binding:** Policy attempted huge swings (e.g., 2.0 rad). **Fixed** via hard 100-degree (416.6 PWM) safety clamps in `pug_rl_node.py`.
 - **Asymmetrical Limp:** The policy memorized a one-sided gait. **Fixed** in `pug_env.py` by penalizing raw action magnitude (`W_ACTION_MAG = -0.05`) and applying a `±0.015m` Center of Mass perturbation. (Initial attempts at `±0.03m` caused a "suicide" local minimum where the agent chose to instantly fall over rather than accumulate action penalties. This was cured by increasing `W_TERMINATE` to `-100.0`).
 
+- **Fake Joint Data (Sim-to-Real Gap):** The original node echoed raw RL commands as observations because the PWM servos lack hardware encoders. This caused the policy to assume infinitely fast servos. **Fixed** in `pug_rl_node.py` by implementing a First-Order Actuator Dynamics Model (Low-Pass Filter, tau=0.04s) to simulate the physical phase lag and mechanical inertia of the servos.
+
 > **Bug Fix Note:** We also added a custom `SaveVecNormalizeCallback` to `train_lstm.py` so that `vecnormalize.pkl` is saved simultaneously with `best_model.zip`, fixing an issue where resumed runs couldn't properly restore observation statistics if interrupted early.
 
+> **Feature Note:** A linear learning rate decay schedule was added to both `train_ppo.py` and `train_lstm.py`. This schedule decays the learning rate to 0 over the course of the training run, which improves policy convergence and stability in the late stages of training.
 ---
 
 ## Forward Velocity: Bottleneck Resolved ✅

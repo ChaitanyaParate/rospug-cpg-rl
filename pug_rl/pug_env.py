@@ -62,7 +62,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from visualize_gaits import (
     CPGController, IDX,
     HIP_SIGN, THIGH_SIGN, CALF_SIGN,
-    HIP_AMP, THIGH_AMP, CALF_AMP,
+    HIP_AMP, THIGH_AMP, CALF_AMP, FRONT_THIGH_OFFSET,
     FALL_HEIGHT, FALL_PITCH, FALL_ROLL,
     GAITS,
 )
@@ -121,7 +121,7 @@ W_CALF_TORQUE = -0.18   # L2 on UNSATURATED calf demand kp*(ctrl-qpos); strong p
                          # Calibration: median calf demand 0.83 Nm, 4 legs → 2.76 Nm²
                          # cost ~0.5/step vs velocity reward ~0.3/step at 0.12 m/s
 W_ACTION_RATE = -0.05
-W_ACTION_MAG  = -0.05   # Softer initial L2 penalty on raw action magnitude to prevent limping
+W_ACTION_MAG  = -0.15   # Softer initial L2 penalty on raw action magnitude to prevent limping
 W_FOOT_SLIP   = -0.05
 W_TERMINATE   = -100.0
 
@@ -474,7 +474,8 @@ class PugEnv(gym.Env):
                 hip_base =  K_ROLL * roll
 
             ctrl[i_hip]   = hs * (curr_hip_amp * theta[i_hip]) + hip_base
-            ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh])
+            thigh_offset  = FRONT_THIGH_OFFSET if leg in ('lf', 'rf') else 0.0
+            ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh] + thigh_offset)
             ctrl[i_calf]  = cs * max(0.0, CALF_AMP * theta[i_calf] - calf_offset)
 
         return ctrl
@@ -822,4 +823,4 @@ if __name__ == "__main__":
     print("  Sanity check PASSED.")
     env.close()
 
-# v10
+# v11

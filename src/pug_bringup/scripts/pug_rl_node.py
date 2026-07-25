@@ -104,8 +104,8 @@ sys.path.insert(0, os.path.abspath(_WS))
 from visualize_gaits import (
     CPGController, IDX,
     HIP_SIGN, THIGH_SIGN, CALF_SIGN,
-    HIP_AMP, THIGH_AMP, CALF_AMP,
-    GAITS,
+    HIP_AMP, THIGH_AMP, CALF_AMP, FRONT_THIGH_OFFSET,
+    FALL_HEIGHT, FALL_PITCH, FALL_ROLL,
 )
 
 # ── SB3 (loaded after path setup) ────────────────────────────────────────────
@@ -132,8 +132,11 @@ HW_CALF_OFFSET_FRONT  = 0.00
 HW_CALF_OFFSET_BACK   = 0.00
 
 # Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
-# τ=2s means velocity decays to 1/e in 2 seconds when no acceleration input
-VEL_DECAY_TAU     = 2.0
+# τ=1s (reduced from 2s) flushes gravity-leak drift faster during tilt events
+VEL_DECAY_TAU     = 1.0
+# Hard clip on velocity estimate — gravity leak at 22° pitch injects 3.7 m/s²
+# into the horizontal channel; without this cap vel_est reaches >1 m/s at 0.15 cmd.
+VEL_EST_CLIP      = 1.5   # m/s absolute max per axis
 
 # SYNLOCO-VE constants (must match train_ve.py / collect_ve_data.py)
 VE_HIST_LEN  = 50     # 50-step history window
@@ -216,14 +219,17 @@ class PugRLNode:
         self.sim          = rospy.get_param('~sim', False)
         log_dir           = rospy.get_param('~log_dir', os.path.expanduser('~/pug_rl_logs'))
         self._dt          = 1.0 / ctrl_hz
-
+        self._actuator_tau= float(rospy.get_param('~actuator_tau', 0.04)) # 40ms servo latency
         # ── Recovery Gate parameters ───────────────────────────────────────────
-        # Thresholds to ENTER recovery (robot is clearly falling)
-        self._recover_pitch_thresh = float(rospy.get_param('~recovery_pitch_thresh', 20.0))  # deg
-        self._recover_roll_thresh  = float(rospy.get_param('~recovery_roll_thresh',  15.0))  # deg
+        # Thresholds to ENTER recovery — lowered from 20°/15° to catch falls earlier
+        # (Phase 5 log shows pitch reaching -22° before any trigger fired at 20°)
+        self._recover_pitch_thresh = float(rospy.get_param('~recovery_pitch_thresh', 15.0))  # deg
+        self._recover_roll_thresh  = float(rospy.get_param('~recovery_roll_thresh',  12.0))  # deg
+        # Gyro-rate trigger: catches angular runaway BEFORE tilt becomes extreme
+        self._recover_gyro_thresh  = float(rospy.get_param('~recovery_gyro_thresh',   2.0))  # rad/s
         # Thresholds to EXIT recovery (robot has stabilised enough for RL)
-        self._resume_pitch_thresh  = float(rospy.get_param('~resume_pitch_thresh',  15.0))   # deg
-        self._resume_roll_thresh   = float(rospy.get_param('~resume_roll_thresh',   12.0))   # deg
+        self._resume_pitch_thresh  = float(rospy.get_param('~resume_pitch_thresh',  10.0))   # deg
+        self._resume_roll_thresh   = float(rospy.get_param('~resume_roll_thresh',    8.0))   # deg
         self._resume_hold_secs     = float(rospy.get_param('~resume_hold_secs',      0.3))   # seconds stable before resume
 
         # Recovery gate runtime state
@@ -265,6 +271,13 @@ class PugRLNode:
         self._imu_stamp  = 0.0   # ROS time of last IMU message
         self._js_stamp   = 0.0   # ROS time of last JointState message
 
+        # ── Alpha EMA (prevents gait mode thrashing at 50 Hz) ─────────────────
+        # Without smoothing, alpha can swing -1→+1 every step, switching CPG
+        # gaits at the full control frequency which causes chaotic leg movement.
+        # EMA coefficient: 0.85 gives ~3 step time constant (0.06s at 50 Hz).
+        self._alpha_ema     = 0.5   # initialised to mid-blend
+        self._alpha_ema_tau = float(rospy.get_param('~alpha_ema_tau', 0.85))
+
         # ── VE history buffer ──────────────────────────────────────────────────
         # Sliding window of 50 proprioceptive frames; filled as steps arrive.
         # Until full, we fall back to IMU integration for velocity.
@@ -291,6 +304,25 @@ class PugRLNode:
         else:
             self._model = PPO.load(self.model_path, device='cpu', custom_objects=custom_objects)
         rospy.loginfo(f"[pug_rl] Policy params: {sum(p.numel() for p in self._model.policy.parameters()):,}")
+
+        # ── Warm-up dummy inference (pre-compiles CUDA/TorchScript JIT kernels) ──
+        # Without this, Step 1 incurs a 150-170ms JIT compilation spike, causing
+        # the robot to fall before the policy has even produced a valid action.
+        rospy.loginfo("[pug_rl] Running warm-up inference pass (JIT compile) ...")
+        _dummy_obs = np.zeros((1, 65), dtype=np.float32)
+        _dummy_ep  = np.array([True])
+        _dummy_states = None
+        for _ in range(3):  # a few passes to fully warm the LSTM hidden state path
+            if self.recurrent:
+                _, _dummy_states = self._model.predict(
+                    _dummy_obs[0], state=_dummy_states,
+                    episode_start=_dummy_ep, deterministic=True
+                )
+                _dummy_ep = np.array([False])
+            else:
+                self._model.predict(_dummy_obs[0], deterministic=True)
+        del _dummy_obs, _dummy_ep, _dummy_states
+        rospy.loginfo("[pug_rl] Warm-up done — Step 1 latency will be normal")
 
         # ── Load SYNLOCO-VE TorchScript velocity estimator ────────────────────
         import torch
@@ -355,7 +387,11 @@ class PugRLNode:
         else:
             # Use the filtered IMU topic from imu_complementary_filter
             rospy.Subscriber('/imu/data', Imu, self._cb_imu, queue_size=1)
-            self._js_recv = True  # We don't wait for joint states on real hardware
+            # ── Hardware joint state feedback ──────────────────────────────────
+            # Bug Fix (Finding 1): PWM servos do not have hardware encoders.
+            # We cannot subscribe to a joint_states topic. We will simulate
+            # the actuator dynamics in software (low-pass filter) instead.
+            self._js_recv = True  # Proceed immediately, joint data is simulated
 
         # ── Recovery Gate: no separate publisher needed ────────────────────────
         # Recovery commands joints DIRECTLY via self._hw_pub (same path as RL).
@@ -530,7 +566,8 @@ class PugRLNode:
                 hip_base += K_ROLL * roll
 
             ctrl[i_hip]   = hs * (curr_hip_amp * theta[i_hip]) + hip_base
-            ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh])
+            thigh_offset  = FRONT_THIGH_OFFSET if leg in ('lf', 'rf') else 0.0
+            ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh] + thigh_offset)
             ctrl[i_calf]  = cs * max(0.0, CALF_AMP * theta[i_calf] - calf_offset)
 
         return ctrl
@@ -617,6 +654,11 @@ class PugRLNode:
         self._lin_vel[2] += az * self._dt
         decay = math.exp(-self._dt / VEL_DECAY_TAU)
         self._lin_vel *= decay
+        # Bug Fix (Finding 4): Hard clip velocity estimate.
+        # At 22° pitch, gravity leak injects 3.7 m/s² into horizontal channel,
+        # driving vel_est to >1 m/s while cmd_vx=0.15. Clip prevents the policy
+        # from seeing a vel_est 7× larger than its commanded velocity.
+        np.clip(self._lin_vel, -VEL_EST_CLIP, VEL_EST_CLIP, out=self._lin_vel)
 
     # ── Observation builder ───────────────────────────────────────────────────
 
@@ -702,9 +744,16 @@ class PugRLNode:
             msg.joint_angle = self._action_to_pwm(ctrl)
             msg.duration = self._dt
             self._hw_pub.publish(msg)
-            # Open-loop tracking: assume servos immediately reached commanded pos
-            self._joint_pos[:] = ctrl
-            self._joint_vel[:] = 0.0
+            
+            # ── Actuator Dynamics Model (Software Encoders) ──
+            # Bug Fix (Finding 1): PWM servos have no encoders. If we echo `ctrl` 
+            # instantly, the policy assumes it has infinitely fast magical servos.
+            # We apply a First-Order Low-Pass Filter to simulate the 20-30ms phase 
+            # lag and mechanical inertia of the real servos.
+            alpha = self._dt / (self._actuator_tau + self._dt)
+            new_pos = (1.0 - alpha) * self._joint_pos + alpha * ctrl
+            self._joint_vel[:] = (new_pos - self._joint_pos) / self._dt
+            self._joint_pos[:] = new_pos
 
     # ── Recovery Policy Gate ──────────────────────────────────────────────────────
 
@@ -728,8 +777,13 @@ class PugRLNode:
         imu_stale = (self._imu_stamp > 0.0 and imu_age > IMU_STALE_SECS)
 
         # ── Enter recovery ─────────────────────────────────────────────────────
+        # Bug Fix (Finding 3): Added gyro-rate trigger to catch angular runaway
+        # BEFORE tilt becomes extreme. Phase 5 log showed gyro_z > 1 rad/s
+        # immediately before each recovery-worthy tilt event.
+        gyro_mag = math.sqrt(sum(v**2 for v in self._ang_vel))
         is_unsafe = (abs(pitch_deg) > self._recover_pitch_thresh or
-                     abs(roll_deg)  > self._recover_roll_thresh)
+                     abs(roll_deg)  > self._recover_roll_thresh   or
+                     gyro_mag       > self._recover_gyro_thresh)
 
         if (is_unsafe or imu_stale) and not self._recovery_active:
             self._pre_recovery_joints   = self._joint_pos.copy()
@@ -794,6 +848,7 @@ class PugRLNode:
         rate  = rospy.Rate(CTRL_HZ)
         step  = 0
         t_run = time.time()
+        t_last_step = time.time()   # for step-gap stall detection
 
         lstm_states   = None
         episode_start = np.array([True])
@@ -802,8 +857,24 @@ class PugRLNode:
         accel_limit = 0.15
         max_delta   = accel_limit * self._dt
 
+        # Joint staleness tracking (Finding 1)
+        _js_stale_warn_step = 0   # last step we emitted a stale-JS warning
+
         while not rospy.is_shutdown():
             t0 = time.time()
+            # Bug Fix (Finding 2): measure gap between consecutive steps
+            step_gap_ms = (t0 - t_last_step) * 1000.0
+            t_last_step = t0
+            if step > 0 and step_gap_ms > 2.0 * DT_CTRL * 1000.0:
+                rospy.logwarn_throttle(
+                    1.0,
+                    f"[pug_rl] ⚠ LOOP STALL {step_gap_ms:.0f}ms at step {step}  "
+                    f"roll={math.degrees(self._rpy[0]):+.1f}°  "
+                    f"pitch={math.degrees(self._rpy[1]):+.1f}°  "
+                    f"gyro_mag={math.sqrt(sum(v**2 for v in self._ang_vel)):.2f} rad/s"
+                )
+            else:
+                step_gap_ms = 0.0  # only log actual stalls in telemetry
 
             # ── Recovery Gate — check BEFORE policy inference ──────────────────────
             # Enabled only on hardware (sim has no real falling risk)
@@ -878,7 +949,13 @@ class PugRLNode:
             # Apply policy deltas on top of CPG
             delta_thigh_new = action[:4] * THIGH_DELTA_SCALE
             delta_hip_new   = action[4:8] * HIP_DELTA_SCALE
-            alpha_new       = (action[8] + 1.0) / 2.0
+            alpha_raw       = (action[8] + 1.0) / 2.0
+
+            # Alpha EMA low-pass filter — prevents gait-mode thrashing.
+            # Raw alpha can flip sign every step; EMA smooths this into a
+            # gradual gait transition over ~3 steps (~0.06s at 50 Hz).
+            self._alpha_ema = self._alpha_ema_tau * self._alpha_ema + (1.0 - self._alpha_ema_tau) * alpha_raw
+            alpha_new = self._alpha_ema
 
             ctrl_trot_p = self._cpg_to_joints(theta_trot, delta_thigh_new, delta_hip_new, gait_id=1)
             ctrl_walk_p = self._cpg_to_joints(theta_walk, delta_thigh_new, delta_hip_new, gait_id=3)
@@ -889,6 +966,9 @@ class PugRLNode:
 
             step += 1
             step_ms = (time.time() - t0) * 1000.0
+
+            # Bug Fix (Finding 5): compute action saturation fraction for telemetry
+            action_sat_frac = float(np.sum(np.abs(action) >= 0.99)) / len(action)
 
             # ── Telemetry JSON row ─────────────────────────────────────────────
             log_data = {
@@ -922,7 +1002,8 @@ class PugRLNode:
                 "action": {
                     "delta_thigh": [round(float(v), 4) for v in action[:4]],
                     "delta_hip": [round(float(v), 4) for v in action[4:8]],
-                    "alpha_raw": round(float(action[8]), 4)
+                    "alpha_raw": round(float(action[8]), 4),
+                    "saturation_frac": round(action_sat_frac, 3)
                 },
                 "cpg": {
                     "gait_alpha_blended": round(float(alpha_new), 4),
@@ -930,7 +1011,8 @@ class PugRLNode:
                 },
                 "latency_ms": {
                     "inference": round(inference_ms, 3),
-                    "step": round(step_ms, 3)
+                    "step": round(step_ms, 3),
+                    "step_gap": round(step_gap_ms, 3)
                 },
                 "recovery_mode": self._recovery_active,
                 "stamps": {

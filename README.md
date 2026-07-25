@@ -315,7 +315,7 @@ rospug_ws/
 > 1. The original runs showed `roll=0.0° pitch=0.0°`. The quaternion reconstruction fix has been applied. 
 > 2. The policy developed a severe asymmetrical limp. This was patched in Phase 9 by adding `W_ACTION_MAG` penalties and `±0.015m` Center-of-Mass domain randomization in MuJoCo to force symmetric gait learning. (An initial `±0.03m` shift proved too severe, causing a "suicide collapse" that was resolved by reducing the shift and bumping `W_TERMINATE` to `-100.0`).
 > 3. Hardware safe-limits were imposed: **100-degree (416.6 PWM)** absolute limit to prevent mechanical binding. A recovery gate was added to reset to neutral stance if the IMU signal goes stale.
-
+> 4. **Fake Joint Data (Sim-to-Real Gap):** The original node echoed raw RL commands as observations because the PWM servos lack hardware encoders. This caused the policy to assume infinitely fast servos. **Fixed** in `pug_rl_node.py` by implementing a First-Order Actuator Dynamics Model (Low-Pass Filter, tau=0.04s) to simulate the physical phase lag and mechanical inertia of the servos.
 ---
 
 ## Project Status
@@ -362,6 +362,7 @@ rospug_ws/
 | **Domain Randomization: ±0.015m CoM asymmetry injected, W_ACTION_MAG penalty** | ✅ Done |
 | **Suicide Collapse Fix: W_TERMINATE penalty increased to -100.0** | ✅ Done |
 | **Checkpoint Bug Fix: SaveVecNormalizeCallback added to train_lstm.py** | ✅ Done |
+| **Learning Rate Decay: Linear schedule added to train_ppo.py and train_lstm.py to improve late-stage convergence** | ✅ Done |
 | **LSTM Phase 2, 3, & 4 — Symmetry recovery and fine-tuning on Kaggle** | ✅ Done |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
@@ -397,7 +398,8 @@ rospug_ws/
 | Run | Steps | Best Eval Reward | Architecture | Key Changes |
 |---|---|---|---|---|
 | `lstm_phase1_foundation` | 500k | ~1,080 | LSTM(512)→FC(256)→FC(128) | Fresh training; interrupted, resumed on Kaggle GPU |
-| `lstm_phase2` *(in progress)* | +2.5M | — | same | Kaggle T4 GPU resume from phase 1 best_model |
+| `lstm_phase2` to `5` | +2.5M | — | same | Kaggle T4 GPU resume from phase 1 best_model |
+| `lstm_phase6_foundation` | +448k | ~212 | same | Resolving asymmetric limp via penalty fixes; currently in early survival phase (~240 steps eval). |
 
 > **LSTM current best (deployed on hardware):** `pug_rl/runs/lstm_phase1_foundation/best_model.zip`  
 > 3 hardware runs completed. Robot walks for ~24–39s. Symmetric leg motion confirmed. IMU orientation feedback being fixed.

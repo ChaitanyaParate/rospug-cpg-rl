@@ -42,6 +42,7 @@ CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
 HIP_AMP    = 0.00   # rad lateral hip CoM shift (disabled)
 THIGH_AMP  = 0.25   # rad fore-aft swing
 CALF_AMP   = 0.50   # rad raw sine amplitude
+FRONT_THIGH_OFFSET = 0.15  # rad forward shift for front legs to correct contact point
 
 # ── Gait definitions ──────────────────────────────────────────────────────────
 GAITS = [
@@ -411,8 +412,9 @@ class GaitVisualizer:
 
                 # Hip: lateral balance shift + roll stabilization
                 ctrl[i_hip]   = hs * (curr_hip_amp * theta[i_hip]) + hip_base
-                # Thigh: fore-aft swing
-                ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh])
+                # Thigh: fore-aft swing + nominal forward offset for front legs
+                thigh_offset = FRONT_THIGH_OFFSET if leg in ['lf', 'rf'] else 0.0
+                ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh] + thigh_offset)
                 # Calf: knee flexion (rectified with dynamically stabilized stance offset)
                 ctrl[i_calf]  = cs * max(0.0, CALF_AMP * theta[i_calf] - calf_offset)
 
