@@ -271,12 +271,12 @@ class PugEnvMJX(PipelineEnv):
             # FIX: Return None instead of data to avoid stacking 20 MJX Data objects (~5GB)
             return (data, t_x, t_y, w_x, w_y), None
 
-        (data, t_x, t_y, w_x, w_y), _ = jax.lax.scan(
-            physics_substep,
-            (state.pipeline_state, state.info["trot_x"], state.info["trot_y"], state.info["walk_x"], state.info["walk_y"]),
-            None,
-            length=SUBSTEPS
-        )
+        # FIX: Unroll the physics loop! jax.lax.scan creates dynamic loops that ruin execution speed
+        # without autotuning. A Python for-loop forces XLA to fuse the 4 physics substeps into one kernel!
+        curr_state = (state.pipeline_state, state.info["trot_x"], state.info["trot_y"], state.info["walk_x"], state.info["walk_y"])
+        for _ in range(SUBSTEPS):
+            curr_state, _ = physics_substep(curr_state, None)
+        (data, t_x, t_y, w_x, w_y) = curr_state
         
         # Update info
         state.info.update({
