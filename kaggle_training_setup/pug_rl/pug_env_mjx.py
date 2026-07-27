@@ -352,7 +352,7 @@ class PugEnvMJX(PipelineEnv):
         prev_action = info["prev_action"]
         cmd_vel = info["cmd_vel"]
         
-        lidar = data.sensordata[13:73]
+        lidar = jnp.full((60,), 13.4) # MOCK LiDAR to skip XLA raycast compile
         lidar_filtered = self._process_lidar(lidar, rng)
         
         t_y = info["trot_y"]
