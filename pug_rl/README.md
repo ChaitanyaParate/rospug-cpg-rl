@@ -262,7 +262,7 @@ python3 kaggle_training_setup/pug_rl/train_ppo_mjx.py --run-name mjx_fast --time
 
 ### Architecture
 
-![12-Oscillator Coupled Hopf CPG Network](12-Oscillator_Coupled_Hopf_CPG_Network.png)
+![Coupled Hopf CPG Equation](12-Oscillator_Coupled_Hopf_CPG_Network.png)
 
 Coupled Hopf oscillator concept adapted from Su et al. 2024 (*Drones 8, 323*).
 

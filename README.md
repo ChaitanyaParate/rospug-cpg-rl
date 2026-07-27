@@ -13,7 +13,7 @@ Two policy architectures are supported:
 
 ## Architecture
 
-![12-Oscillator Coupled Hopf CPG Network](pug_rl/12-Oscillator_Coupled_Hopf_CPG_Network.png)
+![Coupled Hopf CPG Equation](pug_rl/12-Oscillator_Coupled_Hopf_CPG_Network.png)
 
 Two separate Docker containers keep the RL training stack and the ROS deployment stack independent:
 
