@@ -13,7 +13,7 @@ Two policy architectures are supported:
 
 ## Architecture
 
-![12-Oscillator Coupled Hopf CPG Network](pug_rl/12-Oscillator%20Coupled%20Hopf%20CPG%20Network.png)
+![12-Oscillator Coupled Hopf CPG Network](pug_rl/12-Oscillator_Coupled_Hopf_CPG_Network.png)
 
 Two separate Docker containers keep the RL training stack and the ROS deployment stack independent:
 
@@ -64,6 +64,15 @@ python3 pug_rl/train_lstm.py \
     --timesteps 2500000 \
     --run-name lstm_phase2 \
     --lr 5e-5
+
+# ── Kaggle MJX Training (GPU Accelerated Physics) ───────────
+# For blazing fast hardware-accelerated training on Kaggle T4 GPUs:
+# 1. Use the files in `kaggle_training_setup/pug_rl/`
+# 2. Before training, strip the heavy warehouse LiDAR XML to fix XLA compile times
+python3 pug_rl/train_ppo_mjx.py \
+    --run-name mjx_ppo_fast \
+    --timesteps 10000000 \
+    --n-envs 64
 
 # ── Evaluate ────────────────────────────────────────────────
 # Evaluate MLP policy
@@ -364,12 +373,38 @@ rospug_ws/
 | **Checkpoint Bug Fix: SaveVecNormalizeCallback added to train_lstm.py** | ✅ Done |
 | **Learning Rate Decay: Linear schedule added to train_ppo.py and train_lstm.py to improve late-stage convergence** | ✅ Done |
 | **LSTM Phase 2, 3, & 4 — Symmetry recovery and fine-tuning on Kaggle** | ✅ Done |
+| **MJX Migration — ported `pug_env.py` to MuJoCo XLA for fast GPU rollouts** | ✅ Done |
+| **Kaggle T4 Optimisation — fixed JAX API breaks and slashed XLA compile times** | ✅ Done |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
 | Create `pug_rl_hw.launch` single-command hardware launch | ✅ Done |
 | Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | 🔲 Next |
 | Loaded actuator dynamics (Tests 6, 7 on ground) | 🔲 Next |
 | SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |
+
+---
+
+## Kaggle MJX Migration & XLA Compilation Fixes
+
+To achieve 10-million step training runs in a reasonable timeframe, the pipeline was migrated to **MuJoCo XLA (MJX)** (`kaggle_training_setup/pug_rl/`). This allows physics simulation and policy inference to run entirely on the GPU without CPU-GPU data transfers.
+
+Deploying this on Kaggle's free T4 GPUs revealed several major hurdles that required architectural changes:
+
+### 1. JAX/Brax API Incompatibilities
+Modern JAX versions (0.4.30+) deprecated several multi-device APIs that Brax relies on.
+- **The Issue:** `jax.device_put_replicated` was removed, and multi-GPU `pmap` calls were failing with shape squeezing errors.
+- **The Fix:** We monkey-patched `jax.device_put_replicated = jax.device_put` in `train_ppo_mjx.py` and forced single-GPU execution via `CUDA_VISIBLE_DEVICES=0`. This safely bypassed the broken Brax parallelisation logic.
+
+### 2. XLA Compilation OOM & Hangs
+On Kaggle, the XLA JIT compilation of the `pug_env_mjx.py` step function was hanging indefinitely (>40 minutes).
+- **The Issue:** XLA aggressively unrolls loops and branches. 60 LiDAR rays × 33 scene geoms (including warehouse obstacles) × 10 physics substeps × 64 vectorized environments generated an XLA graph with over **500,000 ray-box intersections** per step. Kaggle's 2-core CPU could not compile this graph.
+- **The Fix:** We took extreme measures to slash the compilation graph size for base locomotion training:
+  1. **Reduced `PHYS_HZ` to 200:** Dropped `SUBSTEPS` to 4, slashing the physics loop unrolling by 60%.
+  2. **Removed Reset Warmup:** Deleted the initial 20-step CPG `lax.scan` warmup from `reset()`. The robot now spawns in the air and drops, reducing `reset()` compile time by 100%.
+  3. **Stripped XML & Mocked LiDAR:** We used a python regex script to delete the warehouse obstacles and `<rangefinder>` tags from `pug_scene.xml` before loading, and mocked the `lidar = data.sensordata[13:73]` array with JAX constants. 
+  4. **Disabled XLA Autotuning:** `XLA_FLAGS="--xla_gpu_autotune_level=0"`.
+
+**Result:** Compilation time dropped from **infinity down to ~2 minutes**, enabling rapid 10M-step iterations on Kaggle. Once the base walking gait is stable, a sparse LiDAR setup (e.g. 12 rays) can be safely reintroduced for Phase 3 obstacle dodging.
 
 ---
 

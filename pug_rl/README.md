@@ -235,6 +235,14 @@ cd ~/pug/src/pug_bringup/scripts
 ls ~/pug_rl_logs/*.jsonl
 ```
 
+### Kaggle MJX Training (Fast GPU Physics)
+The standard `train_ppo.py` uses CPU-based MuJoCo, which bottlenecks at ~800 steps/s. For rapid 10-million step runs, use the MJX pipeline located in `kaggle_training_setup/pug_rl/`.
+```bash
+# Disable XLA autotuning and strip the XML of heavy LiDAR for rapid compilation
+# (See "Kaggle MJX Migration" section below for the required stripping script)
+python3 kaggle_training_setup/pug_rl/train_ppo_mjx.py --run-name mjx_fast --timesteps 10000000 --n-envs 64
+```
+
 > **Important:** `eval_policy.py` expects `--run <run_directory>` (the folder path, not the `.zip` file).
 > It automatically loads `best_model.zip` and `vecnormalize.pkl` from that directory.
 > Do **not** pass `best_model.zip` directly — you will get a `FileNotFoundError`.
@@ -254,7 +262,7 @@ ls ~/pug_rl_logs/*.jsonl
 
 ### Architecture
 
-![12-Oscillator Coupled Hopf CPG Network](12-Oscillator%20Coupled%20Hopf%20CPG%20Network.png)
+![12-Oscillator Coupled Hopf CPG Network](12-Oscillator_Coupled_Hopf_CPG_Network.png)
 
 Coupled Hopf oscillator concept adapted from Su et al. 2024 (*Drones 8, 323*).
 
@@ -649,6 +657,30 @@ If zero-shot transfer via Domain Randomization is insufficient, we will implemen
 **Root cause:** LSTM inference takes ~14 ms on the Jetson. With 10 ms budgeted per step at 100 Hz, the loop overruns every step, settling at ~49 Hz. The CPG phase advances at double speed relative to what the policy expects.
 
 **Fix planned:** Retrain `pug_env.py` and `train_lstm.py` with `CTRL_HZ=50`, `SUBSTEPS=20`, `MAX_STEPS=750`, `N_STEPS=256`.
+
+---
+
+## Kaggle MJX Migration & XLA Compilation Fixes
+
+To achieve 10-million step training runs in a reasonable timeframe, the pipeline was migrated to **MuJoCo XLA (MJX)** (`kaggle_training_setup/pug_rl/`). This allows physics simulation and policy inference to run entirely on the GPU.
+
+Deploying this on Kaggle's free T4 GPUs revealed several major hurdles that required architectural changes:
+
+### 1. JAX/Brax API Incompatibilities
+Modern JAX versions (0.4.30+) deprecated several multi-device APIs that Brax relies on.
+- **The Issue:** `jax.device_put_replicated` was removed, and multi-GPU `pmap` calls were failing with shape squeezing errors.
+- **The Fix:** We monkey-patched `jax.device_put_replicated = jax.device_put` in `train_ppo_mjx.py` and forced single-GPU execution via `CUDA_VISIBLE_DEVICES=0`. This safely bypassed the broken Brax parallelisation logic.
+
+### 2. XLA Compilation OOM & Hangs
+On Kaggle, the XLA JIT compilation of the `pug_env_mjx.py` step function was hanging indefinitely (>40 minutes).
+- **The Issue:** XLA aggressively unrolls loops and branches. 60 LiDAR rays × 33 scene geoms (including warehouse obstacles) × 10 physics substeps × 64 vectorized environments generated an XLA graph with over **500,000 ray-box intersections** per step. Kaggle's 2-core CPU could not compile this graph.
+- **The Fix:** We took extreme measures to slash the compilation graph size for base locomotion training:
+  1. **Reduced `PHYS_HZ` to 200:** Dropped `SUBSTEPS` to 4, slashing the physics loop unrolling by 60%.
+  2. **Removed Reset Warmup:** Deleted the initial 20-step CPG `lax.scan` warmup from `reset()`. The robot now spawns in the air and drops, reducing `reset()` compile time by 100%.
+  3. **Stripped XML & Mocked LiDAR:** We used a python regex script to delete the warehouse obstacles and `<rangefinder>` tags from `pug_scene.xml` before loading, and mocked the `lidar = data.sensordata[13:73]` array with JAX constants. 
+  4. **Disabled XLA Autotuning:** `XLA_FLAGS="--xla_gpu_autotune_level=0"`.
+
+**Result:** Compilation time dropped from **infinity down to ~2 minutes**, enabling rapid 10M-step iterations on Kaggle. Once the base walking gait is stable, a sparse LiDAR setup (e.g. 12 rays) can be safely reintroduced for Phase 3 obstacle dodging.
 
 ---
 
