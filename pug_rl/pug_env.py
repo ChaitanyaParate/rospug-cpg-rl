@@ -123,7 +123,7 @@ W_CALF_TORQUE = -0.18   # L2 on UNSATURATED calf demand kp*(ctrl-qpos); strong p
 W_ACTION_RATE = -0.05
 W_ACTION_MAG  = -0.15   # Softer initial L2 penalty on raw action magnitude to prevent limping
 W_FOOT_SLIP   = -0.05
-W_TERMINATE   = -100.0
+W_TERMINATE   = -50.0
 
 # Calf actuator indices (verified: act[2,5,8,11] → lf/lb/rf/rb_calf_act)
 # Must match pug_scene.xml actuator order. Confirmed by mj_id2name mapping in
@@ -272,6 +272,9 @@ class PugEnv(gym.Env):
         ]
 
         # ── Episode state ─────────────────────────────────────────────────────
+        # NOTE: Software LPF (sw_joint_pos/vel) removed — servo lag is now
+        # simulated natively by MuJoCo via timeconst="0.029" on all actuators
+        # in pug_scene.xml (mjDYN_FILTEREXACT, tau = 1/(2*pi*5.5 Hz) = 0.029 s).
         self._step_count    = 0
         self._prev_action   = np.zeros(9)    # 9-dim (8 deltas + 1 mixing weight)
         self._cmd_vel       = np.zeros(3)    # (vx, vy, yaw_rate)
@@ -455,8 +458,20 @@ class PugEnv(gym.Env):
             curr_thigh_amp = THIGH_AMP + delta_thigh[i]   # RL modulates amplitude
             curr_hip_amp   = delta_hip[i]                  # HIP_AMP=0; RL provides it
 
-            # Base offsets computed dynamically from forward velocity (Robilliard 2007)
-            dynamic_duty_factor = max(0.40, min(0.75, 0.75 - 0.5 * abs(self._cmd_vel[0])))
+            # Base offsets computed dynamically from forward velocity.
+            # Duty factor (β = stance fraction) decays with speed, following the
+            # inverse relationship observed in biological quadrupeds (Robilliard 2007).
+            # Equations are HEURISTIC approximations — NOT exact regression coefficients.
+            # Gait-specific: Trot is a running gait (β ≤ 0.5); Walk is static (β > 0.5).
+            # Both formulas are bounded to prevent physically impossible values.
+            #   CMD_VX_RANGE = (−0.1, 0.40) m/s, so both formulas span their full range.
+            v = abs(self._cmd_vel[0])
+            if gait_id == 1:  # Trot — running gait, lower duty factor
+                # β at v=0 → 0.50; β at v=0.40 → 0.40 (hits lower bound exactly)
+                dynamic_duty_factor = max(0.40, min(0.50, 0.50 - 0.25 * v))
+            else:             # Walk (gait_id=3) — static gait, higher duty factor
+                # β at v=0 → 0.75; β at v=0.40 → 0.60 (hits lower bound exactly)
+                dynamic_duty_factor = max(0.60, min(0.75, 0.75 - 0.375 * v))
             base_calf_offset = CALF_AMP * math.sin(math.pi * (dynamic_duty_factor - 0.5))
 
             # ── IMU pitch: front legs extend, rear legs retract when nose-down ─

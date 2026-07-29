@@ -120,7 +120,7 @@
 - [x] **IMU site**: `imu_site` with accelerometer, gyro, and quaternion sensors
 - [x] **LiDAR**: 60 rangefinders (12 sectors × 5 sub-rays), min-pooled to 12 sector readings
 - [x] **Warehouse obstacles**: perimeter walls + internal baffles (used in Phase 3+ training)
-- [x] **Hardware characterisation**: 17-test suite complete; `hw_characterisation.json` is the ground-truth DR calibration source
+- [/] **Hardware characterisation**: 15/17 tests complete; `hw_characterisation.json` is the ground-truth DR calibration source. Tests 6 and 7 (loaded bandwidth + step response) are **PENDING** and must be re-run with robot bearing weight before these actuator constants are used for physics model tuning.
 - [ ] **Loaded actuator re-runs**: Tests 6, 7 need repeating with robot on ground (highest priority before final DR config)
 
 ### Joint Layout
@@ -598,7 +598,7 @@ docker compose run --rm -w /root/pug_ws rospug_train \
 - Connect to physical robot via WiFi (`HW*`, pw: `hiwonder`)
 - Servo conversion is handled by `_action_to_pwm()` in `pug_rl_node.py`: radians → PWM using `RAD_TO_PWM = 1000/4.1888` with per-joint mechanical offsets (±45° on thighs, sign flips on calf/hip)
 - Hardware mode is activated with `_sim:=false` (default). Gazebo mode uses `_sim:=true`.
-- `vecnormalize.pkl` not yet validated on hardware — running without obs normalisation currently
+- **[CRITICAL] Observation Normalisation Required**: The policy was trained with VecNormalize (running mean/variance, `clip_obs=10.0`, `epsilon=1e-8`). Deploying without these stats causes immediate policy collapse, as the LSTM receives raw un-normalized observations that are completely out of distribution. **You MUST copy `obs_stats.npz` to the Jetson and pass it to the node** via `--obs-stats obs_stats.npz`. `SaveVecNormalizeCallback` in `train_lstm.py` exports this file (containing `mean`, `var`, `clip_obs`, `epsilon`) alongside `best_model.zip` on every new best checkpoint. Verify before each hardware run by printing the loaded mean/var on startup and confirming it broadly matches the scale of a sim observation log.
 
 ### Physical Tuning Offsets
 
@@ -611,10 +611,12 @@ HW_CALF_OFFSET_BACK   = 0.00
 ```
 
 ### Pending Sim-to-Real Improvements
-1. **Retrain at 50 Hz** — Jetson achieves ~49 Hz; policy trained at 100 Hz causes CPG timing mismatch
-2. **Orientation noise DR** — add ±3–5° RPY noise to `obs[0:3]` in `pug_env.py`; raw IMU orientation is noisy
-3. **Single launch file** — `pug_rl_hw.launch` to bring up drivers + RL node in one command
-4. **VE validation** — run SYNLOCO-VE on hardware, compare against wheel odometry baseline
+1. **[TOP PRIORITY] Torque overload sweep** — Current `W_TORQUE = -2e-4` may still permit stall-torque exploitation near the physical 2.9 N·m limit. A coefficient sweep (e.g., `-1e-3`, `-5e-4`, `-2e-4`) with a short retrain needed to find the lowest value that prevents overloading without inducing limp.
+2. **Loaded actuator re-runs** — Tests 6 and 7 with the robot bearing weight. All current actuator DR parameters are based on *unloaded* measurements; loaded bandwidth will be lower and tau higher.
+3. **Retrain at 50 Hz** — Jetson achieves ~49 Hz; policy trained at 100 Hz causes CPG timing mismatch
+4. **Orientation noise DR** — add ±3–5° RPY noise to `obs[0:3]` in `pug_env.py`; raw IMU orientation is noisy
+5. **Single launch file** — `pug_rl_hw.launch` to bring up drivers + RL node in one command
+6. **VE validation** — run SYNLOCO-VE on hardware, compare against wheel odometry baseline
 
 ### Future Work: SLowRL (Safe Low-Rank Adaptation)
 If zero-shot transfer via Domain Randomization is insufficient, we will implement the **SLowRL** architecture for on-hardware fine-tuning:

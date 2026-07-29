@@ -221,8 +221,13 @@
   </worldbody>
 
   <actuator>
-    <position name="lf_joint_act"  joint="lf_joint"  kp="25.0" ctrlrange="-0.60 0.60" forcerange="-2.9 2.9"/>
-    <position name="lf_thigh_act"  joint="lf_thigh"  kp="25.0" ctrlrange="-1.20 1.20" forcerange="-2.9 2.9"/>
+    <!-- timeconst="0.029" on all actuators: derived from Bode -3dB bandwidth = 5.5 Hz (unloaded, Test 6).
+         tau = 1 / (2*pi*5.5) = 0.029 s. MuJoCo compiles this as mjDYN_FILTEREXACT (dyntype=3),
+         a mathematically exact filter update (not Euler). The step-response 221ms value is
+         slew-rate saturated and NOT valid for this linear parameter — Bode is authoritative.
+         NOTE: loaded bandwidth will be lower; update tau after Tests 6+7 loaded re-runs. -->
+    <position name="lf_joint_act"  joint="lf_joint"  kp="25.0" timeconst="0.029" ctrlrange="-0.60 0.60" forcerange="-2.9 2.9"/>
+    <position name="lf_thigh_act"  joint="lf_thigh"  kp="25.0" timeconst="0.029" ctrlrange="-1.20 1.20" forcerange="-2.9 2.9"/>
     <!-- CALF ACTUATORS — linkage approximation note:
          Physical ROSpug knees are driven by a four-bar linkage (ID3/6/9/12 servos on
          upper joints). The real knee torque depends on a position-varying transmission
@@ -231,16 +236,16 @@
          absence of a motor in the calf. Fixing the actuator model requires the actual
          transmission ratio curve from Hiwonder (not in public docs). Leave as-is unless
          doing torque-accurate dynamics work requiring a MuJoCo tendon or gear model. -->
-    <position name="lf_calf_act"   joint="lf_calf"   kp="25.0" ctrlrange="-1.50 1.50" forcerange="-2.9 2.9"/>
-    <position name="lb_joint_act"  joint="lb_joint"  kp="25.0" ctrlrange="-0.60 0.60" forcerange="-2.9 2.9"/>
-    <position name="lb_thigh_act"  joint="lb_thigh"  kp="25.0" ctrlrange="-1.20 1.20" forcerange="-2.9 2.9"/>
-    <position name="lb_calf_act"   joint="lb_calf"   kp="25.0" ctrlrange="-1.50 1.50" forcerange="-2.9 2.9"/>
-    <position name="rf_joint_act"  joint="rf_joint"  kp="25.0" ctrlrange="-0.60 0.60" forcerange="-2.9 2.9"/>
-    <position name="rf_thigh_act"  joint="rf_thigh"  kp="25.0" ctrlrange="-1.20 1.20" forcerange="-2.9 2.9"/>
-    <position name="rf_calf_act"   joint="rf_calf"   kp="25.0" ctrlrange="-1.50 1.50" forcerange="-2.9 2.9"/>
-    <position name="rb_joint_act"  joint="rb_joint"  kp="25.0" ctrlrange="-0.60 0.60" forcerange="-2.9 2.9"/>
-    <position name="rb_thigh_act"  joint="rb_thigh"  kp="25.0" ctrlrange="-1.20 1.20" forcerange="-2.9 2.9"/>
-    <position name="rb_calf_act"   joint="rb_calf"   kp="25.0" ctrlrange="-1.50 1.50" forcerange="-2.9 2.9"/>
+    <position name="lf_calf_act"   joint="lf_calf"   kp="25.0" timeconst="0.029" ctrlrange="-1.50 1.50" forcerange="-2.9 2.9"/>
+    <position name="lb_joint_act"  joint="lb_joint"  kp="25.0" timeconst="0.029" ctrlrange="-0.60 0.60" forcerange="-2.9 2.9"/>
+    <position name="lb_thigh_act"  joint="lb_thigh"  kp="25.0" timeconst="0.029" ctrlrange="-1.20 1.20" forcerange="-2.9 2.9"/>
+    <position name="lb_calf_act"   joint="lb_calf"   kp="25.0" timeconst="0.029" ctrlrange="-1.50 1.50" forcerange="-2.9 2.9"/>
+    <position name="rf_joint_act"  joint="rf_joint"  kp="25.0" timeconst="0.029" ctrlrange="-0.60 0.60" forcerange="-2.9 2.9"/>
+    <position name="rf_thigh_act"  joint="rf_thigh"  kp="25.0" timeconst="0.029" ctrlrange="-1.20 1.20" forcerange="-2.9 2.9"/>
+    <position name="rf_calf_act"   joint="rf_calf"   kp="25.0" timeconst="0.029" ctrlrange="-1.50 1.50" forcerange="-2.9 2.9"/>
+    <position name="rb_joint_act"  joint="rb_joint"  kp="25.0" timeconst="0.029" ctrlrange="-0.60 0.60" forcerange="-2.9 2.9"/>
+    <position name="rb_thigh_act"  joint="rb_thigh"  kp="25.0" timeconst="0.029" ctrlrange="-1.20 1.20" forcerange="-2.9 2.9"/>
+    <position name="rb_calf_act"   joint="rb_calf"   kp="25.0" timeconst="0.029" ctrlrange="-1.50 1.50" forcerange="-2.9 2.9"/>
   </actuator>
 
 
