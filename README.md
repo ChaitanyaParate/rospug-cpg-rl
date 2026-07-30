@@ -134,6 +134,27 @@ source devel/setup.bash
 
 ---
 
+## Quick Start — Isaac Sim Export
+
+If you intend to train or deploy in NVIDIA Isaac Sim, a standalone, physics-calibrated URDF is required. We provide a zero-dependency Python script to convert the ROS Xacro files into an Isaac Sim-ready asset folder.
+
+```bash
+# Generate the Isaac Sim assets (no ROS installation required)
+python3 scripts/xacro_to_urdf.py --output isaac_sim_assets/pug.urdf --strip-gazebo
+
+# Copy the meshes into the asset folder
+mkdir -p isaac_sim_assets/meshes
+cp -r src/pug_description/meshes/* isaac_sim_assets/meshes/
+```
+
+**Import Notes:**
+- Import `isaac_sim_assets/pug.urdf` via File → Import → URDF.
+- Uncheck **Fix Base Link** (the quadruped must be free-floating).
+- Set joint drive type to **Position**.
+- The script automatically injects the correct ground-truth physics (1.65 kg base mass, 2.94 Nm stall torque, 0.8 damping) based on `hw_characterisation.json`. However, you must manually set the **Actuator low-pass filter (τ = 0.029 s)** in the USD properties after import.
+
+---
+
 ## Quick Start — Physical Hardware Deployment (Jetson Nano)
 
 Connect to the robot over WiFi (`HW*`, pw: `hiwonder`) and SSH in.

@@ -110,7 +110,8 @@
   - 3 successful runs completed — symmetric leg motion confirmed
 
 ### MuJoCo Model (`pug_scene.xml`)
-- [x] URDF exported from xacro and stripped of ROS-only elements
+- [x] URDF exported from xacro and stripped of ROS-only elements (`scripts/xacro_to_urdf.py`)
+- [x] **Isaac Sim Export:** Standalone `isaac_sim_assets/pug.urdf` automatically injected with ground-truth hardware limits and masses.
 - [x] `pug_scene.xml` is the **single source of truth** for all physics parameters
 - [x] **Actuators**: `kp=25.0`, position controllers, all 12 joints
 - [x] **Torque limits**: `±2.9 N·m` on all joints (matches physical Hiwonder 30 kg·cm servo spec)
@@ -234,6 +235,20 @@ cd ~/pug/src/pug_bringup/scripts
 # View telemetry logs
 ls ~/pug_rl_logs/*.jsonl
 ```
+
+### Isaac Sim Export (URDF Generation)
+
+For physics-accurate transfer to NVIDIA Isaac Sim, generate the standalone URDF from the root workspace directory. This script automatically injects the correct ground-truth masses (1.65 kg), joint dynamics (0.8 damping), and actuator limits (2.94 Nm, 10.47 rad/s) derived from the characterisation data.
+
+```bash
+# Generate the Isaac Sim assets (no ROS installation required)
+python3 scripts/xacro_to_urdf.py --output isaac_sim_assets/pug.urdf --strip-gazebo
+
+# Copy the meshes into the asset folder
+mkdir -p isaac_sim_assets/meshes
+cp -r src/pug_description/meshes/* isaac_sim_assets/meshes/
+```
+> **Isaac Sim Note:** Ensure `Fix Base Link` is False on import, and manually apply the `5.5 Hz` actuator low-pass filter (τ = 0.029 s) in the USD properties.
 
 ### Kaggle MJX Training (Fast GPU Physics)
 The standard `train_ppo.py` uses CPU-based MuJoCo, which bottlenecks at ~800 steps/s. For rapid 10-million step runs, use the MJX pipeline located in `kaggle_training_setup/pug_rl/`.
