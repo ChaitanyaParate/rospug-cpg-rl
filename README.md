@@ -65,15 +65,6 @@ python3 pug_rl/train_lstm.py \
     --run-name lstm_phase2 \
     --lr 5e-5
 
-# ── Kaggle MJX Training (GPU Accelerated Physics) ───────────
-# For blazing fast hardware-accelerated training on Kaggle T4 GPUs:
-# 1. Use the files in `kaggle_training_setup/pug_rl/`
-# 2. Before training, strip the heavy warehouse LiDAR XML to fix XLA compile times
-python3 pug_rl/train_ppo_mjx.py \
-    --run-name mjx_ppo_fast \
-    --timesteps 10000000 \
-    --n-envs 64
-
 # ── Evaluate ────────────────────────────────────────────────
 # Evaluate MLP policy
 python3 pug_rl/eval_policy.py \
@@ -394,8 +385,8 @@ rospug_ws/
 | **Checkpoint Bug Fix: SaveVecNormalizeCallback added to train_lstm.py** | ✅ Done |
 | **Learning Rate Decay: Linear schedule added to train_ppo.py and train_lstm.py to improve late-stage convergence** | ✅ Done |
 | **LSTM Phase 2, 3, & 4 — Symmetry recovery and fine-tuning on Kaggle** | ✅ Done |
-| **MJX Migration — ported `pug_env.py` to MuJoCo XLA for fast GPU rollouts** | ✅ Done |
-| **Kaggle T4 Optimisation — fixed JAX API breaks and slashed XLA compile times** | ✅ Done |
+| **URDF → Isaac Sim pipeline (`scripts/xacro_to_urdf.py`, physics-calibrated)** | ✅ Done |
+| **`isaac_sim_assets/` — validated URDF + 14 STL meshes for Isaac Sim import** | ✅ Done |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
 | Create `pug_rl_hw.launch` single-command hardware launch | ✅ Done |
@@ -405,27 +396,92 @@ rospug_ws/
 
 ---
 
-## Kaggle MJX Migration & XLA Compilation Fixes
+---
 
-To achieve 10-million step training runs in a reasonable timeframe, the pipeline was migrated to **MuJoCo XLA (MJX)** (`kaggle_training_setup/pug_rl/`). This allows physics simulation and policy inference to run entirely on the GPU without CPU-GPU data transfers.
+## Migration to Isaac Sim / Isaac Lab
 
-Deploying this on Kaggle's free T4 GPUs revealed several major hurdles that required architectural changes:
+> **Decision date:** August 2026  
+> **Status: Active migration** — CPG-RL LSTM architecture is being ported to Isaac Lab. MuJoCo training (`pug_env.py` + `pug_scene.xml`) remains in the repo as the validated reference baseline.
 
-### 1. JAX/Brax API Incompatibilities
-Modern JAX versions (0.4.30+) deprecated several multi-device APIs that Brax relies on.
-- **The Issue:** `jax.device_put_replicated` was removed, and multi-GPU `pmap` calls were failing with shape squeezing errors.
-- **The Fix:** We monkey-patched `jax.device_put_replicated = jax.device_put` in `train_ppo_mjx.py` and forced single-GPU execution via `CUDA_VISIBLE_DEVICES=0`. This safely bypassed the broken Brax parallelisation logic.
+After completing the MuJoCo-based training pipeline (Phases 1–8, LSTM Phase 1, 3 hardware runs), the decision was made to migrate RL training to **NVIDIA Isaac Sim** running **Isaac Lab** as the RL framework. The core **CPG-RL architecture and LSTM policy are completely unchanged** — only the physics backend and training infrastructure are being swapped.
 
-### 2. XLA Compilation OOM & Hangs
-On Kaggle, the XLA JIT compilation of the `pug_env_mjx.py` step function was hanging indefinitely (>40 minutes).
-- **The Issue:** XLA aggressively unrolls loops and branches. 60 LiDAR rays × 33 scene geoms (including warehouse obstacles) × 10 physics substeps × 64 vectorized environments generated an XLA graph with over **500,000 ray-box intersections** per step. Kaggle's 2-core CPU could not compile this graph.
-- **The Fix:** We took extreme measures to slash the compilation graph size for base locomotion training:
-  1. **Reduced `PHYS_HZ` to 200:** Dropped `SUBSTEPS` to 4, slashing the physics loop unrolling by 60%.
-  2. **Removed Reset Warmup:** Deleted the initial 20-step CPG `lax.scan` warmup from `reset()`. The robot now spawns in the air and drops, reducing `reset()` compile time by 100%.
-  3. **Stripped XML & Mocked LiDAR:** We used a python regex script to delete the warehouse obstacles and `<rangefinder>` tags from `pug_scene.xml` before loading, and mocked the `lidar = data.sensordata[13:73]` array with JAX constants. 
-  4. **Disabled XLA Autotuning:** `XLA_FLAGS="--xla_gpu_autotune_level=0"`.
+### Why Isaac Sim over MuJoCo MJX (GPU-Accelerated MuJoCo)
 
-**Result:** Compilation time dropped from **infinity down to ~2 minutes**, enabling rapid 10M-step iterations on Kaggle. Once the base walking gait is stable, a sparse LiDAR setup (e.g. 12 rays) can be safely reintroduced for Phase 3 obstacle dodging.
+Before committing to Isaac Sim, **MuJoCo XLA (MJX)** was trialled as a GPU-acceleration path for MuJoCo. MJX was rejected because it introduced more problems than it solved:
+
+| Issue | MuJoCo MJX | Isaac Sim / Isaac Lab |
+|---|---|---|
+| **GPU env startup** | 2–40 min XLA JIT compile per session | Seconds — no JIT compilation |
+| **Max env count (full fidelity)** | ~64 (OOM with full LiDAR + CPG) | Thousands — linear with VRAM |
+| **LiDAR simulation** | Had to be mocked (stripped from XML) | Native RTX ray tracing, full 60-ray config |
+| **API stability** | `jax.device_put_replicated` removed in JAX 0.4.30+ | Stable NVIDIA-maintained API |
+| **CPG warmup** | Had to be removed from `reset()` to reduce compile time | Runs natively, no modification needed |
+| **Physics rate** | Halved to `PHYS_HZ=200` to reduce XLA graph size | Full rate supported natively |
+| **Contact model** | MuJoCo soft-constraint (same limitation as CPU MuJoCo) | PhysX 5 SDF solver — sharper contacts |
+| **Actuator filter** | Manual `timeconst` approximation | `DCMotorActuator` — first-class config |
+| **Maintenance risk** | Every JAX version bump could silently break the pipeline | NVIDIA-backed, stable release cycle |
+
+> **In short:** MJX was a dead-end trial — getting it to compile required surgically degrading the environment (mocked LiDAR, stripped obstacles, halved physics rate, removed CPG warmup). These are not acceptable trade-offs for a production sim-to-real pipeline. Isaac Sim provides the same GPU parallelism without any of these compromises.
+
+### Why We Switched from MuJoCo to Isaac Sim
+
+#### 1. Physics Fidelity — Contact Model
+For legged locomotion, **contact physics is the dominant source of the sim-to-real gap**. MuJoCo uses a soft-constraint model (complementarity formulation), which can produce foot-skating artefacts and non-physical bounce at high simulation rates. Isaac Sim uses **NVIDIA PhysX 5** with GPU-accelerated rigid body dynamics and a position-based Signed Distance Field (SDF) contact solver — producing sharper, more physical foot–ground interactions that transfer better to hardware.
+
+#### 2. Native Massively-Parallel Environments — No Overhead
+Isaac Lab provides **native GPU environment vectorization** (up to thousands of parallel environments on a single GPU) with no JIT compilation step. Each parallel environment is a full physics simulation; there is no graph unrolling and no compile-time graph size explosion. Training environments launch in **seconds**, at higher environment count and full sensor fidelity than any JAX-based GPU pipeline.
+
+#### 3. First-Class URDF / USD Import Pipeline
+Isaac Sim ingests the `isaac_sim_assets/pug.urdf` directly (already generated and validated in this repo via `scripts/xacro_to_urdf.py`). The URDF is automatically converted to **USD (Universal Scene Description)**, NVIDIA's native asset format. This gives us:
+- Per-link physics material overrides
+- USD-native articulation with full joint drive API
+- Persistent asset caching — no per-run conversion overhead
+
+#### 4. Built-In Domain Randomization (Isaac Lab `EventManager`)
+Isaac Lab ships a production-grade domain randomization API (`EventManager`) with native support for:
+- Per-episode mass, CoM, friction, and motor parameter randomization
+- Actuator model randomization (PD gains, latency, gear ratio)
+- Terrain and ground texture randomization
+
+This replaces the custom DR code in `pug_env.py` with a declarative configuration, reducing maintenance burden and making DR ranges reproducible and auditable.
+
+#### 5. Accurate RTX-Based LiDAR Simulation
+The MS200 LiDAR on the ROSpug is the primary exteroceptive sensor for obstacle avoidance. Isaac Sim uses **RTX ray tracing** to simulate range sensors with physically correct reflectance and occlusion — far more realistic than MuJoCo's geometric rangefinder. This closes a major sensor sim-to-real gap for future obstacle-course phases.
+
+#### 6. Actuator Dynamics — First-Order Filter Native Support
+Isaac Lab's `ActuatorNet` / `DCMotorActuator` model natively applies the first-order low-pass filter required to replicate the HTS-30HS servo latency (τ = 0.029 s, derived from the 5.5 Hz Bode bandwidth). In MuJoCo, this was approximated via a manual `timeconst` attribute. In Isaac Lab, this is a first-class simulation feature with direct hardware-specification config.
+
+### What Is NOT Changing
+
+| Component | Status |
+|---|---|
+| **CPG-RL Policy Architecture** | ✅ Unchanged — Coupled Hopf 12-oscillator CPG network |
+| **LSTM Policy** | ✅ Unchanged — `LSTM(512) → FC(256) → FC(128)` brain |
+| **9-Dim Action Space** | ✅ Unchanged — 8× joint amplitude deltas + mixing weight α |
+| **Multi-Gait Blending (α)** | ✅ Unchanged — Trot/Walk parallel CPG with shared clock |
+| **Hardware Deployment** | ✅ Unchanged — Jetson Nano, `pug_rl_node.py`, 50 Hz |
+| **VecNormalize / Obs Stats** | ✅ Migrated — Isaac Lab env wrapper replicates normalisation |
+| **Reward Function Structure** | ✅ Migrated — same terms, recalibrated weights |
+| **MuJoCo as Reference Baseline** | ✅ Kept — `pug_scene.xml` and `pug_env.py` remain in the repo |
+
+### Isaac Sim Import Quick Reference
+
+```bash
+# 1. Generate the physics-calibrated URDF asset
+python3 scripts/xacro_to_urdf.py --output isaac_sim_assets/pug.urdf --strip-gazebo
+
+# 2. Isaac Sim import: File → Import → URDF
+#    - Fix Base Link  : FALSE  (quadruped must be free-floating)
+#    - Joint Drive    : Position
+#    - Merge Meshes   : FALSE  (keep per-link collision shapes)
+
+# 3. After import — set in USD Articulation properties:
+#    - Actuator low-pass filter τ = 0.029 s  (5.5 Hz HW bandwidth)
+#    - Joint damping  = 0.8 N·m·s/rad         (from pug_scene.xml default)
+#    - Armature       = 0.002 kg·m²            (MuJoCo default)
+```
+
+> See `isaac_sim_assets/` for the pre-generated URDF and meshes. See the `Isaac Sim Export` section in `pug_rl/README.md` for the full regeneration workflow.
 
 ---
 
