@@ -92,8 +92,10 @@ from std_msgs.msg import Float64
 from sensor_msgs.msg import JointState, Imu
 try:
     from ros_robot_controller.msg import SetJointAngle
+    from ros_robot_controller.ros_robot_controller_sdk import Board
 except ImportError:
     SetJointAngle = None
+    Board = None
 
 # Add pug_rl to sys.path so we can import CPGController
 # Script location: src/pug_bringup/scripts/pug_rl_node.py
@@ -108,21 +110,19 @@ from visualize_gaits import (
     FALL_HEIGHT, FALL_PITCH, FALL_ROLL,
 )
 
-# ── SB3 (loaded after path setup) ────────────────────────────────────────────
-import gymnasium as gym
-from stable_baselines3 import PPO
-from stable_baselines3.common.vec_env import VecNormalize, DummyVecEnv
+# ── ONNX Runtime (replaces SB3 for Isaac Lab policy deployment) ───────────────
+import onnxruntime as ort
 
-# ── Constants (mirrors pug_env.py) ────────────────────────────────────────────
-CTRL_HZ          = 50             # matches actual Jetson Nano throughput
+# ── Constants (mirrors Isaac Lab rospug_env.py) ───────────────────────────────
+CTRL_HZ          = 30             # Must match Isaac Lab decimation=4 @ 120Hz physics
 DT_CTRL          = 1.0 / CTRL_HZ
 DT_PHYS          = 0.001              # CPG integrates at 1 kHz for smooth oscillation
-SUBSTEPS         = int(DT_CTRL / DT_PHYS)   # 10 physics steps per policy step
+SUBSTEPS         = int(DT_CTRL / DT_PHYS)   # 33 physics steps per policy step
 
+# ── Action decode scales (must match rospug_env.py _pre_physics_step) ─────────
 THIGH_DELTA_SCALE = 0.25
-HIP_DELTA_SCALE   = 0.15
-K_PITCH           = 1.5
-K_ROLL            = -0.4
+HIP_DELTA_SCALE   = 0.35   # matches Isaac Lab HIP_DELTA_SCALE constant
+K_ROLL            = 0.8    # matches Isaac Lab _cpg_to_joints (positive convention)
 
 # ── Hardware Tuning Offsets (Radians) ─────────────────────────────────────────
 # Positive = swing leg FORWARD, Negative = swing leg BACKWARD
@@ -278,6 +278,30 @@ class PugRLNode:
         self._alpha_ema     = 0.5   # initialised to mid-blend
         self._alpha_ema_tau = float(rospy.get_param('~alpha_ema_tau', 0.85))
 
+        # ── Load ONNX Policy (Isaac Lab rsl_rl export) ──────────────────────────────
+        # play.py exports policy.onnx to logs/.../exported/policy.onnx automatically.
+        # Copy that file + obs_stats.npz to the Jetson before deployment.
+        rospy.loginfo(f"[pug_rl] Loading ONNX policy from: {self.model_path}")
+        self._sess = ort.InferenceSession(
+            self.model_path,
+            providers=['CPUExecutionProvider']
+        )
+        self._input_name  = self._sess.get_inputs()[0].name
+        self._output_name = self._sess.get_outputs()[0].name
+        rospy.loginfo(
+            f"[pug_rl] ONNX loaded ✔  "
+            f"input={self._input_name}{self._sess.get_inputs()[0].shape}  "
+            f"output={self._output_name}{self._sess.get_outputs()[0].shape}"
+        )
+
+        # Warm-up: pre-compile ONNX JIT kernels so Step 1 latency is normal
+        rospy.loginfo("[pug_rl] Running ONNX warm-up pass ...")
+        _dummy = np.zeros((1, 53), dtype=np.float32)
+        for _ in range(3):
+            self._sess.run([self._output_name], {self._input_name: _dummy})
+        del _dummy
+        rospy.loginfo("[pug_rl] Warm-up done — Step 1 latency will be normal")
+
         # ── VE history buffer ──────────────────────────────────────────────────
         # Sliding window of 50 proprioceptive frames; filled as steps arrive.
         # Until full, we fall back to IMU integration for velocity.
@@ -290,95 +314,46 @@ class PugRLNode:
         self._cpg_trot_native_omega = self._cpg_trot.omega[0]
         self._cpg_walk_native_omega = self._cpg_walk.omega[0]
 
-        # ── Load model ────────────────────────────────────────────────────────
-        rospy.loginfo(f"[pug_rl] Loading {'RecurrentPPO' if self.recurrent else 'PPO'} policy ...")
-        custom_objects = {
-            'observation_space': gym.spaces.Box(-np.inf, np.inf, shape=(65,), dtype=np.float32),
-            'action_space': gym.spaces.Box(-1.0, 1.0, shape=(9,), dtype=np.float32),
-            'clip_range': lambda _: 0.2,
-            'lr_schedule': lambda _: 0.0003,
-        }
-        if self.recurrent:
-            from sb3_contrib import RecurrentPPO
-            self._model = RecurrentPPO.load(self.model_path, device='cpu', custom_objects=custom_objects)
-        else:
-            self._model = PPO.load(self.model_path, device='cpu', custom_objects=custom_objects)
-        rospy.loginfo(f"[pug_rl] Policy params: {sum(p.numel() for p in self._model.policy.parameters()):,}")
-
-        # ── Warm-up dummy inference (pre-compiles CUDA/TorchScript JIT kernels) ──
-        # Without this, Step 1 incurs a 150-170ms JIT compilation spike, causing
-        # the robot to fall before the policy has even produced a valid action.
-        rospy.loginfo("[pug_rl] Running warm-up inference pass (JIT compile) ...")
-        _dummy_obs = np.zeros((1, 65), dtype=np.float32)
-        _dummy_ep  = np.array([True])
-        _dummy_states = None
-        for _ in range(3):  # a few passes to fully warm the LSTM hidden state path
-            if self.recurrent:
-                _, _dummy_states = self._model.predict(
-                    _dummy_obs[0], state=_dummy_states,
-                    episode_start=_dummy_ep, deterministic=True
-                )
-                _dummy_ep = np.array([False])
-            else:
-                self._model.predict(_dummy_obs[0], deterministic=True)
-        del _dummy_obs, _dummy_ep, _dummy_states
-        rospy.loginfo("[pug_rl] Warm-up done — Step 1 latency will be normal")
-
-        # ── Load SYNLOCO-VE TorchScript velocity estimator ────────────────────
-        import torch
-        self._ve_model = None
-        if self.ve_model_path and os.path.exists(self.ve_model_path):
-            self._ve_model = torch.jit.load(self.ve_model_path, map_location='cpu')
-            self._ve_model.eval()
-            rospy.loginfo(f"[pug_rl] VE model loaded ✓  ({VE_INPUT_DIM}-dim input, 3-dim output)")
-        else:
-            rospy.logwarn("[pug_rl] VE model not found — falling back to IMU velocity integration")
-
-        # ── Load VecNormalize stats ────────────────────────────────────────────
-        # Supports two formats:
-        #   1. obs_stats.npz  — portable (works on any NumPy version, use this on Jetson)
-        #   2. vecnormalize.pkl — SB3 native (only works if NumPy version matches)
-        self._obs_mean  = None   # (65,) float32
-        self._obs_var   = None   # (65,) float32
+        # ── Load obs normalisation stats (from play.py exported obs_stats.npz) ──
+        # Isaac Lab EmpiricalNormalization stats; exported automatically by play.py.
+        # Place obs_stats.npz alongside policy.onnx on the Jetson before deployment.
+        self._obs_mean  = None   # (53,) float32
+        self._obs_var   = None   # (53,) float32
         self._obs_clip  = 10.0
         self._obs_eps   = 1e-8
 
-        npz_path = self.vecnorm_path.replace('.pkl', '.npz') if self.vecnorm_path else ''
-        # Try .npz first (Jetson-safe)
-        if npz_path and os.path.exists(npz_path):
-            data = np.load(npz_path)
+        if self.vecnorm_path and os.path.exists(self.vecnorm_path):
+            data = np.load(self.vecnorm_path)
             self._obs_mean = data['mean'].astype(np.float32)
             self._obs_var  = data['var'].astype(np.float32)
             self._obs_clip = float(data.get('clip_obs', 10.0))
             self._obs_eps  = float(data.get('epsilon',  1e-8))
-            rospy.loginfo(f"[pug_rl] VecNormalize stats loaded ✓ (from .npz, clip={self._obs_clip})")
-        elif self.vecnorm_path and os.path.exists(self.vecnorm_path):
-            # Fallback: try loading the pkl (works on dev machine with matching NumPy)
-            try:
-                dummy = DummyVecEnv([lambda: _DummyGymEnv(obs_dim=65, act_dim=9)])
-                vn = VecNormalize.load(self.vecnorm_path, dummy)
-                vn.training = False; vn.norm_reward = False
-                self._obs_mean = vn.obs_rms.mean.astype(np.float32)
-                self._obs_var  = vn.obs_rms.var.astype(np.float32)
-                self._obs_clip = float(vn.clip_obs)
-                rospy.loginfo("[pug_rl] VecNormalize stats loaded ✓ (from .pkl)")
-            except Exception as e:
-                rospy.logwarn(f"[pug_rl] vecnormalize.pkl failed to load: {e}")
-                rospy.logwarn("[pug_rl] Use obs_stats.npz instead — run export_obs_stats.py on dev machine")
+            rospy.loginfo(f"[pug_rl] Obs stats loaded ✔ (53-dim, clip={self._obs_clip})")
         else:
-            rospy.logwarn("[pug_rl] No obs normalisation stats found — running WITHOUT normalisation")
+            rospy.logwarn("[pug_rl] No obs_stats.npz found — running WITHOUT normalisation (not recommended)")
 
-        # ── Publishers ────────────────────────────────────────────────────────
-        if self.sim:
-            self._cmd_pubs = [
-                rospy.Publisher(topic, Float64, queue_size=1)
-                for topic in JOINT_CMD_TOPICS
-            ]
-        else:
-            if SetJointAngle is None:
-                rospy.logfatal("[pug_rl] Hardware mode requested (~sim:=false) but ros_robot_controller.msg is missing!")
+        # Default joint positions (neutral standing pose, Isaac Lab joint order):
+        # [lf_joint, lf_thigh, lf_calf, lb_joint, lb_thigh, lb_calf,
+        #  rf_joint, rf_thigh, rf_calf, rb_joint, rb_thigh, rb_calf]
+        # These must match rospug_env.py RobotCfg.default_joint_pos.
+        self._default_joint_pos = np.array([
+            0.0, -0.15, 0.0,   # lf
+            0.0,  0.00, 0.0,   # lb (corrected: back thighs have 0 offset)
+            0.0,  0.15, 0.0,   # rf
+            0.0,  0.00, 0.0,   # rb (corrected: back thighs have 0 offset)
+        ], dtype=np.float32)
+
+        # ── Hardware SDK Board (direct servo control) ─────────────────────────
+        # In hardware mode, commands go via ros_robot_controller_sdk.Board.
+        # The SDK talks to the STM32 over /dev/rrc at 500k baud.
+        self.board = None
+        if not self.sim:
+            if Board is None:
+                rospy.logfatal("[pug_rl] Hardware mode but ros_robot_controller_sdk not found!")
                 sys.exit(1)
-            self._hw_pub = rospy.Publisher('/ros_robot_controller/robot/set_joint_angle', SetJointAngle, queue_size=1)
+            self.board = Board()
+            self.board.enable_reception()
+            rospy.loginfo("[pug_rl] Board (STM32) connected ✔")
 
         # ── Subscribers ───────────────────────────────────────────────────────
         if self.sim:
@@ -393,10 +368,12 @@ class PugRLNode:
             # the actuator dynamics in software (low-pass filter) instead.
             self._js_recv = True  # Proceed immediately, joint data is simulated
 
-        # ── Recovery Gate: no separate publisher needed ────────────────────────
-        # Recovery commands joints DIRECTLY via self._hw_pub (same path as RL).
-        # pug_node.py is NOT running, so /pug_control/pose does nothing.
-        self._pre_recovery_joints = None   # joint angles when recovery was entered
+        # ── Publishers (sim mode only — hardware uses board SDK directly) ─────
+        if self.sim:
+            self._cmd_pubs = [
+                rospy.Publisher(topic, Float64, queue_size=1)
+                for topic in JOINT_CMD_TOPICS
+            ]
 
         # ── Telemetry JSON logger ──────────────────────────────────────────────
         os.makedirs(log_dir, exist_ok=True)
@@ -663,28 +640,52 @@ class PugRLNode:
     # ── Observation builder ───────────────────────────────────────────────────
 
     def _build_obs(self, cpg_thigh_phases: np.ndarray) -> np.ndarray:
-        """Build the 65-dim observation vector matching pug_env.py."""
-        obs = np.zeros(65, dtype=np.float32)
-        # [0:3]  RPY
-        obs[0:3] = self._rpy
-        # [3:6]  angular velocity
-        obs[3:6] = self._ang_vel
-        # [6:9]  linear velocity (IMU-integrated)
-        obs[6:9] = self._lin_vel
-        # [9:21] joint positions
-        obs[9:21] = self._joint_pos
-        # [21:33] joint velocities
-        obs[21:33] = self._joint_vel
-        # [33:42] previous action (9-dim)
-        obs[33:42] = self._prev_action
-        # [42:45] command velocity
-        obs[42] = self.cmd_vx
-        obs[43] = self.cmd_vy
-        obs[44] = self.cmd_yaw
-        # [45:57] LiDAR — zero-filled at max range (no obstacles in empty world)
-        obs[45:57] = LIDAR_FILL_VALUE
-        # [57:65] CPG thigh phase sin/cos × 4 legs
-        obs[57:65] = cpg_thigh_phases
+        """
+        Build the 53-dim observation vector matching Isaac Lab rospug_env.py.
+
+        Layout (must exactly match _get_observations() in rospug_env.py):
+          [0:3]   velocity command  (vx, vy, yaw_rate)
+          [3:6]   linear velocity   (IMU integration or VE estimate)
+          [6:9]   angular velocity  (gyro xyz)
+          [9:12]  projected gravity in body frame (from quaternion)
+          [12:24] joint positions   (relative to default_joint_pos, Isaac Lab order)
+          [24:36] joint velocities  (Isaac Lab order)
+          [36:45] previous action   (9-dim)
+          [45:49] CPG phase sin ×4 thighs
+          [49:53] CPG phase cos ×4 thighs
+        """
+        obs = np.zeros(53, dtype=np.float32)
+
+        # [0:3] velocity command
+        obs[0] = self.cmd_vx
+        obs[1] = self.cmd_vy
+        obs[2] = self.cmd_yaw
+
+        # [3:6] linear velocity estimate
+        obs[3:6] = self._lin_vel
+
+        # [6:9] angular velocity
+        obs[6:9] = self._ang_vel
+
+        # [9:12] projected gravity in body frame (from IMU quaternion)
+        qw, qx, qy, qz = self._quat
+        obs[9]  = -2.0 * (qx*qz - qw*qy)
+        obs[10] = -2.0 * (qy*qz + qw*qx)
+        obs[11] = -(1.0 - 2.0*(qx*qx + qy*qy))
+
+        # [12:24] joint positions relative to default
+        obs[12:24] = self._joint_pos - self._default_joint_pos
+
+        # [24:36] joint velocities
+        obs[24:36] = self._joint_vel
+
+        # [36:45] previous action
+        obs[36:45] = self._prev_action
+
+        # [45:53] CPG phase sin/cos × 4 thighs (sin4, cos4 interleaved as sin block + cos block)
+        # cpg_thigh_phases: [sin_LF, sin_LB, sin_RF, sin_RB, cos_LF, cos_LB, cos_RF, cos_RB]
+        obs[45:53] = cpg_thigh_phases
+
         return obs
 
     # ── Joint publisher ───────────────────────────────────────────────────────
@@ -734,22 +735,31 @@ class PugRLNode:
         return clipped_pwm
 
     def _publish_joints(self, ctrl: np.ndarray):
-        """Publish 12 joint position commands (sim or hardware)."""
+        """Publish 12 joint position commands (sim or hardware via SDK)."""
         if self.sim:
             for i, pub in enumerate(self._cmd_pubs):
                 pub.publish(Float64(data=float(ctrl[i])))
         else:
-            # Hardware mode: pack into SetJointAngle msg
-            msg = SetJointAngle()
-            msg.joint_angle = self._action_to_pwm(ctrl)
-            msg.duration = self._dt
-            self._hw_pub.publish(msg)
-            
-            # ── Actuator Dynamics Model (Software Encoders) ──
-            # Bug Fix (Finding 1): PWM servos have no encoders. If we echo `ctrl` 
-            # instantly, the policy assumes it has infinitely fast magical servos.
-            # We apply a First-Order Low-Pass Filter to simulate the 20-30ms phase 
-            # lag and mechanical inertia of the real servos.
+            # Hardware mode: use SDK set_joint_angle with correct 3×4 array
+            # ctrl layout (Isaac Lab / CPG order): lf, lb, rf, rb × hip/thigh/calf
+            #   ctrl[0:3]  = lf hip, thigh, calf
+            #   ctrl[3:6]  = lb hip, thigh, calf
+            #   ctrl[6:9]  = rf hip, thigh, calf
+            #   ctrl[9:12] = rb hip, thigh, calf
+            #
+            # SDK set_joint_angle expects shape (3,4) = [calf/thigh/hip][FR,FL,BR,BL]
+            #   Row 0 (calf):  [RF_calf,  LF_calf,  RB_calf,  LB_calf]
+            #   Row 1 (thigh): [RF_thigh, LF_thigh, RB_thigh, LB_thigh]
+            #   Row 2 (hip):   [RF_hip,   LF_hip,   RB_hip,   LB_hip]
+            ja = np.array([
+                [ctrl[8],  ctrl[2],  ctrl[11], ctrl[5]],   # calf:  RF, LF, RB, LB
+                [ctrl[7],  ctrl[1],  ctrl[10], ctrl[4]],   # thigh: RF, LF, RB, LB
+                [ctrl[6],  ctrl[0],  ctrl[9],  ctrl[3]],   # hip:   RF, LF, RB, LB
+            ], dtype=np.float32)
+            self.board.set_joint_angle(ja, self._dt)
+
+            # Software actuator model (no encoders on PWM servos)
+            # First-order LPF simulates 40ms servo lag for obs feedback
             alpha = self._dt / (self._actuator_tau + self._dt)
             new_pos = (1.0 - alpha) * self._joint_pos + alpha * ctrl
             self._joint_vel[:] = (new_pos - self._joint_pos) / self._dt
@@ -806,17 +816,20 @@ class PugRLNode:
         # command the neutral stand so legs can push back to a stable stance.
         if self._recovery_active:
             if not self.sim:
-                # Re-use the same neutral stand values from the startup sequence
-                _NEUTRAL_STAND = np.array([
-                    0.00,  0.00,  +0.40,   # LF
+                # Neutral stand: all joints to symmetric default stance
+                _NS = np.array([
+                    0.00,  0.00,  +0.40,   # LF hip/thigh/calf
                     0.00,  0.00,  +0.40,   # LB
                     0.00,  0.00,  +0.40,   # RF
                     0.00,  0.00,  +0.40,   # RB
                 ], dtype=np.float32)
-                msg = SetJointAngle()
-                msg.joint_angle = self._action_to_pwm(_NEUTRAL_STAND)
-                msg.duration    = self._dt
-                self._hw_pub.publish(msg)
+                # SDK 3×4 array: [calf/thigh/hip] × [RF, LF, RB, LB]
+                ja = np.array([
+                    [_NS[8], _NS[2], _NS[11], _NS[5]],
+                    [_NS[7], _NS[1], _NS[10], _NS[4]],
+                    [_NS[6], _NS[0], _NS[9],  _NS[3]],
+                ], dtype=np.float32)
+                self.board.set_joint_angle(ja, self._dt)
 
             # Only exit recovery once IMU is fresh AND orientation is stable
             imu_fresh = (imu_age <= IMU_STALE_SECS)
@@ -934,15 +947,12 @@ class PugRLNode:
             else:
                 obs_norm = obs
 
-            # Policy inference — timed for latency logging
+            # Policy inference — ONNX (Isaac Lab rsl_rl export)
             t_inf_start = time.time()
-            if self.recurrent:
-                action, lstm_states = self._model.predict(
-                    obs_norm, state=lstm_states, episode_start=episode_start, deterministic=True
-                )
-                episode_start = np.array([False])
-            else:
-                action, _ = self._model.predict(obs_norm, deterministic=True)
+            action = self._sess.run(
+                [self._output_name],
+                {self._input_name: obs_norm[None].astype(np.float32)}
+            )[0][0]
             inference_ms = (time.time() - t_inf_start) * 1000.0
             action = np.clip(action, -1.0, 1.0)
 
