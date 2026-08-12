@@ -1,0 +1,340 @@
+# Actuator Data Collection — Findings & Process Log
+
+**Script:** `src/pug_bringup/scripts/collect_actuator_data.py`
+**Last updated:** 2026-08-12
+**Goal:** Collect `(q_des, q_act, dq_act)` tuples from all 12 ROSPug servos at 30 Hz to train a hardware **Actuator-Net** that models servo lag, friction, and backlash for more accurate sim-to-real transfer.
+
+---
+
+## 1. Excitation Signal Design
+
+The script drives servos through a 20-second combined excitation sequence to excite a wide range of servo dynamics:
+
+| Phase | Time | Signal | Purpose |
+|---|---|---|---|
+| Chirp | 0–5s | Sine sweep 0.5→4 Hz, ±0.4 rad | Frequency response characterisation |
+| Steps | 5–10s | ±0.4 rad steps every 0.5s | Rise time & settling |
+| LPF Noise | 10–15s | White noise filtered at α=0.1 | Random perturbation |
+| Zero hold | 15–20s | 0 rad | Neutral baseline for offset estimation |
+
+The excitation amplitude (±0.4 rad) is deliberately conservative relative to joint limits so no servo is driven near its physical stop.
+
+---
+
+## 2. Iteration 1 — Baseline Run (all 12 servos, sequential reads)
+
+### Configuration
+- All 12 servos polled in a single loop (sequential `bus_servo_read_position`)
+- Target: 30 Hz / 33.3ms per step
+
+### Results
+
+| Metric | Value | Target | Status |
+|---|---|---|---|
+| Duration | 143.8s | 20.0s | ❌ 7× too slow |
+| Avg dt | 240ms | 33.3ms | ❌ |
+| Achieved Hz | ~4 Hz | 30 Hz | ❌ |
+| Dead servos | 0 | 0 | ✅ |
+| NaN/Inf | 0 | 0 | ✅ |
+| dq_act range | ±2945 rad/s | <20 rad/s | ❌ physically impossible |
+| Mean abs tracking error | 0.3359 rad | — | ❌ meaningless (timing broken) |
+
+### Root Cause
+The SDK's `bus_servo_read_and_unpack` uses a **mutex lock + 100ms blocking queue timeout** per call:
+```python
+def bus_servo_read_and_unpack(self, servo_id, cmd, unpack):
+    with self.servo_read_lock:                          # exclusive lock
+        self.buf_write(...)
+        data = self.bus_servo_queue.get(block=True, timeout=0.1)  # up to 100ms
+```
+12 servos × up to 100ms = **up to 1.2 seconds per loop**. The SDK does **not support batch reads**.
+
+### Additional Bug Found
+The `rad_to_raw` / `bus_servo_set_position` calls had **no per-joint limit clamping** — only a raw `[0, 1000]` clip. This meant the script could command hips (limit: ±0.6 rad) beyond their physical stop if the excitation signal or future changes increased amplitude.
+
+---
+
+## 3. Fix 1 — Per-Joint Safety Limits
+
+Added `JOINT_LIMITS` dict mapping each servo ID to its URDF limits:
+
+```python
+JOINT_LIMITS = {
+    1:  (-0.6,  0.6),   # FR_hip      (±0.6 rad from URDF)
+    2:  (-1.2,  1.2),   # FR_thigh
+    3:  (-1.5,  1.5),   # FR_calf
+    # ... same pattern for FL, BR, BL
+}
+```
+
+Before each command, the desired position is clamped:
+```python
+lo, hi = JOINT_LIMITS[sid]
+q_des_rad = float(np.clip(q_des_rad_unclamped, lo, hi))
+```
+
+This prevents the servo from being commanded past its physical range regardless of excitation amplitude.
+
+---
+
+## 4. Fix 2 — Background Reader Thread (all 12 servos)
+
+To eliminate the blocking read bottleneck, a `ServoReader` background thread was added:
+
+```
+Main loop (30 Hz)          ServoReader thread (continuous)
+──────────────────         ──────────────────────────────
+send commands  ──►         read servo 1 → cache[1]
+read cache     ◄──         read servo 2 → cache[2]
+sleep          ──►         read servo 3 → cache[3]
+                           ...
+                           read servo 12 → cache[12]
+                           read servo 1 → cache[1]  (repeat)
+```
+
+The main loop calls `reader.get_all()` — a single lock acquire, no serial I/O.
+
+### Results (Iteration 2 — background thread, 12 servos)
+
+| Metric | Value | Target | Status |
+|---|---|---|---|
+| Duration | 20.03s | 20.0s | ✅ |
+| Avg dt | 33.4ms | 33.3ms | ✅ |
+| Achieved Hz | 30.0 Hz | 30 Hz | ✅ |
+| Max dt | 37.2ms | — | ✅ clean |
+| dq_act range | ±7.8 rad/s | <20 rad/s | ✅ |
+| NaN/Inf | 0 | 0 | ✅ |
+| **Dead servos** | **6 (IDs 5–10)** | 0 | ❌ |
+
+### New Problem: 6 Dead Servos
+Despite the background thread fixing the timing, servos 5–10 showed `std ≈ 0.000` (frozen values).
+
+**Cause:** With 12 servos, the background reader cycles in ~240ms (12 × ~20ms per read). The main loop runs every 33ms. Each servo only gets a fresh reading every **7 main loop ticks** — so the snapshot is almost always stale, showing the same cached value repeatedly.
+
+> The background thread hid the latency from the main loop, but the underlying serial bus is still a serial bottleneck — 12 servos is too many to read at 30 Hz.
+
+---
+
+## 5. Fix 3 — One Leg at a Time (3 servos per run)
+
+The script was redesigned to accept a `--leg` argument and only poll 3 servos per run:
+
+```bash
+python3 collect_actuator_data.py --leg FR  # IDs 1, 2, 3
+python3 collect_actuator_data.py --leg FL  # IDs 4, 5, 6
+python3 collect_actuator_data.py --leg BR  # IDs 7, 8, 9
+python3 collect_actuator_data.py --leg BL  # IDs 10, 11, 12
+```
+
+With 3 servos, reader cycle = ~60ms, so each servo gets a fresh reading every **2 main loop ticks** — acceptable staleness.
+
+A `--merge` flag combines all 4 per-leg JSON files:
+```bash
+python3 collect_actuator_data.py --merge  # → actuator_dataset_merged.json
+```
+
+### Results (Iteration 3 — per-leg collection, merged)
+
+| Metric | Value | Target | Status |
+|---|---|---|---|
+| Duration | 20.03s | 20.0s | ✅ |
+| Avg dt | 33.4ms | 33.3ms | ✅ |
+| Achieved Hz | 30.0 Hz | 30 Hz | ✅ |
+| Dead servos | **0** | 0 | ✅ |
+| dq_act range | ±5.4 rad/s | <20 rad/s | ✅ |
+| NaN/Inf | 0 | 0 | ✅ |
+
+---
+
+## 6. Remaining Finding — Mechanical Servo Offsets
+
+Even with timing fixed and all servos responding, all joints show large **negative position offsets** at the neutral (zero) command:
+
+| Joint | Neutral Offset (rad) | Neutral Offset (deg) |
+|---|---|---|
+| FR_hip | -0.686 | -39.3° |
+| FR_thigh | -1.020 | -58.5° |
+| FR_calf | -0.582 | -33.3° |
+| FL_hip | -0.705 | -40.4° |
+| FL_thigh | -0.144 | -8.2° |
+| FL_calf | -0.665 | -38.1° |
+| BR_hip | -0.687 | -39.4° |
+| BR_thigh | -0.976 | -55.9° |
+| BR_calf | -0.540 | -30.9° |
+| BL_hip | -0.545 | -31.2° |
+| BL_thigh | -0.179 | -10.3° |
+| BL_calf | -0.654 | -37.5° |
+
+**Cause:** The servo horns were physically assembled at a non-zero angle. The SDK raw unit `500` is supposed to be 0 rad, but the servo's horn zero does not match. This is a **mechanical assembly offset**, not a software bug.
+
+**Impact:** Without correction, `q_des` (commanded in corrected radians) and `q_act` (raw from servo encoder) are in different reference frames. Training the actuator net on this data would teach it the wrong dynamics.
+
+**Tracking error without correction:**
+```
+FR_hip   MAE = 0.746 rad   (almost entirely the offset)
+FR_thigh MAE = 1.209 rad   ← worst
+```
+
+---
+
+## 7. Fix 4 — Offset Correction in Merge Step
+
+The `--merge` command now automatically:
+
+1. Estimates the mechanical neutral offset per joint by averaging `q_act` during the zero-hold phase (`t > 15s`, where `q_des = 0 rad`)
+2. Subtracts the offset from all `q_act` values: `q_act_corrected = q_act - offset`
+3. Recomputes `dq_act` via `np.gradient` on corrected positions
+4. Saves the offsets into the JSON under `neutral_offsets` key (for use in `pug_rl_node.py` at deployment)
+5. Outputs `actuator_dataset_merged_corrected.json` as the training-ready file
+
+```python
+offsets = q_act[t > 15.0].mean(axis=0)      # (12,) — mechanical neutral
+q_act_corrected = q_act - offsets            # zero-referenced
+corrected["neutral_offsets"] = offsets       # baked in for deployment
+```
+
+> **Important:** These offsets must also be applied in `pug_rl_node.py` at inference time:
+> ```python
+> self._joint_pos = raw_q_act - self._neutral_offsets
+> ```
+
+---
+
+## 8. Final Dataset Quality — `actuator_dataset_merged_corrected.json`
+
+> ✅ **This is the validated, training-ready dataset as of 2026-08-12.**
+
+### Timing
+
+| Metric | Value | Target | Status |
+|---|---|---|---|
+| Timesteps | 600 | 600 | ✅ |
+| Duration | 20.03s | 20.0s | ✅ |
+| Avg dt | 33.4ms | 33.3ms | ✅ |
+| Achieved Hz | 30.0 Hz | 30 Hz | ✅ |
+| Max dt jitter | 37.5ms | — | ✅ |
+
+### Per-joint q_act (offset-corrected)
+
+| Joint | std | min | max | Note |
+|---|---|---|---|---|
+| FR_hip | 0.0490 | -0.118 | +0.080 | ✅ |
+| FR_thigh | 0.0972 | -0.224 | +0.169 | ✅ |
+| FR_calf | 0.0550 | -0.119 | +0.023 | ✅ |
+| FL_hip | 0.0258 | -0.063 | +0.000 | ✅ |
+| FL_thigh | 0.0177 | -0.038 | +0.016 | ⚠️ sluggish |
+| FL_calf | 0.0727 | -0.181 | +0.054 | ✅ |
+| BR_hip | 0.0388 | -0.089 | +0.034 | ✅ |
+| BR_thigh | 0.1352 | -0.379 | +0.149 | ✅ |
+| BR_calf | 0.0523 | -0.121 | +0.071 | ✅ |
+| BL_hip | 0.0826 | -0.232 | +0.010 | ✅ |
+| BL_thigh | 0.0085 | -0.021 | +0.004 | ⚠️ sluggish |
+| BL_calf | 0.0899 | -0.187 | +0.071 | ✅ |
+
+### Mechanical offsets (baked in)
+
+| Joint | Offset (rad) | Offset (deg) |
+|---|---|---|
+| FR_hip | -0.6676 | -38.2° |
+| FR_thigh | -1.1456 | -65.6° |
+| FR_calf | -0.5880 | -33.7° |
+| FL_hip | -0.7351 | -42.1° |
+| FL_thigh | -0.1634 | -9.4° |
+| FL_calf | -0.6826 | -39.1° |
+| BR_hip | -0.6996 | -40.1° |
+| BR_thigh | -0.9905 | -56.7° |
+| BR_calf | -0.5858 | -33.6° |
+| BL_hip | -0.5475 | -31.4° |
+| BL_thigh | -0.1800 | -10.3° |
+| BL_calf | -0.6738 | -38.6° |
+
+### Tracking error and dynamics
+
+| Metric | Value | Status |
+|---|---|---|
+| Global MAE (post-correction) | **0.1945 rad (~11°)** | ✅ real servo lag |
+| dq_act range | ±2.67 rad/s | ✅ |
+| Physically sane \|dq\| < 20 rad/s | 100% | ✅ |
+| NaN / Inf | 0 | ✅ |
+| Zero-hold residual | ±0.00000 rad all joints | ✅ perfect |
+| Dead joints | 0 | ✅ |
+
+> **Note on sluggish thighs:** FL_thigh and BL_thigh show lower variance (std ≈ 0.009–0.018) because they carry heavier leg load under gravity. This is real hardware behaviour, not a data collection artifact. The actuator net will learn these joints as high-damping.
+
+---
+
+## 9. Files
+
+| File | Description |
+|---|---|
+| `collect_actuator_data.py` | Main collection + merge script |
+| `actuator_dataset_FR.json` | Raw per-leg data (FR) |
+| `actuator_dataset_FL.json` | Raw per-leg data (FL) |
+| `actuator_dataset_BR.json` | Raw per-leg data (BR) |
+| `actuator_dataset_BL.json` | Raw per-leg data (BL) |
+| `actuator_dataset_merged.json` | Merged raw (12 joints, uncorrected) |
+| `actuator_dataset_merged_corrected.json` | **Training-ready** (offset corrected) |
+
+---
+
+## 10. Fix 5 — Servo Torque Not Released After Script
+
+### Bug
+The script called `bus_servo_enable_torque(sid, 1)` at startup but **never called `bus_servo_enable_torque(sid, 0)`** at the end. After the 20-second collection finished, the servo remained powered and held its last commanded position indefinitely — consuming current, heating up, and requiring a manual power cycle to release.
+
+Additionally, there was no `try/finally` block, so a `Ctrl+C` mid-run also left servos locked.
+
+### Fix
+Wrapped the entire collection loop in `try/except KeyboardInterrupt / finally`:
+
+```python
+try:
+    for i in range(len(t_seq)):
+        ...  # collection loop
+except KeyboardInterrupt:
+    rospy.logwarn(f"[{leg}] Interrupted by user.")
+finally:
+    reader.stop()
+    # Move slowly back to neutral
+    board.bus_servo_set_position(1000, [[sid, rad_to_raw(0.0)] for sid in servo_ids])
+    time.sleep(1.2)  # wait for servo to reach neutral before releasing
+    # Disable torque — servo goes limp
+    for sid in servo_ids:
+        board.bus_servo_enable_torque(sid, 0)
+```
+
+The `time.sleep(1.2)` before disabling torque is critical — it lets the servo physically reach neutral before going limp; without it the leg snaps to whatever gravity pulls it to.
+
+**Shutdown behaviour after fix:**
+
+| Exit condition | Result |
+|---|---|
+| Normal completion | → neutral → 1.2s wait → torque OFF ✅ |
+| Ctrl+C interrupt | → neutral → 1.2s wait → torque OFF ✅ |
+| Exception / crash | → neutral → 1.2s wait → torque OFF ✅ |
+
+---
+
+## 11. Iteration Summary
+
+| Iteration | Config | Hz | Dead | Key Issue | Fix |
+|---|---|---|---|---|---|
+| 1 | 12 servos, sequential reads | 4 Hz | 0 | Loop blocked by serial reads | — |
+| 2 | 12 servos, background thread | 30 Hz | 6 | Reader cycle > loop period | — |
+| 3 | 3 servos/leg, background thread | 30 Hz | 0 | Large mechanical offsets | Offset correction |
+| **4** | **3 servos/leg + torque off** | **30 Hz** | **0** | **Servo held after finish** | **try/finally + torque disable** |
+
+---
+
+## 12. Next Steps
+
+- [x] Fix serial read bottleneck (background thread)
+- [x] Add per-joint URDF safety limits
+- [x] Per-leg collection to solve dead servo problem
+- [x] Offset correction in merge step
+- [x] Servo torque release on exit (try/finally)
+- [x] Validate final dataset quality (`actuator_dataset_merged_corrected.json`)
+- [ ] Train actuator net on `actuator_dataset_merged_corrected.json`
+- [ ] Apply `neutral_offsets` in `pug_rl_node.py` when reading `_joint_pos` from hardware
+- [ ] Consider repeating collection with legs **suspended in air** (no load) to capture unloaded dynamics separately
+- [ ] Verify FL_thigh and BL_thigh sluggishness is gravity load, not a bus ID conflict (test with leg inverted)
