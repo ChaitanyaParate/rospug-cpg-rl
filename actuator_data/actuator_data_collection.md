@@ -322,7 +322,8 @@ The `time.sleep(1.2)` before disabling torque is critical — it lets the servo 
 | 1 | 12 servos, sequential reads | 4 Hz | 0 | Loop blocked by serial reads | — |
 | 2 | 12 servos, background thread | 30 Hz | 6 | Reader cycle > loop period | — |
 | 3 | 3 servos/leg, background thread | 30 Hz | 0 | Large mechanical offsets | Offset correction |
-| **4** | **3 servos/leg + torque off** | **30 Hz** | **0** | **Servo held after finish** | **try/finally + torque disable** |
+| 4 | 3 servos/leg + torque off | 30 Hz | 0 | Servo held after finish | try/finally + torque disable |
+| **5** | **3 servos/leg (fixed kinematics)** | **—** | **0** | **180° math slammed servos into chassis** | **Rewrote rad_to_raw to match pug_rl_node.py perfectly** |
 
 ---
 
@@ -333,8 +334,10 @@ The `time.sleep(1.2)` before disabling torque is critical — it lets the servo 
 - [x] Per-leg collection to solve dead servo problem
 - [x] Offset correction in merge step
 - [x] Servo torque release on exit (try/finally)
-- [x] Validate final dataset quality (`actuator_dataset_merged_corrected.json`)
-- [ ] Train actuator net on `actuator_dataset_merged_corrected.json`
+- [x] Fix kinematics math (240° mapping + joint centers)
+- [ ] **Re-run the physical data collection script on the Jetson Nano to get clean, crash-free data.**
+- [ ] Validate final dataset quality (`actuator_dataset_merged_corrected.json`)
+- [ ] Retrain actuator net on the new `actuator_dataset_merged_corrected.json` (This will be done in the Isaac Lab project folder: `/home/chaitanya/rospug`)
 - [ ] Apply `neutral_offsets` in `pug_rl_node.py` when reading `_joint_pos` from hardware
 - [ ] Consider repeating collection with legs **suspended in air** (no load) to capture unloaded dynamics separately
 - [ ] Verify FL_thigh and BL_thigh sluggishness is gravity load, not a bus ID conflict (test with leg inverted)

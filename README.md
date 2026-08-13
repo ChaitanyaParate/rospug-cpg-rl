@@ -337,6 +337,7 @@ rospug_ws/
 > 2. The policy developed a severe asymmetrical limp. This was patched in Phase 9 by adding `W_ACTION_MAG` penalties and `±0.015m` Center-of-Mass domain randomization in MuJoCo to force symmetric gait learning. (An initial `±0.03m` shift proved too severe, causing a "suicide collapse" that was resolved by reducing the shift and bumping `W_TERMINATE` to `-100.0`).
 > 3. Hardware safe-limits were imposed: **100-degree (416.6 PWM)** absolute limit to prevent mechanical binding. A recovery gate was added to reset to neutral stance if the IMU signal goes stale.
 > 4. **Fake Joint Data (Sim-to-Real Gap):** The original node echoed raw RL commands as observations because the PWM servos lack hardware encoders. This caused the policy to assume infinitely fast servos. **Fixed** in `pug_rl_node.py` by implementing a First-Order Actuator Dynamics Model (Low-Pass Filter, tau=0.04s) to simulate the physical phase lag and mechanical inertia of the servos.
+> 5. **Actuator Data Collection Kinematics Bug:** A critical bug in `collect_actuator_data.py` used a 180° mapping and assumed all servos had `750` PWM neutral. In reality, ROSPug uses 240° mapping and varying offsets (e.g. ±45° on thighs, `600/400` on hips). This caused the excitation signal to slam the servos into the robot's physical chassis, resulting in falsely measured "huge mechanical offsets" (up to 65°). The script has been rewritten to perfectly match `pug_rl_node.py` kinematics.
 ---
 
 ## Project Status
@@ -387,6 +388,9 @@ rospug_ws/
 | **LSTM Phase 2, 3, & 4 — Symmetry recovery and fine-tuning on Kaggle** | ✅ Done |
 | **URDF → Isaac Sim pipeline (`scripts/xacro_to_urdf.py`, physics-calibrated)** | ✅ Done |
 | **`isaac_sim_assets/` — validated URDF + 14 STL meshes for Isaac Sim import** | ✅ Done |
+| **Sim-to-Real Bug Fix: Actuator Data Collection kinematics corrected** | ✅ Done |
+| Re-run Actuator Data Collection with fixed kinematics mapping | 🔲 Next |
+| Retrain Actuator-Net and RL Policy with clean dataset | 🔲 Next |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
 | Create `pug_rl_hw.launch` single-command hardware launch | ✅ Done |
