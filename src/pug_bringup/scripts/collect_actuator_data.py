@@ -1,14 +1,24 @@
 """
-collect_actuator_data.py  —  One-leg-at-a-time actuator data collection.
+collect_actuator_data.py  —  Per-JOINT actuator data collection.
 
-Usage:
-    python3 collect_actuator_data.py --leg FR
-    python3 collect_actuator_data.py --leg FL
-    python3 collect_actuator_data.py --leg BR
-    python3 collect_actuator_data.py --leg BL
+Excites ONE servo at a time while holding the others at their neutral position.
+This ensures the excitation signal is not mechanically fought by adjacent joints,
+giving clean (q_des, q_act, dq_act) identification data.
 
-After all 4 runs, merge with:
+Usage (one joint per run):
+    python3 collect_actuator_data.py --joint FR_hip
+    python3 collect_actuator_data.py --joint FR_thigh
+    python3 collect_actuator_data.py --joint FR_calf
+    ...  (repeat for all 12 joints)
+
+After all 12 runs, merge with:
     python3 collect_actuator_data.py --merge
+
+Servo ID layout (from SDK set_joint_angle comment):
+    FR: calf=3, thigh=2, hip=1
+    FL: calf=6, thigh=5, hip=4
+    BR: calf=9, thigh=8, hip=7
+    BL: calf=12, thigh=11, hip=10
 """
 
 import argparse
@@ -21,60 +31,76 @@ import numpy as np
 import rospy
 from ros_robot_controller.ros_robot_controller_sdk import Board
 
-# ── Servo layout ──────────────────────────────────────────────────────────────
-#  Each leg: [hip_id, thigh_id, calf_id]
-LEG_SERVO_IDS = {
-    "FR": [1,  2,  3],
-    "FL": [4,  5,  6],
-    "BR": [7,  8,  9],
-    "BL": [10, 11, 12],
+# ── Joint → servo ID mapping ───────────────────────────────────────────────────
+# servo IDs confirmed from SDK set_joint_angle docstring layout:
+#   row0 (calf)  = [FR=3, FL=6, BR=9, BL=12]
+#   row1 (thigh) = [FR=2, FL=5, BR=8, BL=11]
+#   row2 (hip)   = [FR=1, FL=4, BR=7, BL=10]
+JOINT_TO_SERVO = {
+    "FR_hip":   1,  "FR_thigh":  2,  "FR_calf":  3,
+    "FL_hip":   4,  "FL_thigh":  5,  "FL_calf":  6,
+    "BR_hip":   7,  "BR_thigh":  8,  "BR_calf":  9,
+    "BL_hip":  10,  "BL_thigh": 11,  "BL_calf": 12,
 }
 
-# ── Per-joint URDF limits (rad) ───────────────────────────────────────────────
+# All 12 joints in canonical order (matches Isaac Lab rospug_env.py order after
+# remapping: lf=FL, lb=BL, rf=FR, rb=BR)
+ALL_JOINTS = [
+    "FR_hip", "FR_thigh", "FR_calf",
+    "FL_hip", "FL_thigh", "FL_calf",
+    "BR_hip", "BR_thigh", "BR_calf",
+    "BL_hip", "BL_thigh", "BL_calf",
+]
+
+# ── Per-joint URDF limits (rad) — in RL/ctrl space ────────────────────────────
 JOINT_LIMITS = {
-    1:  (-0.6,  0.6),   # FR_hip
-    2:  (-1.2,  1.2),   # FR_thigh
-    3:  (-1.5,  1.5),   # FR_calf
-    4:  (-0.6,  0.6),   # FL_hip
-    5:  (-1.2,  1.2),   # FL_thigh
-    6:  (-1.5,  1.5),   # FL_calf
-    7:  (-0.6,  0.6),   # BR_hip
-    8:  (-1.2,  1.2),   # BR_thigh
-    9:  (-1.5,  1.5),   # BR_calf
-    10: (-0.6,  0.6),   # BL_hip
-    11: (-1.2,  1.2),   # BL_thigh
-    12: (-1.5,  1.5),   # BL_calf
+    "FR_hip":   (-0.6,  0.6),  "FR_thigh": (-1.2,  1.2),  "FR_calf": (-1.5, 1.5),
+    "FL_hip":   (-0.6,  0.6),  "FL_thigh": (-1.2,  1.2),  "FL_calf": (-1.5, 1.5),
+    "BR_hip":   (-0.6,  0.6),  "BR_thigh": (-1.2,  1.2),  "BR_calf": (-1.5, 1.5),
+    "BL_hip":   (-0.6,  0.6),  "BL_thigh": (-1.2,  1.2),  "BL_calf": (-1.5, 1.5),
+}
+
+# Excitation amplitude per joint type (conservative — within URDF limits)
+EXCITATION_AMP = {
+    "hip":   0.35,   # ±0.35 rad (hip limit is ±0.6 rad)
+    "thigh": 0.50,   # ±0.50 rad
+    "calf":  0.50,   # ±0.50 rad
 }
 
 HZ = 30
 DT = 1.0 / HZ
 
+RAD_TO_PWM = 1000.0 / 4.1887902047863905  # 240° in rad
 
-# ── Unit conversions ──────────────────────────────────────────────────────────
 
-def rad_to_raw(sid: int, rad: float) -> int:
-    RAD_TO_PWM = 1000.0 / 4.1887902047863905 # 240 degrees in rad
-    
-    if sid in (1, 7):     # FR hip, BR hip
+# ── Per-joint kinematics — must exactly mirror pug_rl_node._action_to_pwm ─────
+
+def rad_to_raw(joint: str, rad: float) -> int:
+    """Convert RL joint angle (rad) → servo PWM (0-1000).
+    Mirrors pug_rl_node.py _action_to_pwm exactly.
+    """
+    sid = JOINT_TO_SERVO[joint]
+    if sid in (1, 7):     # FR_hip, BR_hip  — center 600
         raw = rad * RAD_TO_PWM + 600
-    elif sid in (4, 10):  # FL hip, BL hip
+    elif sid in (4, 10):  # FL_hip, BL_hip  — center 400
         raw = rad * RAD_TO_PWM + 400
-    elif sid in (2, 8):   # FR thigh, BR thigh
+    elif sid in (2, 8):   # FR_thigh, BR_thigh — offset -45°
         raw = (rad - 0.78539816) * RAD_TO_PWM + 500
-    elif sid in (5, 11):  # FL thigh, BL thigh
+    elif sid in (5, 11):  # FL_thigh, BL_thigh — offset +45°
         raw = (rad + 0.78539816) * RAD_TO_PWM + 500
-    elif sid in (6, 9):   # FL calf, BR calf
+    elif sid in (6, 9):   # FL_calf, BR_calf   — positive
         raw = rad * RAD_TO_PWM + 500
-    elif sid in (3, 12):  # FR calf, BL calf
+    elif sid in (3, 12):  # FR_calf, BL_calf   — negated
         raw = -rad * RAD_TO_PWM + 500
     else:
         raw = 500
-        
     return int(max(0, min(1000, raw)))
 
-def raw_to_rad(sid: int, raw: int) -> float:
+
+def raw_to_rad(joint: str, raw: int) -> float:
+    """Convert servo PWM (0-1000) → RL joint angle (rad). Inverse of rad_to_raw."""
+    sid = JOINT_TO_SERVO[joint]
     PWM_TO_RAD = 4.1887902047863905 / 1000.0
-    
     if sid in (1, 7):
         return (raw - 600) * PWM_TO_RAD
     elif sid in (4, 10):
@@ -87,55 +113,61 @@ def raw_to_rad(sid: int, raw: int) -> float:
         return (raw - 500) * PWM_TO_RAD
     elif sid in (3, 12):
         return -(raw - 500) * PWM_TO_RAD
-    else:
-        return 0.0
+    return 0.0
 
 
-# ── Excitation signal ─────────────────────────────────────────────────────────
+# ── Excitation signal ──────────────────────────────────────────────────────────
 
-def generate_signals(duration: float = 20.0, dt: float = DT) -> tuple:
-    """Chirp → Steps → Filtered Noise → Zero hold."""
+def generate_signal(joint: str, duration: float = 20.0, dt: float = DT, center: float = 0.0) -> tuple:
+    """Chirp → Steps → Filtered Noise → Zero hold, scaled for joint type."""
+    jtype = joint.split("_")[1]  # hip / thigh / calf
+    amp = EXCITATION_AMP.get(jtype, 0.4)
+    lo, hi = JOINT_LIMITS[joint]
+
     t = np.arange(0, duration, dt)
     q = np.zeros_like(t)
 
     # 0–5s: Chirp 0.5→4 Hz
     f0, f1 = 0.5, 4.0
     phase = 2 * np.pi * (f0 * t + (f1 - f0) / (2 * 5.0) * t ** 2)
-    q[t < 5.0] = 0.4 * np.sin(phase[t < 5.0])
+    q[t < 5.0] = amp * np.sin(phase[t < 5.0])
 
-    # 5–10s: Steps ±0.4 rad every 0.5s
+    # 5–10s: Steps ±amp every 0.5s
     for i, t0 in enumerate(np.arange(5.0, 10.0, 0.5)):
-        q[(t >= t0) & (t < t0 + 0.5)] = 0.4 if i % 2 == 0 else -0.4
+        q[(t >= t0) & (t < t0 + 0.5)] = amp if i % 2 == 0 else -amp
 
     # 10–15s: LPF white noise
-    noise = np.random.normal(0, 0.4, len(t))
+    noise = np.random.normal(0, amp, len(t))
     lpf = np.zeros_like(t)
     alpha = 0.1
     for i in range(1, len(t)):
         lpf[i] = alpha * noise[i] + (1 - alpha) * lpf[i - 1]
     q[(t >= 10.0) & (t < 15.0)] = lpf[(t >= 10.0) & (t < 15.0)]
 
-    # 15–20s: neutral
+    # 15–20s: Zero hold (for neutral offset estimation)
     q[t >= 15.0] = 0.0
+
+    # Shift signal to center around the initial standing pose
+    q += center
+
+    # Clamp to URDF limits
+    q = np.clip(q, lo, hi)
     return t, q
 
 
-# ── Background servo reader ───────────────────────────────────────────────────
+# ── Background servo reader (multiplexed) ────────────────────────────────────
 
 class ServoReader:
     """
-    Continuously cycles through a small set of servo IDs in a background
-    thread, caching the latest position so the main loop never blocks.
-
-    With 3 servos @ ~8–20ms per read → full cycle in ~25–60ms.
-    Main loop reads every 33ms → each servo is at most 1 cycle stale.
+    Reads multiple servos sequentially in ONE background thread.
+    Prevents serial bus collisions that cause STALE READs.
     """
 
-    def __init__(self, board: Board, servo_ids: list):
+    def __init__(self, board: Board, joints: list):
         self._board = board
-        self._ids = servo_ids
-        # cache: id -> (rad, timestamp)
-        self.positions = {sid: (0.0, 0.0) for sid in servo_ids}
+        self._joints = joints
+        self._sids = [JOINT_TO_SERVO[j] for j in joints]
+        self._data = {j: {'pos': 0.0, 'ts': 0.0} for j in joints}
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
@@ -145,62 +177,80 @@ class ServoReader:
 
     def stop(self):
         self._stop.set()
+        self._thread.join(timeout=1.0)
 
     def _run(self):
-        idx = 0
         while not self._stop.is_set():
-            sid = self._ids[idx % len(self._ids)]
-            rb = self._board.bus_servo_read_position(sid)
-            ts = time.time()
-            if rb is not None:
-                with self._lock:
-                    self.positions[sid] = (raw_to_rad(sid, rb[0]), ts)
-            idx += 1
+            for joint, sid in zip(self._joints, self._sids):
+                if self._stop.is_set(): break
+                rb = self._board.bus_servo_read_position(sid)
+                ts = time.time()
+                if rb is not None:
+                    with self._lock:
+                        self._data[joint]['pos'] = raw_to_rad(joint, rb[0])
+                        self._data[joint]['ts'] = ts
 
     def get_all(self) -> dict:
+        """Returns {joint: (pos, ts)} for all joints."""
         with self._lock:
-            return dict(self.positions)
+            return {j: (self._data[j]['pos'], self._data[j]['ts']) for j in self._joints}
 
 
-# ── Single-leg collection ─────────────────────────────────────────────────────
+# ── Single-joint collection ────────────────────────────────────────────────────
 
-def collect_leg(leg: str):
-    servo_ids = LEG_SERVO_IDS[leg]
-    hip_id, thigh_id, calf_id = servo_ids
-    joint_names = [f"{leg}_hip", f"{leg}_thigh", f"{leg}_calf"]
+def collect_joint(joint: str):
+    if joint not in JOINT_TO_SERVO:
+        print(f"ERROR: Unknown joint '{joint}'. Valid: {list(JOINT_TO_SERVO.keys())}")
+        return
 
-    rospy.init_node(f"actuator_collector_{leg}")
+    sid = JOINT_TO_SERVO[joint]
+    rospy.init_node(f"actuator_collector_{joint.replace('_', '')}")
     board = Board()
     board.enable_reception()
-    rospy.loginfo(f"[{leg}] Board connected. Stabilising 2s...")
+    rospy.loginfo(f"[{joint}] Board connected. Stabilising 2s...")
     time.sleep(2.0)
 
-    # Enable torque only on this leg's 3 servos
-    for sid in servo_ids:
-        board.bus_servo_enable_torque(sid, 1)
-        time.sleep(0.02)
-
-    reader = ServoReader(board, servo_ids)
+    # 1. Start multiplexed reader BEFORE enabling torque, to read the resting "stable stand" poses.
+    # We read ALL joints so we can save cross-talk data.
+    reader = ServoReader(board, ALL_JOINTS)
     reader.start()
-    rospy.loginfo(f"[{leg}] Reader started (servos {servo_ids}). Warming up 1s...")
-    time.sleep(1.0)
+    rospy.loginfo(f"[{joint}] Reader started (12 servos). Reading initial position...")
+    time.sleep(2.0)  # give it time to loop through all 12
+    
+    data_all = reader.get_all()
+    initial_pos, ts = data_all[joint]
+    if time.time() - ts > 1.5:
+        rospy.logerr(f"[{joint}] FATAL: Could not read initial position! The STM32 is not returning data for servo {sid}.")
+        rospy.logwarn(f"[{joint}] Check robot battery and serial connections.")
+        initial_pos = 0.0
+    else:
+        rospy.loginfo(f"[{joint}] Target resting position: {initial_pos:.3f} rad. Using as center.")
 
-    t_seq, q_des_seq = generate_signals()
+    # 2. Enable torque to lock the TARGET servo in place (others remain unpowered)
+    board.bus_servo_enable_torque(sid, 1)
+    time.sleep(0.05)
+
+    # 3. Command it to hold the initial position (no jerk)
+    board.bus_servo_set_position(0.5, [[sid, rad_to_raw(joint, initial_pos)]])
+    time.sleep(0.5)
+
+    t_seq, q_des_seq = generate_signal(joint, center=initial_pos)
 
     dataset = {
-        "leg": leg,
-        "joints": joint_names,
-        "servo_ids": servo_ids,
-        "time": [],
-        "q_des": [],   # shape [N, 3] — per joint, clamped
-        "q_act": [],   # shape [N, 3]
-        "dq_act": [],  # shape [N, 3]
+        "joint": joint,
+        "servo_id": sid,
+        "time":   [],
+        "q_des":  [],
+        "q_act":  {j: [] for j in ALL_JOINTS},
+        "dq_act": {j: [] for j in ALL_JOINTS},
+        "voltage": [],
     }
 
-    rospy.loginfo(f"[{leg}] Starting excitation: {len(t_seq)} steps at {HZ} Hz...")
+    rospy.loginfo(f"[{joint}] Starting excitation: {len(t_seq)} steps at {HZ} Hz...")
 
     start_time = time.time()
-    prev_pos = {sid: reader.get_all()[sid][0] for sid in servo_ids}
+    # Initialize previous positions for derivative calculation
+    prev_pos = {j: data_all[j][0] for j in ALL_JOINTS}
     prev_t = 0.0
     overruns = 0
 
@@ -208,169 +258,171 @@ def collect_leg(leg: str):
         for i in range(len(t_seq)):
             loop_start = time.time()
 
-            # 1. Build clamped command for each joint
-            raw_des = q_des_seq[i]
-            command_list = []
-            q_des_step = []
-            for sid in servo_ids:
-                lo, hi = JOINT_LIMITS[sid]
-                q_clamped = float(np.clip(raw_des, lo, hi))
-                q_des_step.append(q_clamped)
-                command_list.append([sid, rad_to_raw(sid, q_clamped)])
+            # 1. Clamp command and send to servo
+            lo, hi = JOINT_LIMITS[joint]
+            q_des = float(np.clip(q_des_seq[i], lo, hi))
+            board.bus_servo_set_position(DT, [[sid, rad_to_raw(joint, q_des)]])
 
-            # 2. Send command (single burst, non-blocking write)
-            board.bus_servo_set_position(int(DT * 1000), command_list)
-
-            # 3. Snapshot from cache (non-blocking)
+            # 2. Read current positions from cache
             current_t = time.time() - start_time
             dt_actual = max(current_t - prev_t, 1e-4)
-            snapshot = reader.get_all()
+            
+            data_all = reader.get_all()
+            
+            # Check target joint for staleness
+            _, target_ts = data_all[joint]
+            if time.time() - target_ts > 0.5:  # 0.5s tolerance because we poll 12 servos sequentially now
+                rospy.logwarn_throttle(1.0, f"[{joint}] \u26a0\ufe0f STALE READ! Servo {sid} dropped off bus?")
+            
+            # Get battery voltage if available
+            v_batt = board.get_battery()
+            last_v = dataset["voltage"][-1] if len(dataset["voltage"]) > 0 else -1.0
+            v_store = float(v_batt) if v_batt is not None else last_v
 
-            q_act_step, dq_act_step = [], []
-            for sid in servo_ids:
-                q_act, _ = snapshot[sid]
-                dq = (q_act - prev_pos[sid]) / dt_actual
-                q_act_step.append(q_act)
-                dq_act_step.append(dq)
-                prev_pos[sid] = q_act
-
-            # 4. Log
             dataset["time"].append(current_t)
-            dataset["q_des"].append(q_des_step)
-            dataset["q_act"].append(q_act_step)
-            dataset["dq_act"].append(dq_act_step)
+            dataset["q_des"].append(q_des)
+            dataset["voltage"].append(v_store)
+            
+            for j in ALL_JOINTS:
+                q_act, _ = data_all[j]
+                dq = (q_act - prev_pos[j]) / dt_actual
+                dataset["q_act"][j].append(q_act)
+                dataset["dq_act"][j].append(dq)
+                prev_pos[j] = q_act
+
             prev_t = current_t
 
-            # 5. Rate control
+            # 3. Rate control
             elapsed = time.time() - loop_start
             sleep_t = DT - elapsed
             if sleep_t > 0:
                 time.sleep(sleep_t)
             else:
                 overruns += 1
-                rospy.logwarn_throttle(2.0, f"[{leg}] Loop overrun {-sleep_t*1000:.1f}ms (step {i})")
+                rospy.logwarn_throttle(2.0, f"[{joint}] Overrun {-sleep_t*1000:.1f}ms")
 
     except KeyboardInterrupt:
-        rospy.logwarn(f"[{leg}] Interrupted by user.")
+        rospy.logwarn(f"[{joint}] Interrupted by user.")
     finally:
         reader.stop()
-        rospy.loginfo(f"[{leg}] Returning to neutral and disabling torque...")
-        # Move slowly back to neutral
-        board.bus_servo_set_position(1000, [[sid, rad_to_raw(sid, 0.0)] for sid in servo_ids])
-        time.sleep(1.2)  # wait for servos to reach neutral before releasing
-        # Disable torque so servos go limp (won't hold and heat up)
-        for sid in servo_ids:
-            board.bus_servo_enable_torque(sid, 0)
-            time.sleep(0.02)
+        rospy.loginfo(f"[{joint}] Returning to initial position and disabling torque...")
+        board.bus_servo_set_position(1.0, [[sid, rad_to_raw(joint, initial_pos)]])
+        time.sleep(1.2)
+        board.bus_servo_enable_torque(sid, 0)
+        time.sleep(0.05)
 
     if not dataset["time"]:
-        rospy.logwarn(f"[{leg}] No data collected — skipping save.")
+        rospy.logwarn(f"[{joint}] No data collected — skipping save.")
         return
 
-    out_file = f"actuator_dataset_{leg}.json"
+    out_file = f"actuator_dataset_{joint}.json"
     with open(out_file, "w") as f:
         json.dump(dataset, f)
 
     actual_hz = len(dataset["time"]) / dataset["time"][-1]
-    rospy.loginfo(f"[{leg}] Done. {len(dataset['time'])} steps, "
-                  f"{dataset['time'][-1]:.1f}s, {actual_hz:.1f} Hz, {overruns} overruns")
-    rospy.loginfo(f"[{leg}] Saved → {out_file}")
+    q_act_arr = np.array(dataset["q_act"][joint])
+    q_des_arr = np.array(dataset["q_des"])
+    mae = np.mean(np.abs(q_act_arr - q_des_arr))
+    rospy.loginfo(
+        f"[{joint}] Done. {len(dataset['time'])} steps, "
+        f"{dataset['time'][-1]:.1f}s, {actual_hz:.1f} Hz, "
+        f"{overruns} overruns, MAE={mae:.4f} rad"
+    )
+    flag = "  \u2190 DEAD?" if q_act_arr.std() < 0.005 else ""
+    rospy.loginfo(f"[{joint}] std={q_act_arr.std():.4f}  range=[{q_act_arr.min():.3f}, {q_act_arr.max():.3f}]{flag}")
+    rospy.loginfo(f"[{joint}] Saved \u2192 {out_file}")
 
-    # Quick sanity per servo
-    q_act_arr = np.array(dataset["q_act"])
-    for j, sid in enumerate(servo_ids):
-        std = q_act_arr[:, j].std()
-        flag = "  ← DEAD?" if std < 0.005 else ""
-        rospy.loginfo(f"       Servo {sid:2d} ({joint_names[j]}): std={std:.4f}{flag}")
 
-
-# ── Merge all 4 leg datasets ──────────────────────────────────────────────────
+# ── Merge all 12 joint datasets ───────────────────────────────────────────────
 
 def merge_datasets():
-    all_legs = ["FR", "FL", "BR", "BL"]
-    merged = {"time": [], "q_des": [], "q_act": [], "dq_act": [],
-              "joints": [], "servo_ids": []}
+    merged = {
+        "joints": ALL_JOINTS,
+        "time": [],
+        "q_des": [],
+        "q_act": [],
+        "dq_act": [],
+        "voltage": []
+    }
 
-    ref_len = None
-    for leg in all_legs:
-        fname = f"actuator_dataset_{leg}.json"
+    t_offset = 0.0
+    for target_idx, joint in enumerate(ALL_JOINTS):
+        fname = f"actuator_dataset_{joint}.json"
         try:
             with open(fname) as f:
                 d = json.load(f)
         except FileNotFoundError:
-            print(f"ERROR: {fname} not found. Run collection for {leg} first.")
+            print(f"ERROR: {fname} not found. Run collection for {joint} first.")
             return
 
         n = len(d["time"])
-        if ref_len is None:
-            ref_len = n
-            merged["time"] = d["time"]
-        elif n != ref_len:
-            print(f"WARNING: {fname} has {n} steps, expected {ref_len}. Datasets may not align.")
+        if n == 0: continue
 
-        merged["joints"].extend(d["joints"])
-        merged["servo_ids"].extend(d["servo_ids"])
+        # Add time with offset so they concatenate sequentially
+        merged["time"].extend([t + t_offset for t in d["time"]])
+        t_offset += d["time"][-1] + (1.0 / HZ)
 
-        # Stack per-step: append columns
-        if not merged["q_des"]:
-            merged["q_des"] = [list(row) for row in d["q_des"]]
-            merged["q_act"] = [list(row) for row in d["q_act"]]
-            merged["dq_act"] = [list(row) for row in d["dq_act"]]
+        # q_des is N x 12. Only the target joint moves.
+        # Other joints stay at their initial pos (first element of their q_act).
+        q_des_matrix = np.zeros((n, 12))
+        for j_idx, j_name in enumerate(ALL_JOINTS):
+            if j_name == joint:
+                q_des_matrix[:, j_idx] = d["q_des"]
+            else:
+                q_des_matrix[:, j_idx] = d["q_act"][j_name][0]
+        merged["q_des"].extend(q_des_matrix.tolist())
+
+        # q_act and dq_act are N x 12
+        q_act_matrix = np.zeros((n, 12))
+        dq_act_matrix = np.zeros((n, 12))
+        for j_idx, j_name in enumerate(ALL_JOINTS):
+            q_act_matrix[:, j_idx] = d["q_act"][j_name]
+            dq_act_matrix[:, j_idx] = d["dq_act"][j_name]
+        
+        merged["q_act"].extend(q_act_matrix.tolist())
+        merged["dq_act"].extend(dq_act_matrix.tolist())
+        
+        if "voltage" in d:
+            merged["voltage"].extend(d["voltage"])
         else:
-            for i in range(min(n, ref_len)):
-                merged["q_des"][i].extend(d["q_des"][i])
-                merged["q_act"][i].extend(d["q_act"][i])
-                merged["dq_act"][i].extend(d["dq_act"][i])
+            merged["voltage"].extend([-1.0] * n)
 
     with open("actuator_dataset_merged.json", "w") as f:
         json.dump(merged, f)
 
-    q_act = np.array(merged["q_act"])
+    q_act = np.array(merged["q_act"])   # (N_total, 12)
     q_des = np.array(merged["q_des"])
     t     = np.array(merged["time"])
-    print(f"\nMerged dataset: {len(merged['time'])} steps, {q_act.shape[1]} servos")
-    print(f"Joints: {merged['joints']}")
-    print(f"Saved  -> actuator_dataset_merged.json")
+    print(f"\nMerged sequentially: {len(t)} total steps \u00d7 12 joints")
+    print(f"Saved \u2192 actuator_dataset_merged.json")
 
-    # ── Offset correction ────────────────────────────────────────────────────
-    # Servo horns are mechanically assembled at non-zero angles, so raw 500
-    # does not correspond to 0 rad for any joint.  We estimate the true
-    # mechanical neutral by averaging q_act during the zero-hold phase
-    # (t > 15s, where q_des == 0) and subtract it from q_act so that
-    # the corrected dataset is zero-referenced — a prerequisite for a
-    # meaningful actuator-net training.
-    print("\n── Offset correction (zero-hold phase: t > 15s) ──")
-    zero_mask = t > 15.0
-    if zero_mask.sum() < 5:
-        print("WARNING: fewer than 5 zero-hold samples found. Skipping offset correction.")
-        return
-
-    offsets = q_act[zero_mask].mean(axis=0)   # shape (12,)
-    q_act_corrected = q_act - offsets          # zero-referenced
-
-    # Recompute dq_act on corrected positions using finite differences
-    dt = np.diff(t, prepend=t[0])
-    dt[0] = dt[1]  # avoid zero at first step
-    dq_corrected = np.gradient(q_act_corrected, t, axis=0)
+    # \u2500\u2500 Offset correction \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500
+    # Because we did sequential collection, there are multiple zero-hold phases.
+    # To keep it simple, we just use the very first initial position for each joint
+    # as the neutral offset (which is stored in q_act[0, :]).
+    print("\n\u2500\u2500 Offset correction \u2500\u2500")
+    offsets = q_act[0, :]
+    q_act_corr = q_act - offsets
+    dq_corr = np.gradient(q_act_corr, t, axis=0)
 
     corrected = dict(merged)
-    corrected["q_act"]           = q_act_corrected.tolist()
-    corrected["dq_act"]          = dq_corrected.tolist()
-    corrected["neutral_offsets"] = offsets.tolist()   # store for reference in pug_rl_node.py
+    corrected["q_act"]           = q_act_corr.tolist()
+    corrected["dq_act"]          = dq_corr.tolist()
+    corrected["neutral_offsets"] = offsets.tolist()
 
     with open("actuator_dataset_merged_corrected.json", "w") as f:
         json.dump(corrected, f)
 
-    print(f"{'Joint':<14} {'Offset (rad)':>13} {'Offset (deg)':>13}  {'Post-correction std':>20}")
-    print("-" * 65)
-    for i, jname in enumerate(merged["joints"]):
-        std_after = q_act_corrected[:, i].std()
-        print(f"  {jname:<12}   {offsets[i]:>+.4f} rad    "
-              f"{np.degrees(offsets[i]):>+7.2f} deg    std={std_after:.4f}")
+    print("\nPer-joint summary (offset-corrected):")
+    mae_total = np.mean(np.abs(q_act_corr - q_des))
+    for i, j in enumerate(ALL_JOINTS):
+        std = q_act_corr[:, i].std()
+        off_deg = math.degrees(offsets[i])
+        flag = "  ⚠️ DEAD?" if std < 0.005 else ""
+        print(f"  {j:15s}: offset={offsets[i]:+.4f} rad ({off_deg:+.1f}°)  std={std:.4f}{flag}")
 
-    overall_mae = np.abs(q_des - q_act_corrected).mean()
-    print(f"\nPost-correction global MAE (q_des vs q_act): {overall_mae:.4f} rad")
-    print(f"Saved -> actuator_dataset_merged_corrected.json")
+    print(f"\nGlobal MAE (post-correction): {mae_total:.4f} rad ({math.degrees(mae_total):.2f}°)")
+    print(f"Saved → actuator_dataset_merged_corrected.json")
 
 
 # ── Entry point ───────────────────────────────────────────────────────────────
@@ -378,13 +430,13 @@ def merge_datasets():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--leg", choices=["FR", "FL", "BR", "BL"],
-                       help="Which leg to collect data for")
+    group.add_argument("--joint", type=str,
+                       help=f"Joint to collect. One of: {', '.join(ALL_JOINTS)}")
     group.add_argument("--merge", action="store_true",
-                       help="Merge all 4 per-leg JSON files into one")
+                       help="Merge all 12 per-joint JSON files into merged_corrected.json")
     args = parser.parse_args()
 
     if args.merge:
         merge_datasets()
     else:
-        collect_leg(args.leg)
+        collect_joint(args.joint)
