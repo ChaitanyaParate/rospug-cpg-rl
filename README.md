@@ -354,7 +354,7 @@ Measured with torque **off**, robot on flat ground. These are the physical mecha
 | BL_thigh | **-0.0063** | -0.4° |
 | BL_calf | **+0.1005** | +5.8° |
 
-> **RL Training:** Add these values to `default_joint_pos` in `rospug_env_cfg.py` so Isaac Lab's sim zero-pose matches hardware. Also subtract them when initialising `self._joint_pos` at node startup in `pug_rl_node.py`. The `neutral_offsets` array in `actuator_dataset_merged_corrected_v6.json` contains them in canonical joint order.
+> **⚠️ CRITICAL:** Do **NOT** apply these offsets in Isaac Lab! The simulated URDF has perfect geometry where `0.0` is exactly straight. These measured offsets are physical servo horn assembly misalignments unique to the real robot. You must only apply them (subtract them) in `pug_rl_node.py` on the Jetson Nano so the hardware behaves identically to the `0.0`-centered simulation.
 
 #### PWM Kinematics Convention
 

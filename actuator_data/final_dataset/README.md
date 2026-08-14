@@ -47,7 +47,9 @@ Joint:  BR_hip   BR_thigh  BR_calf  BL_hip   BL_thigh  BL_calf
 
 ## Neutral Offsets (physical rest positions)
 
-These were subtracted from `q_act` during the merge step. To get absolute joint angles, add them back. To initialise the Isaac Lab sim zero-pose to match hardware, add these to `default_joint_pos` in `rospug_env_cfg.py`.
+These were subtracted from `q_act` during the merge step. To get absolute joint angles on the hardware, add them back.
+
+> **⚠️ CRITICAL:** Do **NOT** add these to `default_joint_pos` in `rospug_env_cfg.py` (Isaac Lab)! The simulated URDF has perfect geometry where `0.0` is exactly straight. These measured offsets are physical servo horn assembly misalignments unique to the real robot. You must only apply them (subtract them) in `pug_rl_node.py` on the Jetson Nano so the hardware behaves identically to the `0.0`-centered simulation.
 
 | Joint | Offset (rad) | Offset (°) |
 |---|---|---|

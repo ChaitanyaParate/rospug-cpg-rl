@@ -57,7 +57,7 @@ Measured from `actuator_dataset_merged_corrected_v6.json` — the physical joint
 | BL_thigh | 11 | **-0.0063 rad** | **-0.4°** | Near-zero |
 | BL_calf | 12 | **+0.1005 rad** | **+5.8°** | Slight calf backward |
 
-> **RL Training Note:** These offsets must be subtracted when initialising `self._joint_pos` in `pug_rl_node.py` at startup, or added to the Isaac Lab `default_joint_pos` in `rospug_env_cfg.py` so the simulator's zero-pose matches hardware. The `neutral_offsets` field in `actuator_dataset_merged_corrected_v6.json` contains these values in joint order.
+> **⚠️ CRITICAL:** Do **NOT** apply these offsets in Isaac Lab! The simulated URDF has perfect geometry where `0.0` is exactly straight. These measured offsets are physical servo horn assembly misalignments unique to the real robot. You must only apply them (subtract them) in `pug_rl_node.py` on the Jetson Nano so the hardware behaves identically to the `0.0`-centered simulation.
 
 ### 1.4 Excitation Signal Amplitudes (Validated Safe)
 
