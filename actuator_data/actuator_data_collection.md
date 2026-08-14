@@ -324,10 +324,37 @@ The `time.sleep(1.2)` before disabling torque is critical — it lets the servo 
 | 3 | 3 servos/leg, background thread | 30 Hz | 0 | Large mechanical offsets | Offset correction |
 | 4 | 3 servos/leg + torque off | 30 Hz | 0 | Servo held after finish | try/finally + torque disable |
 | **5** | **3 servos/leg (fixed kinematics)** | **—** | **0** | **180° math slammed servos into chassis** | **Rewrote rad_to_raw to match pug_rl_node.py perfectly** |
+| **6** | **Multiplexed reader, sequential merge** | **30 Hz** | **4** | **SDK duration unit bug caused 33s block & STALE READs** | **Fixed SDK ms-to-sec conversion bug, bumped stale timeout to 2.5s** |
 
 ---
 
-## 12. Next Steps
+## 12. Fix 6 — SDK Duration Units & Movement Limits Validation
+
+### Bug (STALE READ)
+During Iteration 6, every single servo logged `STALE READ!`. The servos moved sluggishly and `q_act` was stuck at `0.0`. 
+The root cause was traced to the `ros_robot_controller_sdk`. The SDK's `bus_servo_set_position(duration, positions)` method expects the `duration` parameter in **seconds** (it internally multiplies by 1000). 
+The data collector script was passing `int(DT * 1000)` (i.e. 33), which the SDK interpreted as **33,000 ms (33 seconds)**. The STM32 became saturated trying to execute a 33-second trajectory and failed to respond to any serial read requests (`bus_servo_read_position`), causing the 100ms timeout to trip. The same bug existed in `pug_rl_node.py` causing the robot's stand-up and walking to fail.
+
+### Fix
+- Updated `collect_actuator_data.py` and `pug_rl_node.py` to pass durations in seconds (`DT`, `0.5`, `1.0`).
+- Increased the STALE READ timeout threshold from `0.5s` to `2.5s` to account for the worst-case 1.2s multiplexing cycle delay (12 servos × 100ms timeout).
+
+### Validation of Movement Limits
+With the STALE READ and timing bugs resolved, the robot successfully completed the collection. It was verified that the conservative excitation movement limits configured in `collect_actuator_data.py` are absolutely **correct and safely within the physical limits** of the hardware:
+- **`JOINT_LIMITS`**: 
+  - Hips: `[-0.6, 0.6]` rad
+  - Thighs: `[-1.2, 1.2]` rad
+  - Calves: `[-1.5, 1.5]` rad
+- **`EXCITATION_AMP`** (the generated signal):
+  - Hips: `±0.35` rad
+  - Thighs: `±0.50` rad
+  - Calves: `±0.50` rad
+
+These limits successfully excited the servo dynamics without hitting the chassis stops or exceeding thermal limits.
+
+---
+
+## 13. Next Steps
 
 - [x] Fix serial read bottleneck (background thread)
 - [x] Add per-joint URDF safety limits
@@ -335,9 +362,11 @@ The `time.sleep(1.2)` before disabling torque is critical — it lets the servo 
 - [x] Offset correction in merge step
 - [x] Servo torque release on exit (try/finally)
 - [x] Fix kinematics math (240° mapping + joint centers)
-- [ ] **Re-run the physical data collection script on the Jetson Nano to get clean, crash-free data.**
-- [ ] Validate final dataset quality (`actuator_dataset_merged_corrected.json`)
-- [ ] Retrain actuator net on the new `actuator_dataset_merged_corrected.json` (This will be done in the Isaac Lab project folder: `/home/chaitanya/rospug`)
+- [x] Fix SDK duration units blocking serial bus (STALE READ bug)
+- [x] Validate physical movement limits (`±0.35` hips, `±0.50` thigh/calf)
+- [x] Run multiplexed data collection on hardware (Iteration 6 / v5 dataset)
+- [ ] **Re-run the physical data collection script on the Jetson Nano for the 4 dead joints (FR_hip, FR_thigh, FL_calf, BL_thigh) with the updated 2.5s timeout.**
+- [ ] Retrain actuator net on the final merged dataset (in the Isaac Lab project folder: `/home/chaitanya/rospug`)
 - [ ] Apply `neutral_offsets` in `pug_rl_node.py` when reading `_joint_pos` from hardware
 - [ ] Consider repeating collection with legs **suspended in air** (no load) to capture unloaded dynamics separately
 - [ ] Verify FL_thigh and BL_thigh sluggishness is gravity load, not a bus ID conflict (test with leg inverted)

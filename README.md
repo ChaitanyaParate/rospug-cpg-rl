@@ -295,6 +295,8 @@ rospug_ws/
 | **Actual Jetson inference rate** | **~49–51 Hz** | LSTM takes ~14 ms; effective rate is half the configured 100 Hz |
 | Max RTT spike | 111.4 ms | Include in latency buffer; not a typical value |
 
+> ⚠️ **SDK Timing Bug (Fixed):** The Hiwonder SDK's `bus_servo_set_position` expects duration in **seconds** (it multiplies by 1000 internally). Passing millisecond values (e.g. 33) caused the STM32 to block the serial bus for 33 seconds, leading to immediate `STALE READ!` timeouts when trying to query servo positions. This was corrected in both `collect_actuator_data.py` and `pug_rl_node.py`.
+
 ### Actuator Dynamics (Unloaded)
 
 | Metric | Hip | Thigh | Calf |
