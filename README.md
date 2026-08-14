@@ -309,8 +309,65 @@ rospug_ws/
 | Step rise time (large signal) | 120.3 ms | 78.4 ms | 100.7 ms |
 | Step settling time (2%) | 237.3 ms | 231.9 ms | 221.6 ms |
 | Backlash | 0.00021 rad | 0.00021 rad | **0.00168 rad** |
+| Global MAE (Actuator-Net training data) | — | — | **0.1837 rad (10.52°)** |
 
 > CPG commands above **1.5 Hz** accumulate >40° phase lag on the thigh. Calf has 8× more backlash than hip/thigh due to the four-bar linkage.
+
+### Joint Configuration — Validated Hardware Reference
+
+> ✅ All values below are validated on physical hardware (`actuator_dataset_merged_corrected_v6.json`, 2026-08-14).  
+> Full reference: `actuator_data/actuator_data_collection.md` Section 1.
+
+#### Servo ID Mapping & URDF Joint Limits
+
+| Joint | Servo ID | URDF Min (rad) | URDF Max (rad) | URDF Min (°) | URDF Max (°) |
+|---|---|---|---|---|---|
+| FR_hip | 1 | -0.6 | +0.6 | -34.4° | +34.4° |
+| FR_thigh | 2 | -1.2 | +1.2 | -68.8° | +68.8° |
+| FR_calf | 3 | -1.5 | +1.5 | -85.9° | +85.9° |
+| FL_hip | 4 | -0.6 | +0.6 | -34.4° | +34.4° |
+| FL_thigh | 5 | -1.2 | +1.2 | -68.8° | +68.8° |
+| FL_calf | 6 | -1.5 | +1.5 | -85.9° | +85.9° |
+| BR_hip | 7 | -0.6 | +0.6 | -34.4° | +34.4° |
+| BR_thigh | 8 | -1.2 | +1.2 | -68.8° | +68.8° |
+| BR_calf | 9 | -1.5 | +1.5 | -85.9° | +85.9° |
+| BL_hip | 10 | -0.6 | +0.6 | -34.4° | +34.4° |
+| BL_thigh | 11 | -1.2 | +1.2 | -68.8° | +68.8° |
+| BL_calf | 12 | -1.5 | +1.5 | -85.9° | +85.9° |
+
+#### Validated Neutral (Stable Stand) Rest Positions
+
+Measured with torque **off**, robot on flat ground. These are the physical mechanical zeros.
+
+| Joint | Rest Position (rad) | Rest Position (°) |
+|---|---|---|
+| FR_hip | **-0.4147** | -23.8° |
+| FR_thigh | **+0.0063** | +0.4° |
+| FR_calf | **-0.1005** | -5.8° |
+| FL_hip | **+0.4147** | +23.8° |
+| FL_thigh | **-0.0063** | -0.4° |
+| FL_calf | **-0.1047** | -6.0° |
+| BR_hip | **-0.4231** | -24.2° |
+| BR_thigh | **+0.0063** | +0.4° |
+| BR_calf | **+0.1047** | +6.0° |
+| BL_hip | **+0.4273** | +24.5° |
+| BL_thigh | **-0.0063** | -0.4° |
+| BL_calf | **+0.1005** | +5.8° |
+
+> **RL Training:** Add these values to `default_joint_pos` in `rospug_env_cfg.py` so Isaac Lab's sim zero-pose matches hardware. Also subtract them when initialising `self._joint_pos` at node startup in `pug_rl_node.py`. The `neutral_offsets` array in `actuator_dataset_merged_corrected_v6.json` contains them in canonical joint order.
+
+#### PWM Kinematics Convention
+
+The servo bus uses 0–1000 raw counts (0–240°). `RAD_TO_PWM ≈ 238.7 counts/rad`.
+
+| Servo IDs | Joints | Center PWM | Sign | Note |
+|---|---|---|---|---|
+| 1, 7 | FR_hip, BR_hip | 600 | +1 | |
+| 4, 10 | FL_hip, BL_hip | 400 | +1 | Different center from right side |
+| 2, 8 | FR_thigh, BR_thigh | 500 | +1 | +45° URDF offset applied |
+| 5, 11 | FL_thigh, BL_thigh | 500 | +1 | -45° URDF offset applied |
+| 6, 9 | FL_calf, BR_calf | 500 | +1 | |
+| 3, 12 | FR_calf, BL_calf | 500 | **-1** | **Sign-inverted** — mirrored four-bar linkage |
 
 ### IMU (Static, Flat Surface, n=250)
 

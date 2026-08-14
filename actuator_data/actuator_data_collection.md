@@ -1,27 +1,108 @@
 # Actuator Data Collection — Findings & Process Log
 
 **Script:** `src/pug_bringup/scripts/collect_actuator_data.py`
-**Last updated:** 2026-08-12
+**Last updated:** 2026-08-14
 **Goal:** Collect `(q_des, q_act, dq_act)` tuples from all 12 ROSPug servos at 30 Hz to train a hardware **Actuator-Net** that models servo lag, friction, and backlash for more accurate sim-to-real transfer.
 
 ---
 
-## 1. Excitation Signal Design
+## 1. Hardware Reference — Joint Limits, Rest Positions & Servo Mapping
 
-The script drives servos through a 20-second combined excitation sequence to excite a wide range of servo dynamics:
+> ✅ **All values in this section are validated on physical hardware (v6 dataset, 2026-08-14).**  
+> These are the authoritative values for RL training, sim-to-real tuning, and `pug_rl_node.py` configuration.
 
-| Phase | Time | Signal | Purpose |
+### 1.1 Servo ID Mapping
+
+| Joint | Servo ID | Leg |
+|---|---|---|
+| FR_hip | 1 | Front-Right |
+| FR_thigh | 2 | Front-Right |
+| FR_calf | 3 | Front-Right |
+| FL_hip | 4 | Front-Left |
+| FL_thigh | 5 | Front-Left |
+| FL_calf | 6 | Front-Left |
+| BR_hip | 7 | Back-Right |
+| BR_thigh | 8 | Back-Right |
+| BR_calf | 9 | Back-Right |
+| BL_hip | 10 | Back-Left |
+| BL_thigh | 11 | Back-Left |
+| BL_calf | 12 | Back-Left |
+
+### 1.2 URDF Joint Limits (RL / control space)
+
+These are the **hard limits** clamped by `collect_actuator_data.py` and `pug_rl_node.py`. Actions outside these ranges are clipped before being sent to the servo bus.
+
+| Joint Type | Min (rad) | Max (rad) | Min (°) | Max (°) |
+|---|---|---|---|---|
+| Hip | -0.6 | +0.6 | -34.4° | +34.4° |
+| Thigh | -1.2 | +1.2 | -68.8° | +68.8° |
+| Calf | -1.5 | +1.5 | -85.9° | +85.9° |
+
+### 1.3 Validated Neutral (Stable Stand) Rest Positions
+
+Measured from `actuator_dataset_merged_corrected_v6.json` — the physical joint angle at the robot's stable standing pose with torque **off** (gravity-loaded, flat ground). These are the mechanical zeros of the hardware.
+
+| Joint | Servo ID | Rest Position (rad) | Rest Position (°) | Description |
+|---|---|---|---|---|
+| FR_hip | 1 | **-0.4147 rad** | **-23.8°** | Right hips rotate inward |
+| FR_thigh | 2 | **+0.0063 rad** | **+0.4°** | Near-zero — thigh at upright |
+| FR_calf | 3 | **-0.1005 rad** | **-5.8°** | Slight calf forward |
+| FL_hip | 4 | **+0.4147 rad** | **+23.8°** | Left hips rotate inward (sign-flipped) |
+| FL_thigh | 5 | **-0.0063 rad** | **-0.4°** | Near-zero |
+| FL_calf | 6 | **-0.1047 rad** | **-6.0°** | Slight calf forward |
+| BR_hip | 7 | **-0.4231 rad** | **-24.2°** | Right hips rotate inward |
+| BR_thigh | 8 | **+0.0063 rad** | **+0.4°** | Near-zero |
+| BR_calf | 9 | **+0.1047 rad** | **+6.0°** | Slight calf backward |
+| BL_hip | 10 | **+0.4273 rad** | **+24.5°** | Left hips rotate inward (sign-flipped) |
+| BL_thigh | 11 | **-0.0063 rad** | **-0.4°** | Near-zero |
+| BL_calf | 12 | **+0.1005 rad** | **+5.8°** | Slight calf backward |
+
+> **RL Training Note:** These offsets must be subtracted when initialising `self._joint_pos` in `pug_rl_node.py` at startup, or added to the Isaac Lab `default_joint_pos` in `rospug_env_cfg.py` so the simulator's zero-pose matches hardware. The `neutral_offsets` field in `actuator_dataset_merged_corrected_v6.json` contains these values in joint order.
+
+### 1.4 Excitation Signal Amplitudes (Validated Safe)
+
+These amplitudes produce clean, high-SNR data without hitting physical stops or triggering thermal cutoffs. Validated across 7 data collection iterations.
+
+| Joint Type | Amplitude | URDF Limit | Safety Margin |
 |---|---|---|---|
-| Chirp | 0–5s | Sine sweep 0.5→4 Hz, ±0.4 rad | Frequency response characterisation |
-| Steps | 5–10s | ±0.4 rad steps every 0.5s | Rise time & settling |
-| LPF Noise | 10–15s | White noise filtered at α=0.1 | Random perturbation |
-| Zero hold | 15–20s | 0 rad | Neutral baseline for offset estimation |
+| Hip | ±0.35 rad (±20.1°) | ±0.6 rad | 42% headroom |
+| Thigh | ±0.50 rad (±28.6°) | ±1.2 rad | 58% headroom |
+| Calf | ±0.50 rad (±28.6°) | ±1.5 rad | 67% headroom |
 
-The excitation amplitude (±0.4 rad) is deliberately conservative relative to joint limits so no servo is driven near its physical stop.
+### 1.5 PWM Kinematics Convention
+
+The servo bus uses raw values 0–1000 (representing 0–240°). The conversion to RL joint angles is **not** uniform — each servo group has a different center and some are sign-inverted due to mechanical mirroring:
+
+| Servo IDs | Joints | Center PWM | Sign | Note |
+|---|---|---|---|---|
+| 1, 7 | FR_hip, BR_hip | 600 | +1 | Right hips |
+| 4, 10 | FL_hip, BL_hip | 400 | +1 | Left hips (different center) |
+| 2, 8 | FR_thigh, BR_thigh | 500 | +1 | +45° URDF offset |
+| 5, 11 | FL_thigh, BL_thigh | 500 | +1 | -45° URDF offset |
+| 6, 9 | FL_calf, BR_calf | 500 | +1 | Positive direction |
+| 3, 12 | FR_calf, BL_calf | 500 | **-1** | **Sign-inverted** (mirrored linkage) |
+
+`RAD_TO_PWM = 1000 / (4π/3) ≈ 238.7 counts/rad`  
+All conversion logic lives in `rad_to_raw()` and `raw_to_rad()` in `collect_actuator_data.py`, **mirroring `pug_rl_node.py:_action_to_pwm()` exactly**.
 
 ---
 
-## 2. Iteration 1 — Baseline Run (all 12 servos, sequential reads)
+## 2. Excitation Signal Design
+
+The script drives servos through a 20-second combined excitation sequence per joint to excite a wide range of servo dynamics:
+
+| Phase | Time | Signal | Purpose |
+|---|---|---|---|
+| Chirp | 0–5s | Sine sweep 0.5→4 Hz | Frequency response characterisation |
+| Steps | 5–10s | Steps every 0.5s | Rise time & settling |
+| LPF Noise | 10–15s | White noise filtered at α=0.1 | Random perturbation |
+| Zero hold | 15–20s | 0 (center) | Neutral baseline for offset estimation |
+
+The excitation signal is **centered on the measured rest position** of each joint (Section 1.3), so the robot stays in its stable stand pose throughout the sweep.
+
+---
+
+## 3. Iteration 1 — Baseline Run (all 12 servos, sequential reads)
 
 ### Configuration
 - All 12 servos polled in a single loop (sequential `bus_servo_read_position`)
