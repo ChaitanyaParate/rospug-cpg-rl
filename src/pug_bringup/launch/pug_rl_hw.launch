@@ -1,48 +1,34 @@
 <?xml version="1.0"?>
 <launch>
-  <!-- RL Hardware Launch -->
-  <!-- Starts ONLY the drivers needed for RL inference (no camera, no lidar) -->
-  <!-- Usage: roslaunch pug_bringup pug_rl_hw.launch model_path:=/path/to/best_model.zip -->
+  <!-- RL Hardware Launch - Isaac Lab ONNX Policy -->
+  <!-- pug_rl_node owns the /dev/rrc serial port via Board() SDK directly. -->
+  <!-- It polls board.get_imu() internally - no ros_robot_controller_node needed. -->
+  <!-- Usage:
+       roslaunch pug_bringup pug_rl_hw.launch
+       roslaunch pug_bringup pug_rl_hw.launch model_path:=/abs/path/to/policy.onnx
+  -->
 
-  <arg name="model_path"    default="/home/hiwonder/pug/src/pug_bringup/scripts/best_model.zip"/>
-  <arg name="vecnorm_path"  default="/home/hiwonder/pug/src/pug_bringup/scripts/obs_stats.npz"/>
-  <arg name="ctrl_hz"       default="50"/>
-  <!-- Reduced from 0.3 → 0.15 m/s: gives policy more stability margin
-       while it re-learns symmetric gait under new domain randomization. -->
-  <arg name="cmd_vx"        default="0.15"/>
-  <arg name="recurrent"     default="true"/>
-  <!-- Alpha EMA smoothing coefficient (0=instant switch, 1=never changes).
-       0.85 gives ~3-step (~0.06s) gait transition time constant at 50 Hz. -->
+  <arg name="model_path"    default="$(find pug_bringup)/scripts/exported/policy.onnx"/>
+  <arg name="vecnorm_path"  default="$(find pug_bringup)/scripts/exported/obs_stats.npz"/>
+  <!-- neutral_offsets JSON from final actuator dataset -->
+  <arg name="offsets_path"  default="$(find pug_bringup)/../../actuator_data/final_dataset/actuator_dataset.json"/>
+  <!-- Isaac Lab policy: decimation=4 at 120Hz physics = 30 Hz control -->
+  <arg name="ctrl_hz"       default="30"/>
+  <arg name="cmd_vx"        default="0.2"/>
+  <!-- ONNX policy is MLP, not recurrent -->
+  <arg name="recurrent"     default="false"/>
+  <!-- Alpha EMA smoothing (0=instant, 1=never changes). 0.85 ~ 3 steps at 30 Hz -->
   <arg name="alpha_ema_tau" default="0.85"/>
 
-  <!-- 1. Hardware controller: servos + IMU only (no camera/lidar) -->
-  <include file="$(find ros_robot_controller)/launch/ros_robot_controller_node.launch">
-    <arg name="freq"    value="50"/>
-    <arg name="imu_link" value="imu_link"/>
-    <arg name="sim"     value="false"/>
-  </include>
-
-  <!-- 2. IMU calibration + complementary filter → publishes /imu/data with quaternion -->
-  <node name="imu_calib" pkg="imu_calib" type="apply_calib" output="screen">
-    <param name="calib_file" value="$(find pug_peripherals)/config/imu_calib.yaml"/>
-    <remap from="raw"       to="/ros_robot_controller/imu_raw"/>
-    <remap from="corrected" to="imu_corrected"/>
-  </node>
-
-  <node name="imu_filter" pkg="imu_complementary_filter" type="complementary_filter_node">
-    <param name="gain_acc"   value="0.3"/>
-    <param name="bias_alpha" value="0.3"/>
-    <param name="use_mag"    value="false"/>
-    <param name="publish_tf" value="false"/>
-    <remap from="imu/data_raw" to="imu_corrected"/>
-    <remap from="imu/data"     to="/imu/data"/>
-  </node>
-
-  <!-- 3. RL inference node -->
+  <!-- RL inference node - owns Board() serial connection directly.
+       IMU is polled via board.get_imu() inside the node.
+       Servos are controlled via board.bus_servo_set_position() directly.
+       No ros_robot_controller_node is launched to avoid /dev/rrc port conflict. -->
   <node name="pug_rl" pkg="pug_bringup" type="pug_rl_node.py"
         output="screen" launch-prefix="$(env HOME)/rl_venv/bin/python">
     <param name="model_path"    value="$(arg model_path)"/>
     <param name="vecnorm_path"  value="$(arg vecnorm_path)"/>
+    <param name="offsets_path"  value="$(arg offsets_path)"/>
     <param name="ctrl_hz"       value="$(arg ctrl_hz)"/>
     <param name="cmd_vx"        value="$(arg cmd_vx)"/>
     <param name="recurrent"     value="$(arg recurrent)"/>
