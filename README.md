@@ -296,7 +296,9 @@ rospug_ws/
 | Max RTT spike | 111.4 ms | Include in latency buffer; not a typical value |
 
 > ⚠️ **SDK Timing Bug (Fixed):** The Hiwonder SDK's `bus_servo_set_position` expects duration in **seconds** (it multiplies by 1000 internally). Passing millisecond values (e.g. 33) caused the STM32 to block the serial bus for 33 seconds, leading to immediate `STALE READ!` timeouts when trying to query servo positions. This was corrected in both `collect_actuator_data.py` and `pug_rl_node.py`.
-> 
+>
+> ✅ **TX/RX Race Fixed:** A further bug caused the background reader thread's `buf_write` (read request) to collide on the serial port with the main loop's `buf_write` (position command), corrupting STM32 replies. Fixed by stopping the background reader before the sweep and reading the target servo **synchronously** after each write (`write → sleep(5ms) → read`).
+>
 > ✅ **Initial Positions Validated:** The data collector now correctly samples the resting physical angles before enabling torque. The measured physical neutral offsets (approx. `±24°` for hips, `±0.4°` for thighs, and `±6°` for calves) match the expected CAD assembly offsets and provide a stable zero-point for motion.
 
 ### Actuator Dynamics (Unloaded)

@@ -325,6 +325,7 @@ The `time.sleep(1.2)` before disabling torque is critical — it lets the servo 
 | 4 | 3 servos/leg + torque off | 30 Hz | 0 | Servo held after finish | try/finally + torque disable |
 | **5** | **3 servos/leg (fixed kinematics)** | **—** | **0** | **180° math slammed servos into chassis** | **Rewrote rad_to_raw to match pug_rl_node.py perfectly** |
 | **6** | **Multiplexed reader, sequential merge** | **30 Hz** | **4** | **SDK duration unit bug caused 33s block & STALE READs** | **Fixed SDK ms-to-sec conversion bug, bumped stale timeout to 2.5s** |
+| **7 (✅ FINAL)** | **Sync read in main loop, sequential merge** | **~30 Hz** | **0** | **TX/RX race: background reader collided with main-loop writes** | **Stopped reader before sweep; read target joint synchronously after each write** |
 
 ---
 
@@ -372,7 +373,62 @@ These values perfectly align with the expected static physical assembly offsets.
 
 ---
 
-## 13. Next Steps
+## 13. Fix 7 — TX/RX Race (Final Root Cause of STALE READs)
+
+### Bug
+Even after fixing the SDK duration units (Fix 6), `FL_calf` (and sometimes others) continued to show `q_act` frozen at a single value during their excitation sweep. Critically, ALL 12 cross-talk reads were also frozen, not just the target joint.
+
+The root cause was a **TX/RX race condition** in the SDK:
+- The `ServoReader` background thread calls `bus_servo_read_and_unpack`, which acquires `servo_read_lock`, calls `buf_write` (sends read request), then **blocks for up to 100ms** waiting for a reply in `bus_servo_queue`.
+- The main loop simultaneously calls `bus_servo_set_position`, which also calls `buf_write` — **without any lock** — to the same serial port.
+- When the main-loop write fires while the reader is waiting for a reply, the STM32 receives garbled bytes, cannot parse the read response, and never sends a reply. The 100ms timeout fires. Across 12 servos this collapses to a ~1.2s dead cycle while the sweep runs at 33ms steps.
+
+### Fix
+The background reader is now stopped **before the first write** of the sweep. The main loop then reads the target joint **synchronously** after each write, with a 5ms gap to allow the STM32 to forward the command to the servo bus:
+```
+write → sleep(5ms) → synchronous read → rate sleep → repeat
+```
+This eliminates all TX/RX contention. Other joints are filled with their pre-sweep initial positions (they have torque off and do not move).
+
+---
+
+## 14. Final Dataset Quality Report (v6 — `actuator_dataset_merged_corrected_v6.json`)
+
+**Status: ✅ ALL 12 JOINTS CLEAN — READY FOR ACTUATOR-NET TRAINING**
+
+| Property | Value |
+|---|---|
+| Total steps | 7200 (600 per joint × 12 joints) |
+| Total duration | 240.9 s |
+| Effective Hz | 29.9 Hz |
+| Dead joints | **0** |
+| Global MAE (post-correction) | **0.1837 rad (10.52°)** |
+| Voltage min/mean/max | 10.36V / 10.76V / 10.91V |
+
+> ⚠️ Voltage dipped to **10.36 V** during collection (brownout risk threshold ~10.5 V). Consider a freshly charged battery for future runs or an additional capacitor on the 5V rail.
+
+#### Per-Joint Excited-Window Summary
+
+| Joint | Neutral Offset | Excited Std | Range |
+|---|---|---|---|
+| FR_hip | -0.4147 rad (-23.8°) | 0.1556 | [-0.197, +0.356] rad |
+| FR_thigh | +0.0063 rad (+0.4°) | 0.2717 | [-0.519, +0.519] rad |
+| FR_calf | -0.1005 rad (-5.8°) | 0.2713 | [-0.503, +0.528] rad |
+| FL_hip | +0.4147 rad (+23.8°) | 0.1692 | [-0.390, +0.197] rad |
+| FL_thigh | -0.0063 rad (-0.4°) | 0.2736 | [-0.540, +0.511] rad |
+| FL_calf | -0.1047 rad (-6.0°) | 0.2759 | [-0.524, +0.524] rad |
+| BR_hip | -0.4231 rad (-24.2°) | 0.1494 | [-0.209, +0.352] rad |
+| BR_thigh | +0.0063 rad (+0.4°) | 0.2722 | [-0.528, +0.511] rad |
+| BR_calf | +0.1047 rad (+6.0°) | 0.2717 | [-0.519, +0.507] rad |
+| BL_hip | +0.4273 rad (+24.5°) | 0.1637 | [-0.360, +0.188] rad |
+| BL_thigh | -0.0063 rad (-0.4°) | 0.2734 | [-0.532, +0.511] rad |
+| BL_calf | +0.1005 rad (+5.8°) | 0.2707 | [-0.515, +0.532] rad |
+
+> Hip joints show lower excited std (~0.15) vs thigh/calf (~0.27) because the hip excitation amplitude is conservatively set to `±0.35 rad` (vs `±0.50 rad` for thigh/calf). This is by design.
+
+---
+
+## 15. Next Steps
 
 - [x] Fix serial read bottleneck (background thread)
 - [x] Add per-joint URDF safety limits
@@ -382,9 +438,9 @@ These values perfectly align with the expected static physical assembly offsets.
 - [x] Fix kinematics math (240° mapping + joint centers)
 - [x] Fix SDK duration units blocking serial bus (STALE READ bug)
 - [x] Validate physical movement limits (`±0.35` hips, `±0.50` thigh/calf)
-- [x] Run multiplexed data collection on hardware (Iteration 6 / v5 dataset)
-- [ ] **Re-run the physical data collection script on the Jetson Nano for the 4 dead joints (FR_hip, FR_thigh, FL_calf, BL_thigh) with the updated 2.5s timeout.**
-- [ ] Retrain actuator net on the final merged dataset (in the Isaac Lab project folder: `/home/chaitanya/rospug`)
+- [x] Fix TX/RX race: synchronous read in main loop (Fix 7)
+- [x] **Full 12-joint clean dataset collected and merged (`actuator_dataset_merged_corrected_v6.json`)**
+- [ ] Retrain actuator net on `actuator_dataset_merged_corrected_v6.json` (in Isaac Lab project: `/home/chaitanya/rospug`)
 - [ ] Apply `neutral_offsets` in `pug_rl_node.py` when reading `_joint_pos` from hardware
-- [ ] Consider repeating collection with legs **suspended in air** (no load) to capture unloaded dynamics separately
-- [ ] Verify FL_thigh and BL_thigh sluggishness is gravity load, not a bus ID conflict (test with leg inverted)
+- [ ] Re-run collection with legs **suspended in air** (no load) to separate gravity-loaded vs unloaded dynamics
+- [ ] Monitor voltage sag during collection — use freshly charged battery (10.36V min dip is close to brownout)
