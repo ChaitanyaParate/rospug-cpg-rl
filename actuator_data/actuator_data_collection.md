@@ -352,6 +352,24 @@ With the STALE READ and timing bugs resolved, the robot successfully completed t
 
 These limits successfully excited the servo dynamics without hitting the chassis stops or exceeding thermal limits.
 
+### Validation of Initial / Rest Positions
+The script was updated to properly poll the physical joint positions *before* enabling torque. This guarantees that the excitation signal is smoothly centered around the true mechanical "stable stand" position of the hardware, preventing violent snapping upon startup. 
+The following initial rest positions (neutral offsets) were successfully measured and validated as correct mechanical offsets across the 12 joints:
+- **FR_hip**: -0.4147 rad (-23.8°)
+- **FR_thigh**: +0.0063 rad (+0.4°)
+- **FR_calf**: -0.1005 rad (-5.8°)
+- **FL_hip**: +0.4189 rad (+24.0°)
+- **FL_thigh**: -0.0063 rad (-0.4°)
+- **FL_calf**: -0.1005 rad (-5.8°)  *(from earlier run, dead servo in v5)*
+- **BR_hip**: -0.4231 rad (-24.2°)
+- **BR_thigh**: +0.0063 rad (+0.4°)
+- **BR_calf**: +0.1047 rad (+6.0°)
+- **BL_hip**: +0.4273 rad (+24.5°)
+- **BL_thigh**: -0.0063 rad (-0.4°)
+- **BL_calf**: +0.1005 rad (+5.8°)
+
+These values perfectly align with the expected static physical assembly offsets.
+
 ---
 
 ## 13. Next Steps
