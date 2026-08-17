@@ -185,6 +185,13 @@ HW_THIGH_OFFSET_BACK = 0.00  # Shift back thighs
 HW_CALF_OFFSET_FRONT = 0.00
 HW_CALF_OFFSET_BACK = 0.00
 
+# ── Hardware CPG Amplitude Scaling ────────────────────────────────────────────
+# Real servos cannot track the full simulation CPG amplitude (THIGH_AMP=0.25,
+# CALF_AMP=0.90). At 30Hz control with 40ms lag the joints overshoot badly,
+# causing violent ±50° pitch oscillations. Scale down to safe range.
+HW_THIGH_SCALE = 0.5  # 0.25 rad * 0.5 = 0.125 rad max swing (~7°)
+HW_CALF_SCALE = 0.4  # 0.90 rad * 0.4 = 0.36  rad max flex (~21°)
+
 # Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
 # τ=1s (reduced from 2s) flushes gravity-leak drift faster during tilt events
 VEL_DECAY_TAU = 1.0
@@ -221,19 +228,22 @@ JOINT_CMD_TOPICS = [
 ]
 
 # ROS JointState name → ctrl index mapping
-# The /pug/joint_states message uses these joint names
+# MUST match Isaac Lab's alphabetical type-grouped ordering from cpg.py JOINT_IDX:
+#   all hips first (alphabetical): lf=0, lb=1, rf=2, rb=3
+#   all thighs next:               lf=4, lb=5, rf=6, rb=7
+#   all calves last:               lf=8, lb=9, rf=10, rb=11
 JOINT_NAME_TO_IDX = {
     "lf_joint": 0,
-    "lf_thigh": 1,
-    "lf_calf": 2,
-    "lb_joint": 3,
-    "lb_thigh": 4,
-    "lb_calf": 5,
-    "rf_joint": 6,
-    "rf_thigh": 7,
-    "rf_calf": 8,
-    "rb_joint": 9,
-    "rb_thigh": 10,
+    "lb_joint": 1,
+    "rf_joint": 2,
+    "rb_joint": 3,
+    "lf_thigh": 4,
+    "lb_thigh": 5,
+    "rf_thigh": 6,
+    "rb_thigh": 7,
+    "lf_calf": 8,
+    "lb_calf": 9,
+    "rf_calf": 10,
     "rb_calf": 11,
 }
 
@@ -294,9 +304,9 @@ class PugRLNode:
         self._recover_roll_thresh = float(
             rospy.get_param("~recovery_roll_thresh", 20.0)
         )  # deg
-        # Gyro-rate trigger: practically disabled (100.0) because hardware impacts cause massive >70 rad/s spikes
+        # Gyro-rate trigger: practically disabled (300.0) because hardware impacts cause massive >170 rad/s spikes
         self._recover_gyro_thresh = float(
-            rospy.get_param("~recovery_gyro_thresh", 100.0)
+            rospy.get_param("~recovery_gyro_thresh", 300.0)
         )  # rad/s
         # Thresholds to EXIT recovery (robot has stabilised enough for RL)
         self._resume_pitch_thresh = float(
@@ -314,6 +324,9 @@ class PugRLNode:
         self._recovery_stable_since = None  # timestamp when we first saw OK orientation
         self._recovery_started_at = (
             None  # timestamp when recovery was entered (for logging only)
+        )
+        self._recovery_cooldown_until = (
+            0.0  # wall-clock time before which re-entry is blocked
         )
         # PD gains matching Hiwonder self_balancing.py (Kp=0.12 pitch, Kp=0.15 roll, Kd=0.0002)
         self._rec_kp_pitch = 0.12
@@ -347,6 +360,12 @@ class PugRLNode:
         self._joint_pos = np.zeros(12)
         self._joint_vel = np.zeros(12)
         self._rpy = np.zeros(3)  # roll, pitch, yaw
+        self._imu_pitch_bias = (
+            0.0  # physical IMU mounting offset (calibrated at startup)
+        )
+        self._imu_roll_bias = (
+            0.0  # physical IMU mounting offset (calibrated at startup)
+        )
         self._quat = np.array([1.0, 0.0, 0.0, 0.0])  # w, x, y, z
         self._ang_vel = np.zeros(3)  # gyro xyz
         self._lin_vel = np.zeros(3)  # velocity estimate (VE or IMU fallback)
@@ -421,27 +440,11 @@ class PugRLNode:
                 "[pug_rl] No obs_stats.npz found — running WITHOUT normalisation (not recommended)"
             )
 
-        # Default joint positions (neutral standing pose, Isaac Lab joint order):
-        # [lf_joint, lf_thigh, lf_calf, lb_joint, lb_thigh, lb_calf,
-        #  rf_joint, rf_thigh, rf_calf, rb_joint, rb_thigh, rb_calf]
-        # These must match rospug_env.py RobotCfg.default_joint_pos.
-        self._default_joint_pos = np.array(
-            [
-                0.0,
-                0.00,
-                0.0,  # lf
-                0.0,
-                0.00,
-                0.0,  # lb (corrected: back thighs have 0 offset)
-                0.0,
-                0.00,
-                0.0,  # rf
-                0.0,
-                0.00,
-                0.0,  # rb (corrected: back thighs have 0 offset)
-            ],
-            dtype=np.float32,
-        )
+        # Default joint positions in Isaac Lab's alphabetical type-grouped ordering:
+        # [lf_joint, lb_joint, rf_joint, rb_joint, lf_thigh, lb_thigh, rf_thigh, rb_thigh,
+        #  lf_calf,  lb_calf,  rf_calf,  rb_calf]
+        # All zeros = URDF neutral pose. The policy was trained expecting this layout.
+        self._default_joint_pos = np.zeros(12, dtype=np.float32)
 
         self._joint_names = [
             "lf_joint",
@@ -458,62 +461,16 @@ class PugRLNode:
             "rb_calf",
         ]
 
-        if not self.sim and self.offsets_path and os.path.exists(self.offsets_path):
-            try:
-                with open(self.offsets_path, "r") as f:
-                    data = json.load(f)
-                    offsets_raw = data.get("neutral_offsets", [])
-                    joints_raw = data.get("joints", [])
-
-                    if len(offsets_raw) == 12 and len(joints_raw) == 12:
-                        # Map from JSON order (e.g. FR, FL, BR, BL) to Node order (LF, LB, RF, RB)
-                        # to ensure the mechanical offsets are applied to the correct joints.
-                        # Node expects: lf_joint, lf_thigh, lf_calf, lb_joint, lb_thigh, lb_calf,
-                        #               rf_joint, rf_thigh, rf_calf, rb_joint, rb_thigh, rb_calf
-                        name_map = {
-                            "lf_joint": "FL_hip",
-                            "lf_thigh": "FL_thigh",
-                            "lf_calf": "FL_calf",
-                            "lb_joint": "BL_hip",
-                            "lb_thigh": "BL_thigh",
-                            "lb_calf": "BL_calf",
-                            "rf_joint": "FR_hip",
-                            "rf_thigh": "FR_thigh",
-                            "rf_calf": "FR_calf",
-                            "rb_joint": "BR_hip",
-                            "rb_thigh": "BR_thigh",
-                            "rb_calf": "BR_calf",
-                        }
-
-                        mapped_offsets = []
-                        for i, node_name in enumerate(self._joint_names):
-                            json_name = name_map[node_name]
-                            idx = joints_raw.index(json_name)
-                            mapped_offsets.append(offsets_raw[idx])
-
-                        self._neutral_offsets = np.array(
-                            mapped_offsets, dtype=np.float32
-                        )
-
-                        # ── Hardware Hip Bugfix ──
-                        # The dataset captured the hips at exactly 500 PWM (the boot state) which physically
-                        # splays the legs inwards/outwards. The `_action_to_pwm` baseline (600/400) is ALREADY
-                        # the correct mechanical straight position. Applying the ~0.41rad JSON offset forces
-                        # them back to the broken 500 PWM state. We must zero out the hip offsets!
-                        self._neutral_offsets[0] = 0.0  # LF hip
-                        self._neutral_offsets[3] = 0.0  # LB hip
-                        self._neutral_offsets[6] = 0.0  # RF hip
-                        self._neutral_offsets[9] = 0.0  # RB hip
-
-                        rospy.loginfo(
-                            f"[pug_rl] Loaded and mapped neutral offsets correctly (hips forced to 0.0)."
-                        )
-                    else:
-                        rospy.logwarn(
-                            "[pug_rl] invalid neutral_offsets length, keeping zeros."
-                        )
-            except Exception as e:
-                rospy.logerr(f"[pug_rl] Failed to load offsets: {e}")
+        if not self.sim:
+            # ── Hardware Calibration Bugfix ──
+            # We now completely ignore the `actuator_dataset.json` neutral offsets.
+            # The exact physical 12-servo calibration values (300/700 for thighs, 500 for rest)
+            # are mathematically baked directly into `_action_to_pwm`.
+            # Adding offsets here would artificially break the perfect manual calibration.
+            self._neutral_offsets = np.zeros(12, dtype=np.float32)
+            rospy.loginfo(
+                "[pug_rl] Using mathematically perfect manual hardware baselines (JSON offsets ignored)."
+            )
 
         # ── Hardware SDK Board (direct servo control) ─────────────────────────
         # In hardware mode, commands go via ros_robot_controller_sdk.Board.
@@ -685,6 +642,27 @@ class PugRLNode:
 
             # Wait for the physical movement to complete
             time.sleep(1.0)
+
+            # ── IMU Bias Calibration ─────────────────────────────────────────
+            # Sample the IMU for 0.5s while the robot is stationary in the
+            # neutral stand to measure the physical mounting angle of the sensor.
+            # This offset is then subtracted from every future RPY reading so
+            # the recovery gate uses the TRUE body tilt, not the sensor offset.
+            rospy.loginfo("[pug_rl] Calibrating IMU bias (0.5s) — keep robot still...")
+            pitch_samples, roll_samples = [], []
+            t_cal = time.time()
+            while time.time() - t_cal < 0.5:
+                pitch_samples.append(self._rpy[1])
+                roll_samples.append(self._rpy[0])
+                time.sleep(0.005)  # 200Hz sample rate
+            self._imu_pitch_bias = float(np.mean(pitch_samples))
+            self._imu_roll_bias = float(np.mean(roll_samples))
+            rospy.loginfo(
+                f"[pug_rl] IMU bias calibrated — "
+                f"pitch_bias={math.degrees(self._imu_pitch_bias):+.2f}°  "
+                f"roll_bias={math.degrees(self._imu_roll_bias):+.2f}°"
+            )
+
             rospy.loginfo("[pug_rl] Stand complete — handing control to RL policy")
 
             stand_steps = int(1.0 / DT_CTRL)
@@ -827,6 +805,15 @@ class PugRLNode:
             thigh_offset = FRONT_THIGH_OFFSET if leg in ("lf", "rf") else 0.0
             ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh] + thigh_offset)
             ctrl[i_calf] = cs * max(0.0, CALF_AMP * theta[i_calf] - calf_offset)
+
+        # ── Hardware amplitude scaling ─────────────────────────────────────────
+        # Scale thigh and calf joints to safe real-world amplitude.
+        # Hips are left unscaled (small amplitude, used for stability only).
+        if not self.sim:
+            for leg in ("lf", "lb", "rf", "rb"):
+                _, i_thigh, i_calf = IDX[leg]
+                ctrl[i_thigh] *= HW_THIGH_SCALE
+                ctrl[i_calf] *= HW_CALF_SCALE
 
         return ctrl
 
@@ -971,47 +958,56 @@ class PugRLNode:
     # ── Joint publisher ───────────────────────────────────────────────────────
 
     def _action_to_pwm(self, ctrl: np.ndarray) -> list:
-        # ctrl array matches LEG_ORDER: lf, lb, rf, rb
-        # lf: [0]hip, [1]thigh, [2]calf
-        # lb: [3]hip, [4]thigh, [5]calf
-        # rf: [6]hip, [7]thigh, [8]calf
-        # rb: [9]hip, [10]thigh, [11]calf
+        # ctrl array is in Isaac Lab's alphabetical type-grouped order (JOINT_IDX from cpg.py):
+        # [0]=lf_hip  [1]=lb_hip  [2]=rf_hip  [3]=rb_hip
+        # [4]=lf_thigh[5]=lb_thigh[6]=rf_thigh [7]=rb_thigh
+        # [8]=lf_calf [9]=lb_calf [10]=rf_calf [11]=rb_calf
 
-        # PWM array needs to be flattened (3x4):
+        # PWM array layout (SDK ordering):
         # [FR_calf, FL_calf, BR_calf, BL_calf, FR_thigh, FL_thigh, BR_thigh, BL_thigh, FR_hip, FL_hip, BR_hip, BL_hip]
         pwm = [0] * 12
         RAD_TO_PWM = 1000.0 / 4.1887902047863905  # 240 degrees in rad
 
-        # FR (rf)
-        pwm[0] = -(ctrl[8] + HW_CALF_OFFSET_FRONT) * RAD_TO_PWM + 500  # FR calf
-        pwm[4] = (
-            ctrl[7] + HW_THIGH_OFFSET_FRONT - 0.78539816
-        ) * RAD_TO_PWM + 500  # FR thigh
-        pwm[8] = ctrl[6] * RAD_TO_PWM + 600  # FR hip
+        # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
+        pwm[0] = -(ctrl[10]) * RAD_TO_PWM + 500  # FR calf
+        pwm[4] = (ctrl[6]) * RAD_TO_PWM + 300  # FR thigh: +ctrl → higher PWM → forward
+        pwm[8] = (ctrl[2]) * RAD_TO_PWM + 500  # FR hip
 
-        # FL (lf)
-        pwm[1] = (ctrl[2] + HW_CALF_OFFSET_FRONT) * RAD_TO_PWM + 500  # FL calf
+        # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
+        pwm[1] = (ctrl[8]) * RAD_TO_PWM + 500  # FL calf
         pwm[5] = (
-            ctrl[1] + HW_THIGH_OFFSET_FRONT + 0.78539816
-        ) * RAD_TO_PWM + 500  # FL thigh
-        pwm[9] = ctrl[0] * RAD_TO_PWM + 400  # FL hip
+            -(ctrl[4]) * RAD_TO_PWM + 700
+        )  # FL thigh: +ctrl → lower PWM → forward (mirrored)
+        pwm[9] = (ctrl[0]) * RAD_TO_PWM + 500  # FL hip
 
-        # BR (rb)
-        pwm[2] = (ctrl[11] + HW_CALF_OFFSET_BACK) * RAD_TO_PWM + 500  # BR calf
-        pwm[6] = (
-            ctrl[10] + HW_THIGH_OFFSET_BACK - 0.78539816
-        ) * RAD_TO_PWM + 500  # BR thigh
-        pwm[10] = ctrl[9] * RAD_TO_PWM + 600  # BR hip
+        # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
+        pwm[2] = (ctrl[11]) * RAD_TO_PWM + 500  # BR calf
+        pwm[6] = (ctrl[7]) * RAD_TO_PWM + 300  # BR thigh: +ctrl → higher PWM → forward
+        pwm[10] = (ctrl[3]) * RAD_TO_PWM + 500  # BR hip
 
-        # BL (lb)
-        pwm[3] = -(ctrl[5] + HW_CALF_OFFSET_BACK) * RAD_TO_PWM + 500  # BL calf
+        # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
+        pwm[3] = -(ctrl[9]) * RAD_TO_PWM + 500  # BL calf
         pwm[7] = (
-            ctrl[4] + HW_THIGH_OFFSET_BACK + 0.78539816
-        ) * RAD_TO_PWM + 500  # BL thigh
-        pwm[11] = ctrl[3] * RAD_TO_PWM + 400  # BL hip
+            -(ctrl[5]) * RAD_TO_PWM + 700
+        )  # BL thigh: +ctrl → lower PWM → forward (mirrored)
+        pwm[11] = (ctrl[1]) * RAD_TO_PWM + 500  # BL hip
 
         # Clip to safe PWM bounds (100 degrees = 416.67 PWM from center)
-        CENTERS = [500, 500, 500, 500, 500, 500, 500, 500, 600, 400, 600, 400]
+        # CENTERS mapping: [FR_calf, FL_calf, BR_calf, BL_calf, FR_thigh, FL_thigh, BR_thigh, BL_thigh, FR_hip, FL_hip, BR_hip, BL_hip]
+        CENTERS = [
+            500,
+            500,
+            500,
+            500,  # calves
+            300,
+            700,
+            300,
+            700,  # thighs
+            500,
+            500,
+            500,
+            500,  # hips
+        ]
         MAX_OFFSET = 100.0 * (1000.0 / 240.0)  # 100 degrees in PWM units (~416.67)
 
         clipped_pwm = []
@@ -1101,8 +1097,8 @@ class PugRLNode:
 
         pug_node.py is NOT running — commands SetJointAngle directly.
         """
-        roll_deg = math.degrees(self._rpy[0])
-        pitch_deg = math.degrees(self._rpy[1])
+        roll_deg = math.degrees(self._rpy[0] - self._imu_roll_bias)
+        pitch_deg = math.degrees(self._rpy[1] - self._imu_pitch_bias)
         now = time.time()
 
         # ── IMU staleness check ────────────────────────────────────────────────
@@ -1123,7 +1119,11 @@ class PugRLNode:
             or gyro_mag > self._recover_gyro_thresh
         )
 
-        if (is_unsafe or imu_stale) and not self._recovery_active:
+        if (
+            (is_unsafe or imu_stale)
+            and not self._recovery_active
+            and now >= self._recovery_cooldown_until
+        ):
             self._pre_recovery_joints = self._joint_pos.copy()
             self._recovery_stable_since = None
             self._recovery_started_at = now
@@ -1162,10 +1162,13 @@ class PugRLNode:
                 elif now - self._recovery_stable_since >= self._resume_hold_secs:
                     self._recovery_active = False
                     self._recovery_stable_since = None
+                    # Block re-entry for 1.0s so servo vibrations from the
+                    # recovery command don't instantly re-trip the gate.
+                    self._recovery_cooldown_until = now + 1.0
                     elapsed = now - self._recovery_started_at
                     rospy.loginfo(
-                        f"[pug_rl] \u2705 Recovery complete ({elapsed:.1f}s) \u2014 handing back to RL  "
-                        f"pitch={pitch_deg:+.1f}\u00b0  roll={roll_deg:+.1f}\u00b0"
+                        f"[pug_rl] ✅ Recovery complete ({elapsed:.1f}s) — handing back to RL  "
+                        f"pitch={pitch_deg:+.1f}°  roll={roll_deg:+.1f}°"
                     )
             else:
                 self._recovery_stable_since = None
