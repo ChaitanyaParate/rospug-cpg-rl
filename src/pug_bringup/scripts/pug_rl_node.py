@@ -443,8 +443,12 @@ class PugRLNode:
         # Default joint positions in Isaac Lab's alphabetical type-grouped ordering:
         # [lf_joint, lb_joint, rf_joint, rb_joint, lf_thigh, lb_thigh, rf_thigh, rb_thigh,
         #  lf_calf,  lb_calf,  rf_calf,  rb_calf]
-        # All zeros = URDF neutral pose. The policy was trained expecting this layout.
-        self._default_joint_pos = np.zeros(12, dtype=np.float32)
+        # This MUST perfectly match rospug_env.py's init_state.joint_pos.
+        # lf_thigh is -0.15 and rf_thigh is 0.15 to shift contact points forward.
+        self._default_joint_pos = np.array(
+            [0.0, 0.0, 0.0, 0.0, -0.15, 0.0, 0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
+            dtype=np.float32,
+        )
 
         self._joint_names = [
             "lf_joint",
@@ -969,28 +973,24 @@ class PugRLNode:
         RAD_TO_PWM = 1000.0 / 4.1887902047863905  # 240 degrees in rad
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
-        pwm[0] = -(ctrl[10]) * RAD_TO_PWM + 500  # FR calf
-        pwm[4] = (ctrl[6]) * RAD_TO_PWM + 300  # FR thigh: +ctrl → higher PWM → forward
-        pwm[8] = (ctrl[2]) * RAD_TO_PWM + 500  # FR hip
+        pwm[0] = -(ctrl[10]) * RAD_TO_PWM + 500  # FR calf (diagonally mirrored)
+        pwm[4] = -(ctrl[6]) * RAD_TO_PWM + 300   # FR thigh: -ctrl → forward
+        pwm[8] = (ctrl[2]) * RAD_TO_PWM + 500    # FR hip
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
-        pwm[1] = (ctrl[8]) * RAD_TO_PWM + 500  # FL calf
-        pwm[5] = (
-            -(ctrl[4]) * RAD_TO_PWM + 700
-        )  # FL thigh: +ctrl → lower PWM → forward (mirrored)
-        pwm[9] = (ctrl[0]) * RAD_TO_PWM + 500  # FL hip
+        pwm[1] = (ctrl[8]) * RAD_TO_PWM + 500    # FL calf
+        pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700   # FL thigh: -ctrl → forward
+        pwm[9] = (ctrl[0]) * RAD_TO_PWM + 500    # FL hip
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
-        pwm[2] = (ctrl[11]) * RAD_TO_PWM + 500  # BR calf
-        pwm[6] = (ctrl[7]) * RAD_TO_PWM + 300  # BR thigh: +ctrl → higher PWM → forward
-        pwm[10] = (ctrl[3]) * RAD_TO_PWM + 500  # BR hip
+        pwm[2] = (ctrl[11]) * RAD_TO_PWM + 500   # BR calf
+        pwm[6] = -(ctrl[7]) * RAD_TO_PWM + 300   # BR thigh: -ctrl → forward
+        pwm[10] = (ctrl[3]) * RAD_TO_PWM + 500   # BR hip
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
-        pwm[3] = -(ctrl[9]) * RAD_TO_PWM + 500  # BL calf
-        pwm[7] = (
-            -(ctrl[5]) * RAD_TO_PWM + 700
-        )  # BL thigh: +ctrl → lower PWM → forward (mirrored)
-        pwm[11] = (ctrl[1]) * RAD_TO_PWM + 500  # BL hip
+        pwm[3] = -(ctrl[9]) * RAD_TO_PWM + 500   # BL calf (diagonally mirrored)
+        pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700   # BL thigh: -ctrl → forward
+        pwm[11] = (ctrl[1]) * RAD_TO_PWM + 500   # BL hip
 
         # Clip to safe PWM bounds (100 degrees = 416.67 PWM from center)
         # CENTERS mapping: [FR_calf, FL_calf, BR_calf, BL_calf, FR_thigh, FL_thigh, BR_thigh, BL_thigh, FR_hip, FL_hip, BR_hip, BL_hip]
