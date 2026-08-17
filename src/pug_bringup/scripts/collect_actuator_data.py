@@ -236,6 +236,11 @@ def collect_joint(joint: str):
 
     t_seq, q_des_seq = generate_signal(joint, center=initial_pos)
 
+    # Stop background reader NOW before any writes start.
+    # The main loop will read the target joint synchronously to avoid TX/RX race.
+    reader.stop()
+    rospy.loginfo(f"[{joint}] Background reader stopped. Starting synchronous sweep...")
+
     dataset = {
         "joint": joint,
         "servo_id": sid,
@@ -249,7 +254,7 @@ def collect_joint(joint: str):
     rospy.loginfo(f"[{joint}] Starting excitation: {len(t_seq)} steps at {HZ} Hz...")
 
     start_time = time.time()
-    # Initialize previous positions for derivative calculation
+    # Initialize previous positions from the pre-sweep reads
     prev_pos = {j: data_all[j][0] for j in ALL_JOINTS}
     prev_t = 0.0
     overruns = 0
@@ -263,17 +268,23 @@ def collect_joint(joint: str):
             q_des = float(np.clip(q_des_seq[i], lo, hi))
             board.bus_servo_set_position(DT, [[sid, rad_to_raw(joint, q_des)]])
 
-            # 2. Read current positions from cache
+            # 2. Read target joint synchronously (no background thread = no TX/RX race).
+            # Sleep briefly so STM32 has time to pass the command to the servo bus
+            # before we immediately request a read back.
+            time.sleep(0.005)
+            rb = board.bus_servo_read_position(sid)
             current_t = time.time() - start_time
             dt_actual = max(current_t - prev_t, 1e-4)
-            
-            data_all = reader.get_all()
-            
-            # Check target joint for staleness
-            _, target_ts = data_all[joint]
-            if time.time() - target_ts > 0.5:  # 0.5s tolerance because we poll 12 servos sequentially now
-                rospy.logwarn_throttle(1.0, f"[{joint}] \u26a0\ufe0f STALE READ! Servo {sid} dropped off bus?")
-            
+
+            if rb is None:
+                rospy.logwarn_throttle(2.0, f"[{joint}] ⚠️ STALE READ! Servo {sid} dropped off bus?")
+                # Carry forward last known position
+                q_act = prev_pos[joint]
+            else:
+                q_act = raw_to_rad(joint, rb[0])
+
+            dq = (q_act - prev_pos[joint]) / dt_actual
+
             # Get battery voltage if available
             v_batt = board.get_battery()
             last_v = dataset["voltage"][-1] if len(dataset["voltage"]) > 0 else -1.0
@@ -282,14 +293,19 @@ def collect_joint(joint: str):
             dataset["time"].append(current_t)
             dataset["q_des"].append(q_des)
             dataset["voltage"].append(v_store)
-            
-            for j in ALL_JOINTS:
-                q_act, _ = data_all[j]
-                dq = (q_act - prev_pos[j]) / dt_actual
-                dataset["q_act"][j].append(q_act)
-                dataset["dq_act"][j].append(dq)
-                prev_pos[j] = q_act
 
+            # Record target joint. Fill other joints with their last known value (from pre-sweep read).
+            for j in ALL_JOINTS:
+                if j == joint:
+                    pos_j = q_act
+                    dq_j  = dq
+                else:
+                    pos_j = prev_pos[j]  # static — torque off, no external excitation
+                    dq_j  = 0.0
+                dataset["q_act"][j].append(pos_j)
+                dataset["dq_act"][j].append(dq_j)
+
+            prev_pos[joint] = q_act
             prev_t = current_t
 
             # 3. Rate control
@@ -304,7 +320,6 @@ def collect_joint(joint: str):
     except KeyboardInterrupt:
         rospy.logwarn(f"[{joint}] Interrupted by user.")
     finally:
-        reader.stop()
         rospy.loginfo(f"[{joint}] Returning to initial position and disabling torque...")
         board.bus_servo_set_position(1.0, [[sid, rad_to_raw(joint, initial_pos)]])
         time.sleep(1.2)
