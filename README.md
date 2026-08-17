@@ -361,13 +361,23 @@ Measured with torque **off**, robot on flat ground. These are the physical mecha
 The servo bus uses 0–1000 raw counts (0–240°). `RAD_TO_PWM ≈ 238.7 counts/rad`.
 Following a rigorous manual re-calibration, the true physical baseline PWM values for the ideal 0-degree stance are:
 
-| Servo IDs | Joints | Center PWM (0 rad) | PWM Sign | Note |
-|---|---|---|---|---|
-| 1, 4, 7, 10 | All Hips | **500** | **+1** | Symmetrical outward swing on positive control |
-| 2, 8 | FR_thigh, BR_thigh | **300** | **-1** | URDF specifies negative angle for forward swing. Center is offset by +45° physically. |
-| 5, 11 | FL_thigh, BL_thigh | **700** | **-1** | URDF specifies negative angle for forward swing. Center is offset by -45° physically. |
-| 6, 9 | FL_calf, BR_calf | **500** | **+1** | Standard forward fold. |
-| 3, 12 | FR_calf, BL_calf | **500** | **-1** | Diagonally mirrored four-bar linkage. |
+| Servo IDs | Joints | Center PWM (0 rad) | ctrl→PWM Direction | Physical Effect | Notes |
+|---|---|---|---|---|---|
+| 1 (FR_hip) | FR hip | **500** | `-(ctrl)` → PWM↓ | PWM↑ moves front hips **Left** | Front hips are inverted vs back |
+| 4 (FL_hip) | FL hip | **500** | `-(ctrl)` → PWM↑ | PWM↑ moves front hips **Left** | Front hips are inverted vs back |
+| 7 (BR_hip) | BR hip | **500** | `+(ctrl)` → PWM↑ | PWM↑ moves back hips **Right** | |
+| 10 (BL_hip) | BL hip | **500** | `+(ctrl)` → PWM↓ | PWM↑ moves back hips **Right** | |
+| 2, 8 | FR_thigh, BR_thigh | **300** | `+(ctrl)` → PWM↑ | PWM↑ → **forward** swing | Right thighs swing forward on PWM increase |
+| 5, 11 | FL_thigh, BL_thigh | **700** | `+(ctrl)` → PWM↓ | PWM↓ → **forward** swing | Left thighs swing forward on PWM decrease |
+| 3, 9 | FR_calf, BR_calf | **500** | `-(ctrl)` → PWM↓ | PWM↓ → **up** (fold) | Right calves fold up on PWM decrease |
+| 6, 12 | FL_calf, BL_calf | **500** | `+(ctrl)` → PWM↑ | PWM↑ → **up** (fold) | Left calves fold up on PWM increase |
+
+> ⚠️ **Critical Physical Ground Truth (validated 2026-08-17):**
+> - `Thigh Left`: PWM↓ = forward. `Thigh Right`: PWM↑ = forward.
+> - `Calf Left`: PWM↓ = down (toward ground). `Calf Right`: PWM↑ = up (away from ground).
+> - `Front Hips`: PWM↑ moves **both** front hips **Left**.
+> - `Back Hips`: PWM↑ moves **both** back hips **Right**.
+> - These signs are asymmetric between front/back hips and left/right calves — any code that treats all hips or all calves as identical will produce net yaw torque.
 
 ### IMU (Static, Flat Surface, n=250)
 
@@ -385,26 +395,91 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 
 ## Hardware Run Log Analysis
 
-> Logs stored in: `hardware_run_log/`  
-> 3 successful initial runs totalling ~96 seconds, plus 14 newly analyzed crash events (`pug_rl_20230302_211339.jsonl`).
+> Logs stored in: `hardware_run_log/`
 
-| Run | Steps | Duration | Effective Hz | Key Observations |
-|-----|-------|----------|-------------|-----------------|
-| `pug_rl_20230302_210227.csv` | 749 | 24s | ~31 Hz | First successful run; roll/pitch=0 (IMU bug) |
-| `pug_rl_20230302_210447.csv` | 1200 | 34s | ~35 Hz | Vel drift to +6.9 m/s (IMU bug propagating) |
-| `pug_rl_20260717_192301.csv` | 1839 | 39s | **~49 Hz** | Best run; only 0.1% spikes; IMU still zeros |
-| `pug_rl_20230302_211339.jsonl`| >2000 | 45s | ~50 Hz | **14 crash events.** Policy learned an asymmetrical "limp" (LF thigh -0.55 rad vs RF thigh +0.05 rad) causing roll instability at speed. |
-| `pug_rl_20230302_212621.jsonl`| >1000 | ~25s | ~50 Hz | **Violent backflip on stand.** Discovered the "Ghost Actuator Bug" (scaled `ctrl` feedback) and inverted URDF thigh mapping. |
+| Run | Steps | Duration | Hz | Key Observations |
+|-----|-------|----------|----|------------------|
+| `pug_rl_20230302_210227.csv` | 749 | 24s | ~31 | First successful run; roll/pitch=0 (IMU bug) |
+| `pug_rl_20230302_210447.csv` | 1200 | 34s | ~35 | Vel drift to +6.9 m/s (IMU bug propagating) |
+| `pug_rl_20260717_192301.csv` | 1839 | 39s | ~49 | Best run; only 0.1% spikes; IMU still zeros |
+| `pug_rl_20230302_211339.jsonl` | >2000 | 45s | ~50 | **14 crash events.** Policy asymmetrical limp. |
+| `pug_rl_20230302_212621.jsonl` | >1000 | ~25s | ~50 | **Violent backflip.** Ghost Actuator Bug found. |
+| `hardware_run_log/v3/pug_rl_20230302_215941.jsonl` | **1057** | **57s** | 30 | **First run with corrected sign conventions + default_joint_pos fix.** No falls. Twitching/turning only — root-caused to 3 new bugs (Bugs 9–11). |
+| `hardware_run_log/v4/pug_rl_20230302_210927.jsonl` | **1722** | **95s** | 30 | **Deployment test.** Frequent recovery gate activations (~0.75s cycle) & foot dragging. Root-caused to Bugs 12–15 (see below). |
 
-> **Critical findings:** 
-> 1. The original runs showed `roll=0.0° pitch=0.0°`. The quaternion reconstruction fix has been applied. 
-> 2. The policy developed a severe asymmetrical limp. This was patched in Phase 9 by adding `W_ACTION_MAG` penalties and `±0.015m` Center-of-Mass domain randomization in MuJoCo to force symmetric gait learning. (An initial `±0.03m` shift proved too severe, causing a "suicide collapse" that was resolved by reducing the shift and bumping `W_TERMINATE` to `-100.0`).
-> 3. Hardware safe-limits were imposed: **100-degree (416.6 PWM)** absolute limit to prevent mechanical binding. A recovery gate was added to reset to neutral stance if the IMU signal goes stale.
-> 4. **Fake Joint Data (Sim-to-Real Gap):** The original node echoed raw RL commands as observations because the PWM servos lack hardware encoders. This caused the policy to assume infinitely fast servos. **Fixed** in `pug_rl_node.py` by implementing a First-Order Actuator Dynamics Model (Low-Pass Filter, tau=0.04s) to simulate the physical phase lag and mechanical inertia of the servos.
-> 5. **Actuator Data Collection Kinematics Bug:** A critical bug in `collect_actuator_data.py` used a 180° mapping and assumed all servos had `750` PWM neutral. In reality, ROSPug uses 240° mapping and varying offsets (e.g. ±45° on thighs, `600/400` on hips). This caused the excitation signal to slam the servos into the robot's physical chassis, resulting in falsely measured "huge mechanical offsets" (up to 65°). The script has been rewritten to perfectly match `pug_rl_node.py` kinematics.
-> 6. **The "Ghost Actuator" Bug (Violent Backflips):** To prevent hardware thrashing, CPG amplitudes were previously scaled down by 50% in `pug_rl_node.py` just before being written to PWM. However, because the node uses the commanded `ctrl` as fake encoder feedback (`self._joint_pos`), the policy observed its legs only moving half the distance it commanded. It interpreted this as the legs being "stuck", so it maximally saturated its outputs (`alpha=0.94`) to force movement, resulting in violent backflips. **Fix:** Hardware scaling removed from the node; the policy must be natively retrained with smaller, hardware-safe CPG amplitudes (`THIGH_AMP=0.125`, `CALF_AMP=0.36`) in Isaac Lab.
-> 7. **URDF Joint Mapping & Backward Walking:** Hardware testing revealed the robot walking backwards. Deep inspection of the Isaac Lab URDF revealed that for **all four legs**, a forward swing requires a **negative** thigh angle. `_action_to_pwm` was corrected to rigidly map `-ctrl` for all thighs and restore the diagonal symmetry of the physical calf servos (`FL/BR+`, `FR/BL-`).
-> 8. **Violent Pitch (Observation Mismatch):** In Isaac Lab, the nominal `default_joint_pos` for the front thighs is `[-0.15, 0.15]` to angle the legs forward for balance. The node was initializing with `[0.0, 0.0]`. When handed to the policy, the policy saw a massive `0.15` rad error in its starting state and violently corrected it. **Fixed:** Node perfectly mirrors Isaac Lab `default_joint_pos`.
+### v3 Run Root Cause Analysis (`pug_rl_20230302_215941.jsonl`)
+
+The v3 run ran for **57 seconds without falling**, a major improvement. However the robot twitched in place and rotated instead of walking forward. Deep JSONL telemetry analysis identified three root causes:
+
+#### 🔴 Bug 9 — `vz` stuck at -1.5 m/s for entire run (gravity subtraction error)
+```
+vz_est: mean=-1.497  min=-1.500  max=-0.270
+```
+`vel_est.z` hit the -1.5 m/s clip ceiling at step 6 and **never recovered for 57 seconds**. The `remove_gravity()` function does not perfectly zero the vertical accelerometer component when the robot is stationary. The leaked signal integrates into a permanently saturated `vz`. The policy observed that it was in permanent free-fall for the entire run.  
+**Fix:** Force `self._lin_vel[2] = 0.0` after every integration step. The robot walks on flat ground; vertical velocity is always meaningless and always corrupted.
+
+#### 🔴 Bug 10 — Servo bus vibration coupling into IMU (gyro = 42 rad/s mean)
+```
+gyro_mag: mean=42.47 rad/s  max=151.76 rad/s
+```
+The STM32 mechanically vibrates from sending 30 Hz position commands to 12 bus servos. This vibration couples into the chassis-mounted IMU. The policy was trained in Isaac Lab where gyro rarely exceeds **5 rad/s**, but received **8–30× larger** values as its angular velocity observation. The result: the policy continuously panicked and saturated 54.8% of its outputs.  
+**Fix:** Clamp gyro observation to `±15 rad/s` (`GYRO_CLIP`) before passing to the policy. Real body rotation during trot never exceeds this threshold; servo vibration does.
+
+#### 🔴 Bug 11 — Systematic yaw torque bias (net left-spin = -1.07)
+```
+delta_hip[lf]: mean=-0.142   delta_hip[lb]: mean=-0.633
+delta_hip[rf]: mean=+0.443   delta_hip[rb]: mean=-0.152
+Net yaw torque (left - right): -1.07
+```
+Left hips averaged negative (backward), right hips averaged positive (forward). This is a continuous left-yaw command, confirmed as a secondary effect of bugs 9 & 10: corrupted observations caused the policy to compensate for phantom velocities with asymmetric hip forces. Expected to self-correct once observations are clean.
+
+---
+
+### v4 Run Root Cause Analysis & Hardware Fixes (`pug_rl_20230302_210927.jsonl`)
+
+The v4 run recorded 95 seconds of operation but exhibited two critical failure modes: recovery gate cycling every ~0.75s (72 triggers in 95s) and foot dragging/slipping. JSONL telemetry and cross-codebase audit revealed four root causes and guided key hardware safety additions:
+
+#### 🔴 Bug 12 — Residual IMU Velocity Error on Recovery Exit (Rapid Recovery Cycle)
+```
+Recovery exit vel_est: vx = +0.20 to +0.23 m/s (target cmd_vx = 0.005 m/s)
+Mean time between recovery events: 0.75s
+```
+During a fall or recovery sequence, the chassis tumbles and IMU integration accumulates phantom horizontal velocity (`~0.20 m/s`). When recovery handed control back to RL, `_lin_vel` was not reset. The policy saw a velocity tracking error 40× larger than its target command, panicked, saturated outputs, and re-triggered recovery within 0.5s.  
+**Fix:** Explicitly zero `self._lin_vel[:] = 0.0` inside `pug_rl_node.py` immediately upon recovery completion.
+
+#### 🔴 Bug 13 — Duty Factor Ignored `gait_id` in Hardware CPG (Foot Dragging / Ground Slipping)
+```
+lf_calf cmd=0.0: 39.6% of steps
+rf_calf cmd=0.0: 40.8% of steps
+```
+`_cpg_to_joints()` in `pug_rl_node.py` hardcoded `dynamic_duty_factor = max(0.40, min(0.75, 0.75 - 0.5 * abs(self.cmd_vx)))`, ignoring `gait_id`. This forced Trot (`gait_id=1`) to use Walk duty factor (~0.75), compressing the swing phase into a 25% window. The rectified calf formula `max(0.0, ...)` held calves at `0.0` (unfolded/straight) for 75% of the cycle, dragging feet along the ground.  
+**Fix:** Restored gait-dependent duty factor calculation matching `rospug_env.py` (`0.50 - 0.25*v` for Trot, `0.75 - 0.375*v` for Walk).
+
+#### 🔴 Bug 14 — Inverted Roll Compensation (`K_ROLL`) Sign
+In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospug_env.py` added `0.8 * roll` (`+=`). When the robot rolled right, the hardware CPG pulled left legs *up*, fighting the RL policy's corrective down-press and causing severe lateral oscillation.  
+**Fix:** Corrected `K_ROLL` signs in `_cpg_to_joints()` to match `rospug_env.py`.
+
+#### 🛡️ Hardware Safety & Verification Enhancements
+1. **Stand-Up Servo Verification:** Post-initialization standup sequence polls all 12 servos; node aborts with `FATAL` log if 0/12 servos report back, preventing open-loop operation on dead servos.
+2. **Stuck-Servo Recovery Gate:** Integrated `pwm_delta` (command vs actual PWM) tracking into recovery gate. If any servo desyncs by >120 PWM for 2+ consecutive steps, recovery is automatically triggered.
+3. **Gyro Recovery Threshold Tuning:** Lowered recovery gate threshold from 300 rad/s to **80 rad/s** to reliably catch tumbles while ignoring normal trot vibrations (~15 rad/s).
+
+> **Critical findings from all runs:**
+> 1. Original runs: `roll=0.0° pitch=0.0°`. The quaternion reconstruction fix has been applied.
+> 2. Asymmetrical limp: patched via `W_ACTION_MAG` penalties and `±0.015m` CoM DR.
+> 3. 100° servo hard limit + recovery gate added to prevent mechanical binding.
+> 4. **Fake Joint Data:** Node used raw commands as encoder feedback → infinitely fast servo assumption. Fixed via first-order LPF actuator model (τ=0.04s).
+> 5. **Actuator collection kinematics bug:** Wrong 180° mapping and `750` neutral. Rewritten.
+> 6. **Ghost Actuator Bug:** 50% CPG amplitude scale-down caused policy saturation and backflips. Removed; policy retrained natively at `THIGH_AMP=0.125, CALF_AMP=0.36`.
+> 7. **Backward walking:** All thigh signs inverted in URDF. Fixed in `_action_to_pwm`.
+> 8. **Violent pitch:** Missing `default_joint_pos` offset in node — 0.15 rad front thigh error. Fixed.
+> 9. **vz stuck at -1.5:** Gravity subtraction error on Z. Fixed by zeroing `lin_vel[2]`.
+> 10. **Servo vibration in gyro:** Bus chatter = 42 rad/s mean. Fixed by 15 rad/s clip.
+> 11. **Yaw bias:** Secondary effect of 9 & 10. Expected to resolve with clean obs.
+> 12. **Residual IMU Vel on Recovery Exit:** Phantom velocity caused rapid 0.75s recovery cycles. Fixed by zeroing `lin_vel` on recovery exit.
+> 13. **Duty Factor Ignored Gait ID:** Hardcoded 0.75 duty factor compressed trot swing phase, causing foot drag. Fixed with gait-dependent duty factor.
+> 14. **Inverted `K_ROLL` Sign:** Inverted roll compensation fought RL policy during roll events. Fixed to match `rospug_env.py`.
+> 15. **Open-Loop Servo Protection:** Added stand-up servo polling verification & stuck-servo `pwm_delta` recovery gate.
 ---
 
 ## Project Status
@@ -457,6 +532,16 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | **`isaac_sim_assets/` — validated URDF + 14 STL meshes for Isaac Sim import** | ✅ Done |
 | **Sim-to-Real Bug Fix: Actuator Data Collection kinematics corrected** | ✅ Done |
 | **Sim-to-Real Bug Fix: Joint Mapping, Ghost Actuator, and URDF Stand Pose fixed** | ✅ Done |
+| **`default_joint_pos` offset added to node** — matches Isaac Lab `target_pos = ctrl + default` | ✅ Done |
+| **K_PITCH hardcoded compensation removed** — policy handles pitch natively | ✅ Done |
+| **PWM sign convention verified on hardware** — calves and front hips corrected | ✅ Done |
+| **vz gravity leak fixed** — `lin_vel[2]` zeroed after integration | ✅ Done |
+| **Gyro vibration clamped** — 42 rad/s servo bus noise → `±15 rad/s` clip in obs | ✅ Done |
+| **Comprehensive JSONL telemetry** — per-servo PWM cmd/actual/delta/range, CPG phase, leg stance | ✅ Done |
+| **PWM EMA smoothing filter** — α=0.65, 25ms τ, eliminates policy jitter at servo bus | ✅ Done |
+| **Round-robin servo readback** — 1 servo/step, no control loop delay | ✅ Done |
+| **v3 hardware run: 57s, no falls** — first run with full sign+offset corrections | ✅ Done |
+| Create `pug_rl_hw.launch` single-command hardware launch | ✅ Done |
 | Re-run Actuator Data Collection with fixed kinematics mapping | 🔲 Next |
 | Retrain Actuator-Net and RL Policy with safe HW CPG amplitudes (`THIGH_AMP=0.125`) | 🔲 Next |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |

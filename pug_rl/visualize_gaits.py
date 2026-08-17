@@ -34,14 +34,14 @@ IDX = {
 # Sign conventions (verified against foot_scan):
 #   THIGH: negative → forward for LF/LB; positive → forward for RF/RB
 #   CALF : negative → lift for LF/LB;    positive → lift for RF/RB
-HIP_SIGN   = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
+HIP_SIGN   = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}  # Left/Right grouping — ensures symmetric outward splay
 THIGH_SIGN = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
 CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
 
 # Physical output scaling (applied to the unit CPG output)
 HIP_AMP    = 0.00   # rad lateral hip CoM shift (disabled)
-THIGH_AMP  = 0.25   # rad fore-aft swing
-CALF_AMP   = 0.90   # rad raw sine amplitude — SYNCED with Isaac Lab cpg.py (was 0.50)
+THIGH_AMP  = 0.125  # 7.2° — within hardware 5.5 Hz Bode bandwidth at 30 Hz (was 0.25 = 14.3°, too fast)
+CALF_AMP   = 0.36   # 20.6° — achievable at 30 Hz without overshoot (was 0.90 = 51.6°, caused Ghost Actuator Bug)
 FRONT_THIGH_OFFSET = 0.15  # rad forward shift for front legs to correct contact point
 
 # ── Gait definitions ──────────────────────────────────────────────────────────
