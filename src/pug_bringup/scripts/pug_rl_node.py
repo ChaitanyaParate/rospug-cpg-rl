@@ -810,14 +810,10 @@ class PugRLNode:
             ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh] + thigh_offset)
             ctrl[i_calf] = cs * max(0.0, CALF_AMP * theta[i_calf] - calf_offset)
 
-        # ── Hardware amplitude scaling ─────────────────────────────────────────
-        # Scale thigh and calf joints to safe real-world amplitude.
-        # Hips are left unscaled (small amplitude, used for stability only).
-        if not self.sim:
-            for leg in ("lf", "lb", "rf", "rb"):
-                _, i_thigh, i_calf = IDX[leg]
-                ctrl[i_thigh] *= HW_THIGH_SCALE
-                ctrl[i_calf] *= HW_CALF_SCALE
+        # Hardware amplitude scaling was removed.
+        # It caused the "Ghost Actuator Bug" where the policy observed its legs 
+        # moving less than commanded, causing it to violently saturate actions.
+        # Retrain the policy natively with smaller amplitudes instead.
 
         return ctrl
 
@@ -973,24 +969,32 @@ class PugRLNode:
         RAD_TO_PWM = 1000.0 / 4.1887902047863905  # 240 degrees in rad
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
-        pwm[0] = -(ctrl[10]) * RAD_TO_PWM + 500  # FR calf (diagonally mirrored)
-        pwm[4] = -(ctrl[6]) * RAD_TO_PWM + 300   # FR thigh: -ctrl → forward
-        pwm[8] = (ctrl[2]) * RAD_TO_PWM + 500    # FR hip
+        # Physical: right thigh PWM increase → forward. rf ctrl is +positive during swing → +ctrl → increase → forward.
+        # Physical: right calf PWM decrease → up. rf ctrl is +positive during swing → -ctrl → decrease → up.
+        pwm[0] = -(ctrl[10]) * RAD_TO_PWM + 500  # FR calf:  -ctrl → PWM↓ → fold up ✅
+        pwm[4] = +(ctrl[6])  * RAD_TO_PWM + 300   # FR thigh: +ctrl → PWM↑ → forward ✅
+        pwm[8] = +(ctrl[2])  * RAD_TO_PWM + 500   # FR hip
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
-        pwm[1] = (ctrl[8]) * RAD_TO_PWM + 500    # FL calf
-        pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700   # FL thigh: -ctrl → forward
-        pwm[9] = (ctrl[0]) * RAD_TO_PWM + 500    # FL hip
+        # Physical: left thigh PWM decrease → forward. lf ctrl is -negative during swing → +ctrl → decrease → forward.
+        # Physical: left calf PWM increase → up. lf ctrl is -negative during swing → -ctrl → increase → up.
+        pwm[1] = -(ctrl[8])  * RAD_TO_PWM + 500   # FL calf:  -ctrl → PWM↑ → fold up ✅
+        pwm[5] = +(ctrl[4])  * RAD_TO_PWM + 700   # FL thigh: +ctrl → PWM↓ → forward ✅
+        pwm[9] = +(ctrl[0])  * RAD_TO_PWM + 500   # FL hip
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
-        pwm[2] = (ctrl[11]) * RAD_TO_PWM + 500   # BR calf
-        pwm[6] = -(ctrl[7]) * RAD_TO_PWM + 300   # BR thigh: -ctrl → forward
-        pwm[10] = (ctrl[3]) * RAD_TO_PWM + 500   # BR hip
+        # Physical: right thigh PWM increase → forward. rb ctrl is +positive during swing → +ctrl → increase → forward.
+        # Physical: right calf PWM decrease → up. rb ctrl is +positive during swing → -ctrl → decrease → up.
+        pwm[2] = -(ctrl[11]) * RAD_TO_PWM + 500   # BR calf:  -ctrl → PWM↓ → fold up ✅
+        pwm[6] = +(ctrl[7])  * RAD_TO_PWM + 300   # BR thigh: +ctrl → PWM↑ → forward ✅
+        pwm[10] = +(ctrl[3]) * RAD_TO_PWM + 500   # BR hip
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
-        pwm[3] = -(ctrl[9]) * RAD_TO_PWM + 500   # BL calf (diagonally mirrored)
-        pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700   # BL thigh: -ctrl → forward
-        pwm[11] = (ctrl[1]) * RAD_TO_PWM + 500   # BL hip
+        # Physical: left thigh PWM decrease → forward. lb ctrl is -negative during swing → +ctrl → decrease → forward.
+        # Physical: left calf PWM increase → up. lb ctrl is -negative during swing → -ctrl → increase → up.
+        pwm[3] = -(ctrl[9])  * RAD_TO_PWM + 500   # BL calf:  -ctrl → PWM↑ → fold up ✅
+        pwm[7] = +(ctrl[5])  * RAD_TO_PWM + 700   # BL thigh: +ctrl → PWM↓ → forward ✅
+        pwm[11] = +(ctrl[1]) * RAD_TO_PWM + 500   # BL hip
 
         # Clip to safe PWM bounds (100 degrees = 416.67 PWM from center)
         # CENTERS mapping: [FR_calf, FL_calf, BR_calf, BL_calf, FR_thigh, FL_thigh, BR_thigh, BL_thigh, FR_hip, FL_hip, BR_hip, BL_hip]

@@ -359,15 +359,15 @@ Measured with torque **off**, robot on flat ground. These are the physical mecha
 #### PWM Kinematics Convention
 
 The servo bus uses 0–1000 raw counts (0–240°). `RAD_TO_PWM ≈ 238.7 counts/rad`.
+Following a rigorous manual re-calibration, the true physical baseline PWM values for the ideal 0-degree stance are:
 
-| Servo IDs | Joints | Center PWM | Sign | Note |
+| Servo IDs | Joints | Center PWM (0 rad) | PWM Sign | Note |
 |---|---|---|---|---|
-| 1, 7 | FR_hip, BR_hip | 600 | +1 | |
-| 4, 10 | FL_hip, BL_hip | 400 | +1 | Different center from right side |
-| 2, 8 | FR_thigh, BR_thigh | 500 | +1 | +45° URDF offset applied |
-| 5, 11 | FL_thigh, BL_thigh | 500 | +1 | -45° URDF offset applied |
-| 6, 9 | FL_calf, BR_calf | 500 | +1 | |
-| 3, 12 | FR_calf, BL_calf | 500 | **-1** | **Sign-inverted** — mirrored four-bar linkage |
+| 1, 4, 7, 10 | All Hips | **500** | **+1** | Symmetrical outward swing on positive control |
+| 2, 8 | FR_thigh, BR_thigh | **300** | **-1** | URDF specifies negative angle for forward swing. Center is offset by +45° physically. |
+| 5, 11 | FL_thigh, BL_thigh | **700** | **-1** | URDF specifies negative angle for forward swing. Center is offset by -45° physically. |
+| 6, 9 | FL_calf, BR_calf | **500** | **+1** | Standard forward fold. |
+| 3, 12 | FR_calf, BL_calf | **500** | **-1** | Diagonally mirrored four-bar linkage. |
 
 ### IMU (Static, Flat Surface, n=250)
 
@@ -394,6 +394,7 @@ The servo bus uses 0–1000 raw counts (0–240°). `RAD_TO_PWM ≈ 238.7 counts
 | `pug_rl_20230302_210447.csv` | 1200 | 34s | ~35 Hz | Vel drift to +6.9 m/s (IMU bug propagating) |
 | `pug_rl_20260717_192301.csv` | 1839 | 39s | **~49 Hz** | Best run; only 0.1% spikes; IMU still zeros |
 | `pug_rl_20230302_211339.jsonl`| >2000 | 45s | ~50 Hz | **14 crash events.** Policy learned an asymmetrical "limp" (LF thigh -0.55 rad vs RF thigh +0.05 rad) causing roll instability at speed. |
+| `pug_rl_20230302_212621.jsonl`| >1000 | ~25s | ~50 Hz | **Violent backflip on stand.** Discovered the "Ghost Actuator Bug" (scaled `ctrl` feedback) and inverted URDF thigh mapping. |
 
 > **Critical findings:** 
 > 1. The original runs showed `roll=0.0° pitch=0.0°`. The quaternion reconstruction fix has been applied. 
@@ -401,6 +402,9 @@ The servo bus uses 0–1000 raw counts (0–240°). `RAD_TO_PWM ≈ 238.7 counts
 > 3. Hardware safe-limits were imposed: **100-degree (416.6 PWM)** absolute limit to prevent mechanical binding. A recovery gate was added to reset to neutral stance if the IMU signal goes stale.
 > 4. **Fake Joint Data (Sim-to-Real Gap):** The original node echoed raw RL commands as observations because the PWM servos lack hardware encoders. This caused the policy to assume infinitely fast servos. **Fixed** in `pug_rl_node.py` by implementing a First-Order Actuator Dynamics Model (Low-Pass Filter, tau=0.04s) to simulate the physical phase lag and mechanical inertia of the servos.
 > 5. **Actuator Data Collection Kinematics Bug:** A critical bug in `collect_actuator_data.py` used a 180° mapping and assumed all servos had `750` PWM neutral. In reality, ROSPug uses 240° mapping and varying offsets (e.g. ±45° on thighs, `600/400` on hips). This caused the excitation signal to slam the servos into the robot's physical chassis, resulting in falsely measured "huge mechanical offsets" (up to 65°). The script has been rewritten to perfectly match `pug_rl_node.py` kinematics.
+> 6. **The "Ghost Actuator" Bug (Violent Backflips):** To prevent hardware thrashing, CPG amplitudes were previously scaled down by 50% in `pug_rl_node.py` just before being written to PWM. However, because the node uses the commanded `ctrl` as fake encoder feedback (`self._joint_pos`), the policy observed its legs only moving half the distance it commanded. It interpreted this as the legs being "stuck", so it maximally saturated its outputs (`alpha=0.94`) to force movement, resulting in violent backflips. **Fix:** Hardware scaling removed from the node; the policy must be natively retrained with smaller, hardware-safe CPG amplitudes (`THIGH_AMP=0.125`, `CALF_AMP=0.36`) in Isaac Lab.
+> 7. **URDF Joint Mapping & Backward Walking:** Hardware testing revealed the robot walking backwards. Deep inspection of the Isaac Lab URDF revealed that for **all four legs**, a forward swing requires a **negative** thigh angle. `_action_to_pwm` was corrected to rigidly map `-ctrl` for all thighs and restore the diagonal symmetry of the physical calf servos (`FL/BR+`, `FR/BL-`).
+> 8. **Violent Pitch (Observation Mismatch):** In Isaac Lab, the nominal `default_joint_pos` for the front thighs is `[-0.15, 0.15]` to angle the legs forward for balance. The node was initializing with `[0.0, 0.0]`. When handed to the policy, the policy saw a massive `0.15` rad error in its starting state and violently corrected it. **Fixed:** Node perfectly mirrors Isaac Lab `default_joint_pos`.
 ---
 
 ## Project Status
@@ -452,8 +456,9 @@ The servo bus uses 0–1000 raw counts (0–240°). `RAD_TO_PWM ≈ 238.7 counts
 | **URDF → Isaac Sim pipeline (`scripts/xacro_to_urdf.py`, physics-calibrated)** | ✅ Done |
 | **`isaac_sim_assets/` — validated URDF + 14 STL meshes for Isaac Sim import** | ✅ Done |
 | **Sim-to-Real Bug Fix: Actuator Data Collection kinematics corrected** | ✅ Done |
+| **Sim-to-Real Bug Fix: Joint Mapping, Ghost Actuator, and URDF Stand Pose fixed** | ✅ Done |
 | Re-run Actuator Data Collection with fixed kinematics mapping | 🔲 Next |
-| Retrain Actuator-Net and RL Policy with clean dataset | 🔲 Next |
+| Retrain Actuator-Net and RL Policy with safe HW CPG amplitudes (`THIGH_AMP=0.125`) | 🔲 Next |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
 | Create `pug_rl_hw.launch` single-command hardware launch | ✅ Done |
