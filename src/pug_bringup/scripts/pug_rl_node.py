@@ -306,18 +306,28 @@ class PugRLNode:
             rospy.get_param("~recovery_pitch_thresh", 25.0)
         )  # deg
         self._recover_roll_thresh = float(
-            rospy.get_param("~recovery_roll_thresh", 20.0)
+            rospy.get_param("~recovery_roll_thresh", 30.0)
+            # Raised from 20° → 30°: v5 log shows normal trot strides reaching
+            # 21-27° of roll without instability. 20° was triggering spurious
+            # recoveries mid-stride, resetting cmd_vx and breaking gait rhythm.
         )  # deg
         # Gyro-rate trigger: set based on measured hardware signatures.
         # Normal trot gyro_mag peaks ~15 rad/s (confirmed in log analysis).
         # Terminal fall events in v3 log hit 40-150 rad/s.
         # 80 rad/s is a sound discriminator: high enough to ignore normal motion,
         # low enough to catch a genuine angular runaway. Servo bus vibration noise
-        # is ~42 rad/s mean, which is why we clamp gyro in the OBS to ±15 rad/s.
+        # is ~42 rad/s mean, which is why we clamp gyro in the OBS to ±5 rad/s.
         # The recovery gate uses the RAW gyro (not clamped obs) so it still sees falls.
-        # If this produces false positives on your specific hardware, raise it to 120.
+        # THRESHOLD HISTORY:
+        #   v4 analysis: Lowered from 300 → 80 rad/s to catch tumbles.
+        #   v6 analysis: Servo bus vibration regularly hits 80–144 rad/s during normal trot
+        #                (63/401 steps exceeded 80 rad/s with roll/pitch completely normal).
+        #                Recovery gate was firing on bus chatter, not real falls.
+        #                True tumbles (body actually rolling over) produce sustained gyro AND
+        #                large pitch/roll simultaneously. Using pitch/roll as the primary gate
+        #                and a higher gyro-only threshold prevents false triggers.
         self._recover_gyro_thresh = float(
-            rospy.get_param("~recovery_gyro_thresh", 80.0)
+            rospy.get_param("~recovery_gyro_thresh", 200.0)
         )  # rad/s — measured: trot ~15, fall 40-150, threshold 80 discriminates cleanly
         # Thresholds to EXIT recovery (robot has stabilised enough for RL)
         self._resume_pitch_thresh = float(
@@ -987,6 +997,24 @@ class PugRLNode:
         # Zero out vertical velocity: robot walks on flat ground so vz is always
         # corrupted by gravity-subtraction error (confirmed: vz stuck at -1.5 in log).
         self._lin_vel[2] = 0.0
+        # Bug Fix (v5 run): Zero out lateral velocity estimate.
+        # Hardware IMU has a Y-axis accel bias of +0.589 m/s² (measured in hw_characterisation.json).
+        # This permanently injects ~0.59 m/s² into the lateral channel, causing vy_est to grow
+        # to -0.15...-0.33 m/s from the very first step even when the robot is stationary.
+        # The policy then commands large hip offsets to "correct" the phantom lateral motion,
+        # producing the sideways drift observed in v5 hardware run.
+        # Safe to zero: we command cmd_vy=0.0 for all current runs; the policy has no need
+        # for accurate lateral velocity with zero lateral command.
+        self._lin_vel[1] = 0.0
+        # Bug Fix (v6 run): Zero out forward velocity estimate.
+        # At the robot's persistent 4–5° initial roll, gravity leaks into the X-axis after
+        # remove_gravity(), causing vx_est to drift to −0.10 m/s mean (range −0.71..+0.42 m/s)
+        # even with cmd_vx=0.2 m/s. The policy sees it's moving backward and commands
+        # asymmetric hip forces to compensate → net yaw torque −1.34 (same as v5, same root cause).
+        # Safe to zero: the policy's forward velocity feedback is replaced by cmd_vx tracking
+        # error only. On flat ground at low speed (<0.3 m/s) this is acceptable and far better
+        # than a permanently corrupted estimate. Enable the SYNLOCO-VE estimator for real vx.
+        self._lin_vel[0] = 0.0
 
     # ── Observation builder ───────────────────────────────────────────────────
 
@@ -1015,11 +1043,16 @@ class PugRLNode:
         # [3:6] linear velocity estimate
         obs[3:6] = self._lin_vel
 
-        # [6:9] angular velocity — clamp to ±15 rad/s to reject servo bus vibration.
-        # Log analysis confirmed gyro_mag averages 42 rad/s (max 151!) while stationary.
-        # This is chassis vibration from the STM32 servo bus, not real body rotation.
-        # The policy was trained on Isaac Lab with gyro rarely exceeding 5 rad/s.
-        GYRO_CLIP = 15.0
+        # [6:9] angular velocity — clamp to ±5 rad/s to match Isaac Lab training distribution.
+        # CLIP HISTORY:
+        #   v3/v4 analysis: gyro_mag mean=42 rad/s (servo bus vibration). Set to 15 rad/s.
+        #   v6 analysis: GYRO_CLIP=15 still passes 5× the Isaac Lab training max (policy
+        #                trained with ang_vel σ=0.01, typical values 1–3 rad/s). At step 12,
+        #                the clipped obs was (−15, 10, 15) rad/s → policy panicked and saturated
+        #                44% of outputs in one step → violent servo command → physical fall.
+        #   Fix: Lower to 5 rad/s. Real body rotation during 1.75Hz trot on a 1.65kg chassis
+        #        is <3 rad/s. Servo vibration spikes to 40–130 rad/s and must be rejected.
+        GYRO_CLIP = 5.0
         obs[6] = max(-GYRO_CLIP, min(GYRO_CLIP, self._ang_vel[0]))
         obs[7] = max(-GYRO_CLIP, min(GYRO_CLIP, self._ang_vel[1]))
         obs[8] = max(-GYRO_CLIP, min(GYRO_CLIP, self._ang_vel[2]))
