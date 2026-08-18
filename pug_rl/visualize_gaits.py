@@ -23,7 +23,7 @@ FALL_HEIGHT  = -0.005        # m — body below ground = truly fallen
 FALL_PITCH   = math.radians(25)
 FALL_ROLL    = math.radians(20)
 
-# Joint index mapping [Hip, Thigh, Calf]
+# Joint index mapping [Hip, Thigh, Calf] — MuJoCo/leg-ordered (CPG internal state)
 IDX = {
     'lf': (0, 1, 2),
     'lb': (3, 4, 5),
@@ -31,10 +31,28 @@ IDX = {
     'rb': (9, 10, 11),
 }
 
+# Joint OUTPUT indices — Isaac Lab type-grouped ordering (all hips, all thighs, all calves).
+# Matches Isaac Lab's alphabetical sort within each type:
+#   lf_joint=0, lb_joint=1, rf_joint=2, rb_joint=3   (hips)
+#   lf_thigh=4,  lb_thigh=5,  rf_thigh=6,  rb_thigh=7  (thighs)
+#   lf_calf=8,   lb_calf=9,   rf_calf=10,  rb_calf=11  (calves)
+# Used by pug_rl_node._cpg_to_joints() to WRITE ctrl[j_hip/j_thigh/j_calf],
+# so that _action_to_pwm reads the correct joint value from each index.
+JOINT_IDX = {
+    'lf': (0, 4, 8),
+    'lb': (1, 5, 9),
+    'rf': (2, 6, 10),
+    'rb': (3, 7, 11),
+}
+
 # Sign conventions (verified against foot_scan):
 #   THIGH: negative → forward for LF/LB; positive → forward for RF/RB
 #   CALF : negative → lift for LF/LB;    positive → lift for RF/RB
-HIP_SIGN   = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}  # Left/Right grouping — ensures symmetric outward splay
+HIP_SIGN   = {'lf': +1, 'lb': -1, 'rf': +1, 'rb': -1}  # Front/Back grouping — MUST match Isaac Lab cpg.py line 33.
+# BUG HISTORY: Was {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1} (Left/Right grouping).
+# This inverted lf and rb signs relative to training, causing net yaw torque of ~-1.1
+# in every hardware run (v5/v6/v7 confirmed). The policy learned lf=+1,rb=-1 (front/back)
+# but hardware applied lf=-1,rb=+1 — the exact opposite on 2 of 4 hip joints.
 THIGH_SIGN = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
 CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
 

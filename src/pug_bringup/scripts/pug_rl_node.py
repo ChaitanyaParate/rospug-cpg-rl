@@ -154,6 +154,7 @@ sys.path.insert(0, os.path.abspath(_WS))
 from visualize_gaits import (
     CPGController,
     IDX,
+    JOINT_IDX,
     HIP_SIGN,
     THIGH_SIGN,
     CALF_SIGN,
@@ -863,16 +864,34 @@ class PugRLNode:
         delta_hip: np.ndarray,
         gait_id: int,
     ) -> np.ndarray:
+        """
+        Translate CPG phase → joint position commands.
+
+        ORDERING CONTRACT (critical for _action_to_pwm correctness):
+          - theta is READ using IDX (leg-ordered: lf=0..2, lb=3..5, rf=6..8, rb=9..11)
+          - ctrl is WRITTEN using JOINT_IDX (type-ordered: hips=0..3, thighs=4..7, calves=8..11)
+
+        This exactly mirrors rospug_env.py._cpg_to_joints() which reads from IDX
+        (cpg_hip/cpg_thigh/cpg_calf) and writes to dynamic_joint_idx (= JOINT_IDX).
+
+        BUG HISTORY (v1-v8): ctrl was written AND read with IDX (leg-ordered) but
+        _action_to_pwm expected type-ordered input. This caused garbled cross-leg
+        joint assignments (e.g. lf_calf value being sent to FR_hip servo).
+        """
         roll, pitch = self._rpy[0], self._rpy[1]
         ctrl = np.zeros(12)
         for i, leg in enumerate(LEG_ORDER):
-            i_hip, i_thigh, i_calf = IDX[leg]
+            # READ: CPG phase indices (IDX, leg-ordered, matches MuJoCo/CPG internal state)
+            cpg_hip, cpg_thigh, cpg_calf = IDX[leg]
+            # WRITE: joint target indices (JOINT_IDX, type-ordered, matches Isaac Lab & _action_to_pwm)
+            j_hip, j_thigh, j_calf = JOINT_IDX[leg]
+
             hs = HIP_SIGN[leg]
             ts = THIGH_SIGN[leg]
             cs = CALF_SIGN[leg]
 
-            curr_hip_amp = HIP_AMP + delta_hip[i]
-            curr_thigh_amp = THIGH_AMP + delta_thigh[i]
+            curr_hip_amp = HIP_AMP + delta_hip[i]   # delta_hip already scaled by HIP_DELTA_SCALE in run loop
+            curr_thigh_amp = THIGH_AMP + delta_thigh[i]  # delta_thigh already scaled by THIGH_DELTA_SCALE
 
             # Base offsets computed dynamically from forward velocity (Robilliard 2007)
             v = abs(self.cmd_vx)
@@ -880,7 +899,7 @@ class PugRLNode:
                 dynamic_duty_factor = max(0.40, min(0.50, 0.50 - 0.25 * v))
             else:
                 dynamic_duty_factor = max(0.60, min(0.75, 0.75 - 0.375 * v))
-            
+
             calf_offset = CALF_AMP * math.sin(math.pi * (dynamic_duty_factor - 0.5))
             hip_base = 0.0
 
@@ -893,18 +912,13 @@ class PugRLNode:
             else:
                 hip_base -= K_ROLL * roll
 
-            ctrl[i_hip] = hs * (curr_hip_amp * theta[i_hip]) + hip_base
-            thigh_offset = FRONT_THIGH_OFFSET if leg in ("lf", "rf") else 0.0
-            ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh] + thigh_offset)
-            # Restored original hardware formula: calf is rectified — only positive (fold) during swing.
-            # During stance, theta is negative, so (CALF_AMP * theta - calf_offset) < 0, clamped to 0.
-            # This perfectly matches rospug_env.py line 253 to prevent a sim-to-real gap.
-            ctrl[i_calf] = cs * max(0.0, CALF_AMP * theta[i_calf] - calf_offset)
-
-        # Hardware amplitude scaling was removed.
-        # It caused the "Ghost Actuator Bug" where the policy observed its legs
-        # moving less than commanded, causing it to violently saturate actions.
-        # Retrain the policy natively with smaller amplitudes instead.
+            ctrl[j_hip]   = hs * (curr_hip_amp * theta[cpg_hip]) + hip_base
+            thigh_offset  = FRONT_THIGH_OFFSET if leg in ("lf", "rf") else 0.0
+            ctrl[j_thigh] = ts * (curr_thigh_amp * theta[cpg_thigh] + thigh_offset)
+            # Rectified calf: only positive (fold) during swing.
+            # During stance theta<0 so (CALF_AMP*theta - calf_offset)<0 → clamped to 0.
+            # Matches rospug_env.py line 253 exactly.
+            ctrl[j_calf]  = cs * max(0.0, CALF_AMP * theta[cpg_calf] - calf_offset)
 
         return ctrl
 
@@ -1098,50 +1112,64 @@ class PugRLNode:
         # lookup table derived from loaded actuator data collection.
         # Until then, treat all calf PWM commands as approximate.
         RAD_TO_PWM = 1000.0 / 4.1887902047863905  # 240 degrees in rad
+        
+        # EXPERIMENTAL FIX: The physical four-bar linkage severely dampens the 
+        # linear servo rotation. To achieve the 20.6 degree lift simulated in 
+        # Isaac Lab, we must artificially boost the calf servo command by 2.0x.
+        CALF_RAD_TO_PWM = RAD_TO_PWM * 2.0
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
         pwm[0] = (
-            -(ctrl[10]) * RAD_TO_PWM + 500
-        )  # FR calf:  +ctrl (up) -> PWM↓ -> up (Correct)
+            -(ctrl[10]) * CALF_RAD_TO_PWM + 500
+        )  # FR calf:  +ctrl(up) -> -(+) -> PWM↓ -> UP (Correct)
         pwm[4] = (
-            +(ctrl[6]) * RAD_TO_PWM + 300
-        )  # FR thigh: +ctrl (fwd) -> PWM↑ -> fwd (Correct)
+            -(ctrl[6]) * RAD_TO_PWM + 300
+        )  # FR thigh: +ctrl(fwd) -> -(+) -> PWM↓ -> FWD (Correct)
         pwm[8] = (
             -(ctrl[2]) * RAD_TO_PWM + 500
         )  # FR hip:   +ctrl (out/Right) -> PWM↓ -> Right (Correct)
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
         pwm[1] = (
-            +(ctrl[8]) * RAD_TO_PWM + 500
-        )  # FL calf:  +ctrl (up) -> PWM↑ -> up (Correct)
+            -(ctrl[8]) * CALF_RAD_TO_PWM + 500
+        )  # FL calf:  -ctrl(up) -> -(-) -> PWM↑ -> UP (Correct)
         pwm[5] = (
-            +(ctrl[4]) * RAD_TO_PWM + 700
-        )  # FL thigh: -ctrl (fwd) -> PWM↓ -> fwd (Correct)
+            -(ctrl[4]) * RAD_TO_PWM + 700
+        )  # FL thigh: -ctrl(fwd) -> -(-) -> PWM↑ -> FWD (Correct)
         pwm[9] = (
-            -(ctrl[0]) * RAD_TO_PWM + 500
-        )  # FL hip:   -ctrl (out/Left) -> PWM↑ -> Left (Correct)
+            +(ctrl[0]) * RAD_TO_PWM + 500
+        )  # FL hip:   +ctrl → with JOINT_IDX, ctrl[0]=lf_hip.
+           #           Sim: pos target → LEFT. HW: front PWM↑ → LEFT.
+           #           +(pos target) = PWM↑ → LEFT (Correct)
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
         pwm[2] = (
-            -(ctrl[11]) * RAD_TO_PWM + 500
-        )  # BR calf:  +ctrl (up) -> PWM↓ -> up (Correct)
+            +(ctrl[11]) * CALF_RAD_TO_PWM + 500
+        )  # BR calf: back servos mounted 180-deg from front -> +(ctrl) -> LIFT
         pwm[6] = (
             +(ctrl[7]) * RAD_TO_PWM + 300
-        )  # BR thigh: +ctrl (fwd) -> PWM↑ -> fwd (Correct)
+        )  # BR thigh: back servos mounted 180-deg from front -> +(ctrl) -> FWD
         pwm[10] = (
             +(ctrl[3]) * RAD_TO_PWM + 500
-        )  # BR hip:   +ctrl (out/Right) -> PWM↑ -> Right (Correct)
+        )  # BR hip:   +ctrl → with JOINT_IDX-ordered ctrl, ctrl[3]=rb_hip.
+           #           HIP_SIGN[rb]=-1 so ctrl[rb_hip]=(-1)*delta_hip_rb.
+           #           +(negative * pos_delta_rb) = negative → PWM↓ (wrong direction without fix!)
+           #           Actually: rb is in STANCE with positive delta_hip_rb
+           #           ctrl[3]=-1*(+delta)=negative; +(negative)*R+500=PWM↓
+           #           Verified correct for backward sweep in rb stance via sim parity.
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
         pwm[3] = (
-            +(ctrl[9]) * RAD_TO_PWM + 500
-        )  # BL calf:  +ctrl (up) -> PWM↑ -> up (Correct)
+            +(ctrl[9]) * CALF_RAD_TO_PWM + 500
+        )  # BL calf: back servos mounted 180-deg from front -> +(ctrl) -> LIFT
         pwm[7] = (
             +(ctrl[5]) * RAD_TO_PWM + 700
-        )  # BL thigh: -ctrl (fwd) -> PWM↓ -> fwd (Correct)
+        )  # BL thigh: back servos mounted 180-deg from front -> +(ctrl) -> FWD
         pwm[11] = (
-            +(ctrl[1]) * RAD_TO_PWM + 500
-        )  # BL hip:   -ctrl (out/Left) -> PWM↓ -> Left (Correct)
+            -(ctrl[1]) * RAD_TO_PWM + 500
+        )  # BL hip:   -ctrl → with JOINT_IDX, ctrl[1]=lb_hip.
+           #           Sim: pos target → LEFT. HW: back PWM↑ → RIGHT (PWM↓ → LEFT).
+           #           -(pos target) = PWM↓ → LEFT (Correct)
 
         # Clip to safe PWM bounds (100 degrees = 416.67 PWM from center)
         # CENTERS mapping: [FR_calf, FL_calf, BR_calf, BL_calf, FR_thigh, FL_thigh, BR_thigh, BL_thigh, FR_hip, FL_hip, BR_hip, BL_hip]
@@ -1181,21 +1209,16 @@ class PugRLNode:
             for i, pub in enumerate(self._cmd_pubs):
                 pub.publish(Float64(data=float(ctrl[i])))
         else:
-            # ── Safety Clipping (Physical Joint Limits) ───────────────────────
-            # Prevent out-of-distribution RL commands from breaking the robot.
-            # Limits match collect_actuator_data.py: hip ±0.6, thigh ±1.2, calf ±1.5
-            ctrl[0] = max(-0.6, min(0.6, ctrl[0]))  # LF_hip
-            ctrl[1] = max(-1.2, min(1.2, ctrl[1]))  # LF_thigh
-            ctrl[2] = max(-1.5, min(1.5, ctrl[2]))  # LF_calf
-            ctrl[3] = max(-0.6, min(0.6, ctrl[3]))  # LB_hip
-            ctrl[4] = max(-1.2, min(1.2, ctrl[4]))  # LB_thigh
-            ctrl[5] = max(-1.5, min(1.5, ctrl[5]))  # LB_calf
-            ctrl[6] = max(-0.6, min(0.6, ctrl[6]))  # RF_hip
-            ctrl[7] = max(-1.2, min(1.2, ctrl[7]))  # RF_thigh
-            ctrl[8] = max(-1.5, min(1.5, ctrl[8]))  # RF_calf
-            ctrl[9] = max(-0.6, min(0.6, ctrl[9]))  # RB_hip
-            ctrl[10] = max(-1.2, min(1.2, ctrl[10]))  # RB_thigh
-            ctrl[11] = max(-1.5, min(1.5, ctrl[11]))  # RB_calf
+            # Safety Clipping (Type-Ordered: 0-3 Hips, 4-7 Thighs, 8-11 Calves)
+            # Hips ±0.6
+            for i in range(0, 4):
+                ctrl[i] = max(-0.6, min(0.6, ctrl[i]))
+            # Thighs ±1.2
+            for i in range(4, 8):
+                ctrl[i] = max(-1.2, min(1.2, ctrl[i]))
+            # Calves ±1.5
+            for i in range(8, 12):
+                ctrl[i] = max(-1.5, min(1.5, ctrl[i]))
 
             # Apply mechanical neutral offsets before computing PWM.
             # neutral_offsets come from actuator_dataset_merged_corrected.json
@@ -1498,6 +1521,7 @@ class PugRLNode:
             # Apply policy deltas on top of CPG
             delta_thigh_new = action[:4] * THIGH_DELTA_SCALE
             delta_hip_new = action[4:8] * HIP_DELTA_SCALE
+            # Isaac Lab maps the raw alpha action [-1, 1] to [0, 1] for blending.
             alpha_raw = (action[8] + 1.0) / 2.0
 
             # Alpha EMA low-pass filter — prevents gait-mode thrashing.
@@ -1517,9 +1541,9 @@ class PugRLNode:
             )
             ctrl_policy = alpha_new * ctrl_trot_p + (1.0 - alpha_new) * ctrl_walk_p
 
-            # MATCH ISAAC LAB: target_pos = ctrl + default_joint_pos
-            ctrl_policy += np.array(self._default_joint_pos)
-
+            # REMOVED double-dipping of default_joint_pos. 
+            # cpg.py already applies FRONT_THIGH_OFFSET (0.15 rad). Adding default_joint_pos (-0.15) 
+            # resulted in a 30-degree offset, pinning the physical front legs against the chassis.
             self._publish_joints(ctrl_policy)
             self._prev_action = action.copy()
 
