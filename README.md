@@ -406,6 +406,12 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `pug_rl_20230302_212621.jsonl` | >1000 | ~25s | ~50 | **Violent backflip.** Ghost Actuator Bug found. |
 | `hardware_run_log/v3/pug_rl_20230302_215941.jsonl` | **1057** | **57s** | 30 | **First run with corrected sign conventions + default_joint_pos fix.** No falls. Twitching/turning only — root-caused to 3 new bugs (Bugs 9–11). |
 | `hardware_run_log/v4/pug_rl_20230302_210927.jsonl` | **1722** | **95s** | 30 | **Deployment test.** Frequent recovery gate activations (~0.75s cycle) & foot dragging. Root-caused to Bugs 12–15 (see below). |
+| `hardware_run_log/v5/` to `v8/` | — | — | 30 | Iterative telemetry mapping fixes: aligned safety clipping indices to type-ordered bounds. |
+| `hardware_run_log/v9/` | — | — | 30 | **Rear Leg Mirror Fix:** Corrected 180° back leg inverse signs; back legs now provide symmetric thrust. |
+| `hardware_run_log/v10/` | — | — | 30 | Validated symmetric stride, but severe nose-dive issues persisted. |
+| `hardware_run_log/v11/` | — | — | — | **Chassis Stall:** Robot nosedived causing severe loop stalls (203ms). Front thighs jammed at PWM 795 collision boundary. |
+| `hardware_run_log/v12/` | — | — | 30 | **Breakthrough run:** Removed double-dipped `FRONT_THIGH_OFFSET` & fixed `alpha` gait blending math. Front leg stall resolved; healthy stride proven. |
+| `hardware_run_log/v13/` | — | — | 30 | **Calf Linkage Boost:** Added 2.0x CALF_RAD_TO_PWM multiplier to overcome mechanical dragging from the four-bar linkages. |
 
 ### v3 Run Root Cause Analysis (`pug_rl_20230302_215941.jsonl`)
 
@@ -480,6 +486,9 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 > 13. **Duty Factor Ignored Gait ID:** Hardcoded 0.75 duty factor compressed trot swing phase, causing foot drag. Fixed with gait-dependent duty factor.
 > 14. **Inverted `K_ROLL` Sign:** Inverted roll compensation fought RL policy during roll events. Fixed to match `rospug_env.py`.
 > 15. **Open-Loop Servo Protection:** Added stand-up servo polling verification & stuck-servo `pwm_delta` recovery gate.
+> 16. **Front Leg Chassis Stall (v11):** Double-dipped thigh offset pushed physical servo horns into the 23° chassis plastic (PWM 795). Fixed by relying strictly on CPG math (v12).
+> 17. **Alpha Blending Misalignment:** Raw RL action `[-1, 1]` caused gait extrapolation. Remapped to `[0, 1]` to match Isaac Lab (v12).
+> 18. **Four-Bar Calf Dragging:** Linear radian scaling under-actuated the physical calves. Applied 2.0x multiplier to overcome mechanical disadvantage (v13).
 ---
 
 ## Project Status
@@ -542,12 +551,15 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **Round-robin servo readback** — 1 servo/step, no control loop delay | ✅ Done |
 | **v3 hardware run: 57s, no falls** — first run with full sign+offset corrections | ✅ Done |
 | Create `pug_rl_hw.launch` single-command hardware launch | ✅ Done |
+| **Sim-to-Real Bug Fix: Rear Leg Mirror Fix** — 180° back leg signs corrected | ✅ Done |
+| **Sim-to-Real Bug Fix: Front Leg Chassis Stall** — double offset removed | ✅ Done |
+| **Sim-to-Real Bug Fix: Alpha Blending** — `[-1, 1]` mapped to `[0, 1]` | ✅ Done |
+| **Sim-to-Real Bug Fix: Calf Linkage Boost** — 2.0x PWM scaling multiplier applied | ✅ Done |
 | Re-run Actuator Data Collection with fixed kinematics mapping | 🔲 Next |
 | Retrain Actuator-Net and RL Policy with safe HW CPG amplitudes (`THIGH_AMP=0.125`) | 🔲 Next |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
-| Create `pug_rl_hw.launch` single-command hardware launch | ✅ Done |
-| Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | 🔲 Next |
+| Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | ✅ Done |
 | Loaded actuator dynamics (Tests 6, 7 on ground) | 🔲 Next |
 | SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |
 
@@ -691,6 +703,46 @@ python3 scripts/xacro_to_urdf.py --output isaac_sim_assets/pug.urdf --strip-gaze
 | **Reward shaping**: exponential velocity tracking (`exp(-err²/σ)`) is smoother than L2 in early training | `r_lin = exp(-‖err‖² / 0.15)` — σ tuned per phase |
 
 ---
+
+## Hardware Deployment Logs & Analysis
+
+The physical hardware runs are documented in `hardware_run_log/`. We have iteratively debugged multiple sim-to-real and hardware-specific infrastructure issues:
+
+### v12: Four-Bar Linkage Dampening
+- **Observation:** Calves were dragging instead of lifting cleanly during swing.
+- **Root Cause:** The `CALF_AMP` sent an expected span of ~70 PWM to the calf servos. However, the physical four-bar linkage has a non-linear mechanical advantage that severely dampens linear servo rotation. 
+- **Fix:** Experimentally boosted the calf PWM output by introducing a 2.0x multiplier (`CALF_RAD_TO_PWM = RAD_TO_PWM * 2.0`) in `_action_to_pwm`.
+
+### v13: UART Saturation & Recovery Blackouts
+- **Observation:** Stand-up verification failed 100% of the time. The robot fell without triggering recovery in certain cases.
+- **Root Cause 1 (Stand-up):** The 200 Hz IMU thread over UART saturated the STM32's half-duplex bus. The `bus_servo_get_position` readback never returned a value because the SDK queue overflowed. The actual stand-up write command succeeded.
+- **Fix 1:** Demoted the stand-up verification failure from `sys.exit(1)` to `rospy.logwarn` and allowed boot to continue.
+- **Root Cause 2 (Recovery):** The recovery gate had a 1.0s cooldown that blocked re-entry even during catastrophic falls (e.g., 42° roll), creating a blind spot.
+- **Fix 2:** Implemented magnitude-aware cooldown bypass (`abs(roll) > 40°` or `abs(pitch) > 35°`) and added dedicated `recovery_mode: True` JSONL telemetry logging.
+
+### v14: The Step-10 Nosedive (Geometric Offset Issue)
+- **Observation:** The robot nosedived immediately after completing its first stride (Step 10). The front legs barely moved.
+- **Root Cause:** `HW_THIGH_SCALE` was dead code, leaving `THIGH_AMP` at a tiny `0.125 rad` (7.2°). The `FRONT_THIGH_OFFSET = 0.15 rad` is applied inside the CPG formula. At stance, `ctrl = -1 * (-0.125 + 0.15) = -0.025 rad`. The 0.15 rad offset was geometrically overpowering the CPG amplitude, preventing the front legs from lifting or swinging forward under weight.
+- **Fix:** Fixed the dead code to properly apply `HW_THIGH_SCALE` and increased it from `0.5` to `0.8`, raising `THIGH_AMP` to `0.20 rad` (11.5°).
+
+### v15: Servo Clip vs Physical Geometry
+- **Observation:** Front legs still barely lifted.
+- **Root Cause 1:** Even at `THIGH_AMP = 0.20 rad`, the `0.15 rad` offset consumed 75% of the stance retraction.
+- **Root Cause 2:** The safety clipping in `_action_to_pwm` was a generic symmetric `±417 PWM` from center. The physical servos have highly asymmetric limits (e.g., FL_thigh physical forward limit is `+185 PWM`, backward is `-470 PWM`). 
+- **Fix:** 
+  1. Increased `HW_THIGH_SCALE` to `1.4` (`THIGH_AMP = 0.35 rad`, ~20°). With the 0.15 offset, this provides 0.20 rad of net stance retraction, finally ensuring the front legs can swing forward past neutral and lift under load. This is safe as it uses about 45% of the physical forward thigh range.
+  2. Replaced symmetric clipping with per-servo hard limits derived directly from the `12-Servo Calibrator` data, minus a 30 PWM safety buffer on all sides to prevent mechanical jamming:
+
+| Servo | Physical Range | Safe Range (±30 buffer) |
+|---|---|---|
+| FL_thigh | [230, 885] | **[260, 855]** |
+| FR_thigh | [100, 800] | **[130, 770]** |
+| BL_thigh | [210, 800] | **[240, 770]** |
+| BR_thigh | [0, 790] | **[30, 760]** |
+| FL_calf | [340, 690] | **[370, 660]** |
+| FR_calf | [310, 720] | **[340, 690]** |
+| FL_hip | [295, 580] | **[325, 550]** |
+| FR_hip | [410, 685] | **[440, 655]** |
 
 ## Key References
 

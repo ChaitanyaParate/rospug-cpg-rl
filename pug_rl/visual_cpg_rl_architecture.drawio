@@ -7,28 +7,28 @@
         <mxCell id="t1" parent="1" style="text;html=1;align=center;verticalAlign=middle;fontSize=20;fontStyle=1;" value="Visual CPG-RL: Network and Control Architecture" vertex="1">
           <mxGeometry height="36" width="800" x="280" y="20" as="geometry" />
         </mxCell>
-        <mxCell id="t2" parent="1" style="text;html=1;align=center;verticalAlign=middle;fontSize=12;fontColor=#666666;" value="Bellegarda, Shafiee, Ijspeert - ICRA 2024 (arXiv:2212.14400v2)" vertex="1">
+        <mxCell id="t2" parent="1" style="text;html=1;align=center;verticalAlign=middle;fontSize=12;fontColor=#666666;" value="ROSPug Project: GPO Trained Blind Sim-to-Real Policy" vertex="1">
           <mxGeometry height="24" width="800" x="280" y="56" as="geometry" />
         </mxCell>
-        <mxCell id="obs" parent="1" style="swimlane;rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;startSize=30;fontStyle=1;fontSize=13;" value="Observation Space o_t (policy step, 100 Hz)" vertex="1">
+        <mxCell id="obs" parent="1" style="swimlane;rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;startSize=30;fontStyle=1;fontSize=13;" value="Observation Space o_t (policy step, 30 Hz)" vertex="1">
           <mxGeometry height="150" width="1000" x="180" y="110" as="geometry" />
         </mxCell>
-        <mxCell id="obs-cpg" parent="obs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="CPG State Feedback (x4 legs)&lt;br&gt;rx, ry, rx&#39;, ry&#39;, θ, θ&#39;" vertex="1">
+        <mxCell id="obs-cpg" parent="obs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="CPG State Feedback (x4 legs)&lt;br&gt;sin(θ), cos(θ) (8 dims)" vertex="1">
           <mxGeometry height="80" width="150" x="20" y="45" as="geometry" />
         </mxCell>
-        <mxCell id="obs-vel" parent="obs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="Velocity Commands&lt;br&gt;v*x, v*y, ω*z (3 dims)" vertex="1">
+        <mxCell id="obs-vel" parent="obs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="Velocity Commands&lt;br&gt;vx, vy, ωz (3 dims)" vertex="1">
           <mxGeometry height="80" width="200" x="200" y="45" as="geometry" />
         </mxCell>
-        <mxCell id="obs-ext" parent="obs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="Exteroceptive: Terrain Height Map&lt;br&gt;17x11 grid, 0.1 m spacing (187 dims)" vertex="1">
+        <mxCell id="obs-ext" parent="obs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="Privileged Critic Obs (Training Only)&lt;br&gt;True Vel, True Z, Torque, Foot Contact (20 dims)" vertex="1">
           <mxGeometry height="80" width="280" x="430" y="45" as="geometry" />
         </mxCell>
-        <mxCell id="obs-pro" parent="obs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="Proprioceptive&lt;br&gt;body orientation, lin./ang. velocity,&lt;br&gt;joint pos/vel, foot contacts, last action" vertex="1">
+        <mxCell id="obs-pro" parent="obs" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="Proprioceptive (42 dims)&lt;br&gt;Gravity (3), Lin/Ang Vel (6),&lt;br&gt;Joint Pos/Vel (24), Last Action (9)" vertex="1">
           <mxGeometry height="80" width="240" x="740" y="45" as="geometry" />
         </mxCell>
         <mxCell id="pol" parent="1" style="swimlane;rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;startSize=30;fontStyle=1;fontSize=13;" value="Policy Network π_θ - higher control center / brain" vertex="1">
           <mxGeometry height="160" width="400" x="480" y="300" as="geometry" />
         </mxCell>
-        <mxCell id="pol-mlp" parent="pol" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e5f5;strokeColor=#9673a6;fontSize=11;" value="MLP (feedforward)&lt;br&gt;3 hidden layers:&lt;br&gt;512 -&gt; 256 -&gt; 128 units" vertex="1">
+        <mxCell id="pol-mlp" parent="pol" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e5f5;strokeColor=#9673a6;fontSize=11;" value="MLP Actor Network&lt;br&gt;GPO Training (tanh bounded)&lt;br&gt;[53] -&gt; 512 -&gt; 256 -&gt; 128 -&gt; [9]" vertex="1">
           <mxGeometry height="95" width="170" x="20" y="45" as="geometry" />
         </mxCell>
         <mxCell id="pol-lstm" parent="pol" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e5f5;strokeColor=#9673a6;fontSize=11;" value="LSTM (memory-enabled)&lt;br&gt;LSTM(512) -&gt;&lt;br&gt;FC(256) -&gt; FC(128)" vertex="1">
@@ -37,7 +37,7 @@
         <mxCell id="pol-or" parent="pol" style="text;html=1;align=center;verticalAlign=middle;fontSize=11;fontStyle=2;" value="or" vertex="1">
           <mxGeometry height="20" width="20" x="195" y="85" as="geometry" />
         </mxCell>
-        <mxCell id="act" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;fontSize=12;" value="Action  a = [μx, μy, ω] ∈ R^12&lt;br&gt;(3 CPG params x 4 legs: FL, FR, HL, HR)" vertex="1">
+        <mxCell id="act" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;fontStyle=1;fontSize=12;" value="Action a_t = [Δ_thigh(4), Δ_hip(4), α] ∈ R^9" vertex="1">
           <mxGeometry height="70" width="340" x="510" y="500" as="geometry" />
         </mxCell>
         <mxCell id="cpg" parent="1" style="swimlane;rounded=1;whiteSpace=wrap;html=1;fillColor=#ffe6cc;strokeColor=#d79b00;startSize=30;fontStyle=1;fontSize=13;" value="Central Pattern Generator - Coupled Oscillators (spinal layer)" vertex="1">
@@ -55,19 +55,19 @@
         <mxCell id="cpg-hr" parent="cpg" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2e0;strokeColor=#d79b00;fontSize=11;" value="HR Oscillator" vertex="1">
           <mxGeometry height="70" width="170" x="740" y="180" as="geometry" />
         </mxCell>
-        <mxCell id="cpg-eq" parent="cpg" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fffaf3;strokeColor=#d79b00;dashed=1;fontSize=10;align=left;verticalAlign=top;spacing=6;" value="Per-leg oscillator dynamics (i = FL, FR, HL, HR):&lt;br&gt;rx&#39;&#39; = ax(ax/4(μx - rx) - rx&#39;)&lt;br&gt;ry&#39;&#39; = ay(ay/4(μy - ry) - ry&#39;)&lt;br&gt;θi&#39; = ωi + 0.5 ∑j (rxj+ryj) wij sin(θj-θi-φij)" vertex="1">
+        <mxCell id="cpg-eq" parent="cpg" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fffaf3;strokeColor=#d79b00;dashed=1;fontSize=10;align=left;verticalAlign=top;spacing=6;" value="Dual Gait Sim-to-Real CPG Dynamics (30 Hz):&lt;br&gt;Blend Trot &amp; Walk: ω = α*ω_trot + (1-α)*ω_walk&lt;br&gt;y&#39; = a(1 - x² - y²)y + ωx&lt;br&gt;x&#39; = a(1 - x² - y²)x - ωy" vertex="1">
           <mxGeometry height="120" width="340" x="330" y="90" as="geometry" />
         </mxCell>
-        <mxCell id="foot" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="CPG States -&gt; Cartesian Foot Position p_d&lt;br&gt;design params: ground clearance gc,&lt;br&gt;ground penetration gp, max step dstep" vertex="1">
+        <mxCell id="foot" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="Kinematics Mapping (No IK!)&lt;br&gt;Hip = Δ_hip * 0.35 + pitch_comp&lt;br&gt;Thigh = (amp + Δ_thigh) * sin(θ) + offset" vertex="1">
           <mxGeometry height="80" width="340" x="510" y="940" as="geometry" />
         </mxCell>
-        <mxCell id="ik" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" value="Inverse Kinematics" vertex="1">
+        <mxCell id="ik" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" value="Calf Rectification&lt;br&gt;max(0, 0.36 * sin(θ) - offset)" vertex="1">
           <mxGeometry height="50" width="220" x="570" y="1050" as="geometry" />
         </mxCell>
-        <mxCell id="pd" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="Joint PD Control&lt;br&gt;τ = kp(qd - q) + kd(qd&#39; - q&#39;)&lt;br&gt;runs @ 1 kHz" vertex="1">
+        <mxCell id="pd" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="Hardware Mapping&lt;br&gt;pwm = rad * RAD_TO_PWM&lt;br&gt;Calf boost = 2.0x multiplier" vertex="1">
           <mxGeometry height="70" width="260" x="550" y="1130" as="geometry" />
         </mxCell>
-        <mxCell id="robot" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontStyle=1;fontSize=12;" value="Quadruped Robot&lt;br&gt;Unitree Go1 - Isaac Gym + PhysX&lt;br&gt;4096 parallel envs, trained with PPO" vertex="1">
+        <mxCell id="robot" parent="1" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontStyle=1;fontSize=12;" value="ROSPug Hardware&lt;br&gt;STM32 Bus Servo Controller&lt;br&gt;(Trained on Isaac Lab 1024 envs)" vertex="1">
           <mxGeometry height="100" width="360" x="500" y="1240" as="geometry" />
         </mxCell>
         <mxCell id="legend" parent="1" style="swimlane;rounded=1;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#999999;startSize=30;fontStyle=1;fontSize=13;" value="Legend" vertex="1">
@@ -103,7 +103,7 @@
         <mxCell id="leg-lb5" parent="legend" style="text;html=1;align=left;verticalAlign=middle;fontSize=11;" value="Robot / Simulation" vertex="1">
           <mxGeometry height="22" width="170" x="40" y="150" as="geometry" />
         </mxCell>
-        <mxCell id="note" parent="1" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;align=left;verticalAlign=top;spacing=8;size=14;" value="Three questions studied:&lt;br&gt;1) Does interoscillator coupling help?&lt;br&gt;2) MLP vs LSTM (memory) effect?&lt;br&gt;3) Robustness to sensory delay (up to 90 ms)?&lt;br&gt;&lt;br&gt;Policy acts at 100 Hz;&lt;br&gt;CPG + PD + physics loop at 1 kHz.&lt;br&gt;12 policies trained, 250+&lt;br&gt;sim-to-real trials on Go1." vertex="1">
+        <mxCell id="note" parent="1" style="shape=note;whiteSpace=wrap;html=1;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=11;align=left;verticalAlign=top;spacing=8;size=14;" value="ROSPug Architecture:&lt;br&gt;1) Direct joint control, NO IK.&lt;br&gt;2) Policy acts at 30 Hz.&lt;br&gt;3) Dynamic Gait Blending (Trot &amp; Walk).&lt;br&gt;4) 2.0x Calf mechanical boost." vertex="1">
           <mxGeometry height="280" width="220" x="1300" y="350" as="geometry" />
         </mxCell>
         <mxCell id="e1" edge="1" parent="1" source="obs" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="pol" value="concatenate o_t">
@@ -112,22 +112,22 @@
         <mxCell id="e2" edge="1" parent="1" source="pol" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="act" value="">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e3" edge="1" parent="1" source="act" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="cpg" value="modulate μx, μy, ω per leg i">
+        <mxCell id="e3" edge="1" parent="1" source="act" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="cpg" value="modulate Δ_thigh, Δ_hip, α">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e4" edge="1" parent="1" source="cpg" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="foot" value="CPG states rx, ry, θ">
+        <mxCell id="e4" edge="1" parent="1" source="cpg" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="foot" value="CPG phase θ">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e5" edge="1" parent="1" source="foot" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="ik" value="p_d">
+        <mxCell id="e5" edge="1" parent="1" source="foot" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="ik" value="ctrl">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e6" edge="1" parent="1" source="ik" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="pd" value="q_d">
+        <mxCell id="e6" edge="1" parent="1" source="ik" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="pd" value="target_pos">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e7" edge="1" parent="1" source="pd" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="robot" value="τ">
+        <mxCell id="e7" edge="1" parent="1" source="pd" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="robot" value="pwm">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
-        <mxCell id="e8" edge="1" parent="1" source="robot" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=10;endArrow=block;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" target="obs-pro" value="state feedback (100 Hz)">
+        <mxCell id="e8" edge="1" parent="1" source="robot" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=10;endArrow=block;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.5;entryDx=0;entryDy=0;" target="obs-pro" value="state feedback (30 Hz)">
           <mxGeometry relative="1" as="geometry" />
         </mxCell>
         <mxCell id="e9" edge="1" parent="1" source="cpg" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#666666;dashed=1;fontSize=10;endArrow=block;exitX=0;exitY=0.5;exitDx=0;exitDy=0;entryX=0;entryY=0.5;entryDx=0;entryDy=0;" target="obs-cpg" value="recurrent CPG state">
@@ -150,6 +150,33 @@
         </mxCell>
         <mxCell id="c6" edge="1" parent="1" source="cpg-fr" style="edgeStyle=none;html=1;strokeColor=#d79b00;dashed=1;startArrow=classic;endArrow=classic;startFill=1;endFill=1;fontSize=9;" target="cpg-hl" value="">
           <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="workflow" parent="1" style="swimlane;rounded=1;whiteSpace=wrap;html=1;fillColor=#e1d5e7;strokeColor=#9673a6;startSize=30;fontStyle=1;fontSize=13;" value="ROSPug Workflow &amp; Sim-to-Real Pipeline" vertex="1">
+          <mxGeometry height="250" width="1000" x="180" y="1380" as="geometry" />
+        </mxCell>
+        <mxCell id="wf-step1" parent="workflow" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=11;" value="1. Simulation &amp; Training (Isaac Lab)&lt;br&gt;- 1024 parallel envs (GPU)&lt;br&gt;- Reward tuning (tracking, penalty)&lt;br&gt;- GPO action constraints (tanh)&lt;br&gt;- Train pure MLP (53-&gt;512-&gt;256-&gt;128-&gt;9)" vertex="1">
+          <mxGeometry height="80" width="220" x="20" y="45" as="geometry" />
+        </mxCell>
+        <mxCell id="wf-step2" parent="workflow" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#f3e5f5;strokeColor=#9673a6;fontSize=11;" value="2. Export &amp; Conversion&lt;br&gt;- Extract PyTorch policy weights&lt;br&gt;- Export to ONNX format&lt;br&gt;- Optimize for ONNX Runtime CPU" vertex="1">
+          <mxGeometry height="80" width="220" x="270" y="45" as="geometry" />
+        </mxCell>
+        <mxCell id="wf-step3" parent="workflow" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#fff2e0;strokeColor=#d79b00;fontSize=11;" value="3. Deployment (ROS 1 Node)&lt;br&gt;- Jetson Nano / Raspberry Pi&lt;br&gt;- 30 Hz Control Loop&lt;br&gt;- Run CPG + ONNX Inference&lt;br&gt;- IMU Fall Recovery Gate" vertex="1">
+          <mxGeometry height="80" width="220" x="520" y="45" as="geometry" />
+        </mxCell>
+        <mxCell id="wf-step4" parent="workflow" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=11;" value="4. Hardware Actuation&lt;br&gt;- Convert radians to PWM&lt;br&gt;- 2.0x Linkage Boost (Calves)&lt;br&gt;- UART Serial to STM32 Board&lt;br&gt;- 12x Bus Servos" vertex="1">
+          <mxGeometry height="80" width="220" x="770" y="45" as="geometry" />
+        </mxCell>
+        <mxCell id="wfe1" edge="1" parent="workflow" source="wf-step1" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="wf-step2">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="wfe2" edge="1" parent="workflow" source="wf-step2" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="wf-step3">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="wfe3" edge="1" parent="workflow" source="wf-step3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;endArrow=block;" target="wf-step4">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="wf-detail" parent="workflow" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#fffaf3;strokeColor=#d79b00;dashed=1;fontSize=11;align=left;verticalAlign=top;spacing=6;" value="Key Architectural Decisions (ROSPug vs Paper):&lt;br&gt;1) No Cartesian IK. The network directly modulates Joint Angles via a custom mapping formula.&lt;br&gt;2) Dynamic Gait Blending. Network outputs an alpha scalar to blend Trot and Walk base frequencies.&lt;br&gt;3) Type-Ordered Command Arrays (Hips, Thighs, Calves) instead of Leg-Ordered.&lt;br&gt;4) Asymmetrical Hardware Signage: Physical rear legs mounted 180° backward requiring negated control signals." vertex="1">
+          <mxGeometry height="80" width="970" x="20" y="150" as="geometry" />
         </mxCell>
       </root>
     </mxGraphModel>

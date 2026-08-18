@@ -167,6 +167,12 @@ from visualize_gaits import (
     FALL_ROLL,
 )
 
+# ── Hardware amplitude overrides (scale down from sim values for servo safety) ─
+# HW_THIGH_SCALE and HW_CALF_SCALE are defined below — override here so
+# _cpg_to_joints uses the hardware-safe amplitudes, not the raw sim values.
+# These are re-applied after the HW_* constants are defined (line ~197).
+# (Overridden at module level after HW_THIGH_SCALE / HW_CALF_SCALE are set.)
+
 K_PITCH = 1.5  # calf-offset gain for pitch correction (from pug_env.py)
 
 # ── ONNX Runtime (replaces SB3 for Isaac Lab policy deployment) ───────────────
@@ -194,8 +200,16 @@ HW_CALF_OFFSET_BACK = 0.00
 # Real servos cannot track the full simulation CPG amplitude (THIGH_AMP=0.25,
 # CALF_AMP=0.90). At 30Hz control with 40ms lag the joints overshoot badly,
 # causing violent ±50° pitch oscillations. Scale down to safe range.
-HW_THIGH_SCALE = 0.5  # 0.25 rad * 0.5 = 0.125 rad max swing (~7°)
+HW_THIGH_SCALE = 1.4  # 0.25 rad * 1.4 = 0.35 rad max swing (~20°)
+                      # With FRONT_THIGH_OFFSET=0.15, net stance retraction = 0.35-0.15 = 0.20 rad.
+                      # At 0.20 (v14/v15): offset consumed 75% of stance retraction → front legs couldn't lift.
+                      # Physical limit: FL_thi allows +44° forward, so 20° is safe (45% of range).
 HW_CALF_SCALE = 0.4  # 0.90 rad * 0.4 = 0.36  rad max flex (~21°)
+
+# Apply hardware amplitude overrides — must be AFTER HW_*_SCALE definitions
+# (overrides the values imported from cpg.py above)
+THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.25 * 0.8 = 0.20 rad
+CALF_AMP  = CALF_AMP  * HW_CALF_SCALE   # 0.90 * 0.4 = 0.36 rad
 
 # Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
 # τ=1s (reduced from 2s) flushes gravity-leak drift faster during tilt events
@@ -328,7 +342,7 @@ class PugRLNode:
         #                large pitch/roll simultaneously. Using pitch/roll as the primary gate
         #                and a higher gyro-only threshold prevents false triggers.
         self._recover_gyro_thresh = float(
-            rospy.get_param("~recovery_gyro_thresh", 200.0)
+            rospy.get_param("~recovery_gyro_thresh", 80.0)
         )  # rad/s — measured: trot ~15, fall 40-150, threshold 80 discriminates cleanly
         # Thresholds to EXIT recovery (robot has stabilised enough for RL)
         self._resume_pitch_thresh = float(
@@ -711,18 +725,29 @@ class PugRLNode:
             time.sleep(1.0)
             n_confirmed = 0
             for sid in range(1, 13):
-                try:
-                    actual = self.board.bus_servo_get_position(sid)
-                    if actual is not None:
-                        self._servo_actual_pwm[sid] = int(actual)
-                        n_confirmed += 1
-                except Exception:
-                    pass
+                # The UART bus is highly congested due to the 200Hz IMU stream.
+                # We retry up to 5 times per servo to punch through collisions.
+                for _ in range(5):
+                    try:
+                        actual = self.board.bus_servo_get_position(sid)
+                        if actual is not None:
+                            self._servo_actual_pwm[sid] = int(actual)
+                            n_confirmed += 1
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(0.01)
             if n_confirmed == 0:
-                rospy.logfatal(
-                    "[pug_rl] ⛔ Stand-up write could not be verified — "
-                    "0/12 servos responded to position poll. "
-                    "Robot physical state is UNKNOWN. Abort and power-cycle the STM32."
+                # bus_servo_get_position never returns on this half-duplex UART
+                # bus (confirmed: pwm_actual={} across all 643 steps in v13 log).
+                # Readback is structurally broken. Log a warning and continue —
+                # the stand-up write itself is fire-and-forget and has been
+                # confirmed to work reliably by physical observation.
+                rospy.logwarn(
+                    "[pug_rl] ⚠ Stand-up write could not be verified via readback "
+                    "(0/12 servos responded). This is expected on this hardware — "
+                    "bus_servo_get_position is inoperative on this half-duplex UART. "
+                    "Proceeding on the assumption that the write-command succeeded."
                 )
             elif n_confirmed < 12:
                 rospy.logwarn(
@@ -1171,29 +1196,45 @@ class PugRLNode:
            #           Sim: pos target → LEFT. HW: back PWM↑ → RIGHT (PWM↓ → LEFT).
            #           -(pos target) = PWM↓ → LEFT (Correct)
 
-        # Clip to safe PWM bounds (100 degrees = 416.67 PWM from center)
-        # CENTERS mapping: [FR_calf, FL_calf, BR_calf, BL_calf, FR_thigh, FL_thigh, BR_thigh, BL_thigh, FR_hip, FL_hip, BR_hip, BL_hip]
-        CENTERS = [
-            500,
-            500,
-            500,
-            500,  # calves
-            300,
-            700,
-            300,
-            700,  # thighs
-            500,
-            500,
-            500,
-            500,  # hips
+        # ── Per-servo hard limits from physical calibration (ROSPug 12-Servo Calibrator) ──
+        # Source: physical end-stop sweep on real hardware, 2023-03-02.
+        # Layout: [FR_calf, FL_calf, BR_calf, BL_calf, FR_thigh, FL_thigh, BR_thigh, BL_thigh, FR_hip, FL_hip, BR_hip, BL_hip]
+        # A 30 PWM safety buffer (~7°) is subtracted from each physical end-stop to
+        # prevent jamming the servo gears against the mechanical hard stop.
+        _BUF = 30  # PWM safety buffer
+        PWM_LO = [
+            310 + _BUF,   # FR_calf  (ID3):  physical lo=310
+            340 + _BUF,   # FL_calf  (ID6):  physical lo=340
+            315 + _BUF,   # BR_calf  (ID9):  physical lo=315
+            325 + _BUF,   # BL_calf  (ID12): physical lo=325
+            100 + _BUF,   # FR_thigh (ID2):  physical lo=100
+            230 + _BUF,   # FL_thigh (ID5):  physical lo=230
+              0 + _BUF,   # BR_thigh (ID8):  physical lo=0
+            210 + _BUF,   # BL_thigh (ID11): physical lo=210
+            410 + _BUF,   # FR_hip   (ID1):  physical lo=410
+            295 + _BUF,   # FL_hip   (ID4):  physical lo=295
+            300 + _BUF,   # BR_hip   (ID7):  physical lo=300
+            435 + _BUF,   # BL_hip   (ID10): physical lo=435
         ]
-        MAX_OFFSET = 100.0 * (1000.0 / 240.0)  # 100 degrees in PWM units (~416.67)
+        PWM_HI = [
+            720 - _BUF,   # FR_calf  (ID3):  physical hi=720
+            690 - _BUF,   # FL_calf  (ID6):  physical hi=690
+            680 - _BUF,   # BR_calf  (ID9):  physical hi=680
+            650 - _BUF,   # BL_calf  (ID12): physical hi=650
+            800 - _BUF,   # FR_thigh (ID2):  physical hi=800
+            885 - _BUF,   # FL_thigh (ID5):  physical hi=885
+            790 - _BUF,   # BR_thigh (ID8):  physical hi=790
+            800 - _BUF,   # BL_thigh (ID11): physical hi=800
+            685 - _BUF,   # FR_hip   (ID1):  physical hi=685
+            580 - _BUF,   # FL_hip   (ID4):  physical hi=580
+            580 - _BUF,   # BR_hip   (ID7):  physical hi=580
+            685 - _BUF,   # BL_hip   (ID10): physical hi=685
+        ]
 
-        clipped_pwm = []
-        for c, p in zip(CENTERS, pwm):
-            p_bound = max(c - MAX_OFFSET, min(c + MAX_OFFSET, float(p)))
-            p_bound = max(0.0, min(1000.0, p_bound))
-            clipped_pwm.append(p_bound)
+        clipped_pwm = [
+            float(max(lo, min(hi, p)))
+            for lo, hi, p in zip(PWM_LO, PWM_HI, pwm)
+        ]
 
         return clipped_pwm
 
@@ -1338,10 +1379,12 @@ class PugRLNode:
             or servo_desync_triggered
         )
 
+        cooldown_bypass = abs(roll_deg) > 40.0 or abs(pitch_deg) > 35.0
+
         if (
             (is_unsafe or imu_stale)
             and not self._recovery_active
-            and now >= self._recovery_cooldown_until
+            and (now >= self._recovery_cooldown_until or cooldown_bypass)
         ):
             self._pre_recovery_joints = self._joint_pos.copy()
             self._recovery_stable_since = None
@@ -1447,6 +1490,24 @@ class PugRLNode:
                     self.cmd_vy = 0.0
                     self.cmd_yaw = 0.0
                     rate.sleep()
+                    if self._log_file:
+                        rec_log = {
+                            "step": step,
+                            "ros_time": t0,
+                            "wall_time": t0 - t_run,
+                            "imu": {
+                                "roll_deg": round(math.degrees(self._rpy[0]), 4),
+                                "pitch_deg": round(math.degrees(self._rpy[1]), 4),
+                            },
+                            "gyro": {
+                                "x": round(self._ang_vel[0], 4),
+                                "y": round(self._ang_vel[1], 4),
+                                "z": round(self._ang_vel[2], 4),
+                            },
+                            "recovery_mode": True
+                        }
+                        self._log_file.write(json.dumps(rec_log) + "\n")
+                        self._log_file.flush()
                     continue  # skip RL inference entirely while recovering
 
             # ── Velocity Ramp-up ───────────────────────────────────────────────────
