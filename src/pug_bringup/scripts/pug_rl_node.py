@@ -202,9 +202,10 @@ HW_CALF_OFFSET_BACK = 0.00
 # causing violent ±50° pitch oscillations. Scale down to safe range.
 HW_THIGH_SCALE = 2.8  # BASE THIGH_AMP (from visualize_gaits.py) = 0.125 rad.
                       # 0.125 * 2.8 = 0.350 rad max swing (~20°).
-                      # With FRONT_THIGH_OFFSET=0.15, net stance retraction = 0.35-0.15 = 0.20 rad.
-                      # BUG HISTORY: Was set to 1.4 assuming base=0.25, but actual base=0.125.
-                      #   → Produced only 0.175 rad (v16 log confirmed: 84 PWM span, predicted=167).
+                      # FRONT_THIGH_OFFSET=0.28 (from visualize_gaits.py) matches Isaac Lab's effective
+                      # target (sim applies ctrl + default_joint_pos where default_lf=-0.15).
+                      # Net sim offset = 0.15+0.15=0.30; hardware uses 0.28 (5 PWM safety buffer).
+
                       # Physical limit: FL_thi allows +44° forward, so 20° uses 45% of range (safe).
 HW_CALF_SCALE = 0.4  # 0.90 rad * 0.4 = 0.36  rad max flex (~21°)
 
@@ -1153,8 +1154,8 @@ class PugRLNode:
             -(ctrl[10]) * CALF_RAD_TO_PWM + 500
         )  # FR calf:  +ctrl(up) -> -(+) -> PWM↓ -> UP (Correct)
         pwm[4] = (
-            -(ctrl[6]) * RAD_TO_PWM + 300
-        )  # FR thigh: +ctrl(fwd) -> -(+) -> PWM↓ -> FWD (Correct)
+            +(ctrl[6]) * RAD_TO_PWM + 300
+        )  # FR thigh: +ctrl(fwd) -> +(+) -> PWM↑ -> FWD (Matches Isaac Lab +target=FWD)
         pwm[8] = (
             -(ctrl[2]) * RAD_TO_PWM + 500
         )  # FR hip:   +ctrl (out/Right) -> PWM↓ -> Right (Correct)
@@ -1164,8 +1165,8 @@ class PugRLNode:
             -(ctrl[8]) * CALF_RAD_TO_PWM + 500
         )  # FL calf:  -ctrl(up) -> -(-) -> PWM↑ -> UP (Correct)
         pwm[5] = (
-            -(ctrl[4]) * RAD_TO_PWM + 700
-        )  # FL thigh: -ctrl(fwd) -> -(-) -> PWM↑ -> FWD (Correct)
+            +(ctrl[4]) * RAD_TO_PWM + 700
+        )  # FL thigh: -ctrl(fwd) -> +(-) -> PWM↓ -> FWD (Matches Isaac Lab -target=FWD)
         pwm[9] = (
             +(ctrl[0]) * RAD_TO_PWM + 500
         )  # FL hip:   +ctrl → with JOINT_IDX, ctrl[0]=lf_hip.
@@ -1177,8 +1178,8 @@ class PugRLNode:
             +(ctrl[11]) * CALF_RAD_TO_PWM + 500
         )  # BR calf: back servos mounted 180-deg from front -> +(ctrl) -> LIFT
         pwm[6] = (
-            +(ctrl[7]) * RAD_TO_PWM + 300
-        )  # BR thigh: back servos mounted 180-deg from front -> +(ctrl) -> FWD
+            -(ctrl[7]) * RAD_TO_PWM + 300
+        )  # BR thigh: back servos mounted 180-deg from front -> -(ctrl) -> FWD
         pwm[10] = (
             +(ctrl[3]) * RAD_TO_PWM + 500
         )  # BR hip:   +ctrl → with JOINT_IDX-ordered ctrl, ctrl[3]=rb_hip.
@@ -1193,8 +1194,8 @@ class PugRLNode:
             +(ctrl[9]) * CALF_RAD_TO_PWM + 500
         )  # BL calf: back servos mounted 180-deg from front -> +(ctrl) -> LIFT
         pwm[7] = (
-            +(ctrl[5]) * RAD_TO_PWM + 700
-        )  # BL thigh: back servos mounted 180-deg from front -> +(ctrl) -> FWD
+            -(ctrl[5]) * RAD_TO_PWM + 700
+        )  # BL thigh: back servos mounted 180-deg from front -> -(ctrl) -> FWD
         pwm[11] = (
             -(ctrl[1]) * RAD_TO_PWM + 500
         )  # BL hip:   -ctrl → with JOINT_IDX, ctrl[1]=lb_hip.

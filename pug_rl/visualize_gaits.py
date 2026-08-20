@@ -60,7 +60,14 @@ CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
 HIP_AMP    = 0.00   # rad lateral hip CoM shift (disabled)
 THIGH_AMP  = 0.125  # 7.2° — within hardware 5.5 Hz Bode bandwidth at 30 Hz (was 0.25 = 14.3°, too fast)
 CALF_AMP   = 0.36   # 20.6° — achievable at 30 Hz without overshoot (was 0.90 = 51.6°, caused Ghost Actuator Bug)
-FRONT_THIGH_OFFSET = 0.15  # rad forward shift for front legs to correct contact point
+FRONT_THIGH_OFFSET = 0.28  # rad forward shift for front legs to match Isaac Lab effective target.
+# Isaac Lab applies two additive offsets:
+#   1. CPG formula:      ctrl = ts*(amp*theta + 0.15)
+#   2. Joint target:     target = ctrl + default_joint_pos  (lf=-0.15, rf=+0.15)
+# Net effective offset in sim: ts*(0.15) + default = ±0.30 rad.
+# Hardware skips step 2, so FRONT_THIGH_OFFSET must absorb both: 0.15+0.15 = 0.30.
+# Using 0.28 (vs ideal 0.30) for 5 PWM safety margin: peak PWM≈848 vs hard-limit 855.
+# History: was 0.15 → thigh sat 0.15 rad too shallow → stance swept FORWARD (backward motion v14-v19).
 
 # ── Gait definitions ──────────────────────────────────────────────────────────
 GAITS = [

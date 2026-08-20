@@ -35,17 +35,40 @@ RESULTS_FILE = os.path.join(RESULTS_DIR, 'hw_characterisation.json')
 BODE_FREQS   = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0]  # Hz
 
 # Representative servo IDs for each joint type (one leg; same model across all legs).
-# Hip  = abduction/coxa, Thigh = hip-flexion/femur, Calf = knee/tibia.
-# Verify these match your physical wiring before running.
+# Using Front-Left (FL) leg based on wiring: hip=4, thigh=5, calf=6
 JOINT_MAP = {
-    'hip':   6,   # servo 6  — hip/abduction
-    'thigh': 5,   # servo 5  — thigh/hip-flexion  (confirmed in existing tests)
-    'calf':  4,   # servo 4  — calf/knee          (confirmed in existing tests)
+    'hip':   4,   # servo 4  — hip/abduction
+    'thigh': 5,   # servo 5  — thigh/hip-flexion
+    'calf':  6,   # servo 6  — calf/knee
 }
 
+SAFE_LIMITS = {
+    5: (260, 855),  # FL_thigh
+    2: (130, 770),  # FR_thigh
+    11: (240, 770), # BL_thigh
+    8: (30, 760),   # BR_thigh
+    6: (370, 660),  # FL_calf
+    3: (340, 690),  # FR_calf
+    4: (325, 550),  # FL_hip
+    1: (440, 655),  # FR_hip
+}
+
+def get_neutral(servo_id):
+    """Return the physical neutral PWM position for a given servo ID."""
+    if servo_id in (2, 8): return 300   # FR_thigh, BR_thigh
+    if servo_id in (5, 11): return 700  # FL_thigh, BL_thigh
+    return 500
+
+def clamp_pos(servo_id, pos):
+    """Clamp PWM position to safe physical limits."""
+    if servo_id in SAFE_LIMITS:
+        low, high = SAFE_LIMITS[servo_id]
+        return np.clip(pos, low, high)
+    return np.clip(pos, 0, 1000)
+
 # ── Servo math ────────────────────────────────────────────────────────────────
-def rad_to_servo(r): return int(np.clip(r / RAD_PER_UNIT + 500, 0, 1000))
-def servo_to_rad(u): return (u - 500) * RAD_PER_UNIT
+def rad_to_servo(r, neutral=500): return int(np.clip(r / RAD_PER_UNIT + neutral, 0, 1000))
+def servo_to_rad(u, neutral=500): return (u - neutral) * RAD_PER_UNIT
 
 # ── Battery (global subscriber) ───────────────────────────────────────────────
 _bat_mv = [None]
@@ -91,14 +114,16 @@ def require(dep_key, dep_field, msg):
 # ── Low-level servo helpers ───────────────────────────────────────────────────
 def make_msg(servo_id, position, duration=0.01):
     m = SetBusServoState(); m.duration = duration
-    s = BusServoState(); s.present_id = [1, servo_id]; s.position = [1, int(np.clip(position, 0, 1000))]
+    s = BusServoState(); s.present_id = [1, servo_id]
+    s.position = [1, int(clamp_pos(servo_id, position))]
     m.state = [s]; return m
 
 def make_batch_msg(positions_dict, duration=0.01):
     """positions_dict: {servo_id: position_unit}"""
     m = SetBusServoState(); m.duration = duration
     for sid, pos in positions_dict.items():
-        s = BusServoState(); s.present_id = [1, sid]; s.position = [1, int(np.clip(pos, 0, 1000))]
+        s = BusServoState(); s.present_id = [1, sid]
+        s.position = [1, int(clamp_pos(sid, pos))]
         m.state.append(s)
     return m
 
@@ -173,18 +198,18 @@ def go_to_stand(duration=1.5, repeat_s=3.0):
     except (rospy.ROSException, rospy.ServiceException) as e:
         print(f"  WARN: IK service unavailable ({e}). Falling back to servo 500.")
 
-    # Fallback: command all servos to mid-point
-    neutral = SetBusServoState(); neutral.duration = duration
+    # Fallback: command all servos to neutral
+    neutral_msg = SetBusServoState(); neutral_msg.duration = duration
     for i in range(1, 13):
-        s = BusServoState(); s.present_id = [1, i]; s.position = [1, 500]
-        neutral.state.append(s)
+        s = BusServoState(); s.present_id = [1, i]; s.position = [1, get_neutral(i)]
+        neutral_msg.state.append(s)
     # Use a temporary publisher since we may not have pub in scope here
     tmp = rospy.Publisher('/ros_robot_controller/bus_servo/set_state',
                           SetBusServoState, queue_size=10)
     rospy.sleep(0.3)
     t0 = time.monotonic()
     while time.monotonic() - t0 < repeat_s:
-        tmp.publish(neutral)
+        tmp.publish(neutral_msg)
         rospy.sleep(0.2)
     rospy.sleep(2.0)
 
@@ -194,7 +219,7 @@ def go_to_stand(duration=1.5, repeat_s=3.0):
 
 def test_1_write_only(pub, duration=60.0):
     _hdr(f"TEST 1 · Write-Only Sustained Publish Rate  ({duration}s)")
-    msg = make_msg(5, 500)
+    msg = make_msg(5, get_neutral(5))
     times = []; rate = rospy.Rate(100); bat = read_bat()
     print("  Running 100 Hz write loop …")
     t0 = time.monotonic()
@@ -211,7 +236,7 @@ def test_2_batch(pub, duration=60.0):
     _hdr(f"TEST 2 · 12-Servo Batch Publish Rate  ({duration}s)")
     msg = SetBusServoState(); msg.duration = 0.01
     for i in range(1, 13):
-        s = BusServoState(); s.present_id = [1, i]; s.position = [1, 500]
+        s = BusServoState(); s.present_id = [1, i]; s.position = [1, get_neutral(i)]
         msg.state.append(s)
     times = []; rate = rospy.Rate(100); bat = read_bat()
     print("  Running 100 Hz 12-servo batch loop …")
@@ -228,7 +253,7 @@ def test_2_batch(pub, duration=60.0):
 def test_8_rtt(pub, srv, servo_id=5, n=300):
     _hdr(f"TEST 8 · Round-Trip Latency & Jitter  (servo={servo_id}, n={n})")
     cmd = GetBusServoCmd(); cmd.id = servo_id; cmd.get_position = 1
-    msg = make_msg(servo_id, 500)
+    msg = make_msg(servo_id, get_neutral(servo_id))
     rtts = []; gaps = []; prev = time.monotonic(); bat = read_bat()
     for _ in range(n):
         if rospy.is_shutdown(): break
@@ -254,15 +279,15 @@ def test_8_rtt(pub, srv, servo_id=5, n=300):
 def test_4_voltage_sweep(pub, srv, servo_id=4, freq=2.0, duration=15.0):
     _hdr(f"TEST 4 · Loaded Sine Sweep + Phase Shift  (servo={servo_id}, freq={freq}Hz)")
     cmd = GetBusServoCmd(); cmd.id = servo_id; cmd.get_position = 1
-    amp_rad = 0.25; base = 500
+    amp_rad = 0.25; base = get_neutral(servo_id)
     times = []; actuals = []; bat_samples = []; bat = read_bat()
     msg = SetBusServoState(); msg.duration = 0.01
     s = BusServoState(); s.present_id = [1, servo_id]; msg.state = [s]
     rate = rospy.Rate(100); t0 = time.monotonic()
     while time.monotonic() - t0 < duration and not rospy.is_shutdown():
         t = time.monotonic() - t0
-        tgt = servo_to_rad(base) + amp_rad * math.sin(2*math.pi*freq*t)
-        s.position = [1, rad_to_servo(tgt)]; msg.state = [s]
+        tgt = servo_to_rad(base, base) + amp_rad * math.sin(2*math.pi*freq*t)
+        s.position = [1, int(clamp_pos(servo_id, rad_to_servo(tgt, base)))]; msg.state = [s]
         pub.publish(msg)
         if read_bat() is not None: bat_samples.append(read_bat())
         try:
@@ -272,8 +297,8 @@ def test_4_voltage_sweep(pub, srv, servo_id=4, freq=2.0, duration=15.0):
         except rospy.ServiceException as e:
             print(f"  ServiceException: {e}"); break
         rate.sleep()
-    tgt_units = [rad_to_servo(servo_to_rad(base) + amp_rad*math.sin(2*math.pi*freq*t)) for t in times]
-    amp_tgt = rad_to_servo(amp_rad) - 500
+    tgt_units = [rad_to_servo(servo_to_rad(base, base) + amp_rad*math.sin(2*math.pi*freq*t), base) for t in times]
+    amp_tgt = rad_to_servo(amp_rad, base) - base
     amp_act = float(np.std(actuals) * math.sqrt(2))
     amp_pct = amp_act / amp_tgt * 100 if amp_tgt > 0 else 0.0
     lag_ms  = phase_shift_ms(times, actuals, tgt_units) if len(times) > 10 else None
@@ -287,10 +312,12 @@ def test_4_voltage_sweep(pub, srv, servo_id=4, freq=2.0, duration=15.0):
 def test_5_preemption(pub, srv, servo_id=5):
     _hdr(f"TEST 5 · Command Preemption  (servo={servo_id})")
     bat = read_bat()
-    pub.publish(make_msg(servo_id, 500, 0.5)); rospy.sleep(1.0)
-    print("  Sending target A=800 (500ms) …"); pub.publish(make_msg(servo_id, 800, 0.5))
+    base = get_neutral(servo_id)
+    low, high = SAFE_LIMITS.get(servo_id, (base - 300, base + 300))
+    pub.publish(make_msg(servo_id, base, 0.5)); rospy.sleep(1.0)
+    print(f"  Sending target A={high} (500ms) …"); pub.publish(make_msg(servo_id, high, 0.5))
     print("  Waiting 50ms …"); rospy.sleep(0.05)
-    print("  Sending target B=200 (500ms) …"); pub.publish(make_msg(servo_id, 200, 0.5))
+    print(f"  Sending target B={low} (500ms) …"); pub.publish(make_msg(servo_id, low, 0.5))
     cmd = GetBusServoCmd(); cmd.id = servo_id; cmd.get_position = 1
     positions = []; t0 = time.monotonic()
     while time.monotonic() - t0 < 1.0:
@@ -300,8 +327,8 @@ def test_5_preemption(pub, srv, servo_id=5):
                 positions.append(r.state[0].position[0])
         except Exception: pass
     mx = max(positions) if positions else 0
-    passed = mx <= 600
-    print(f"  Max position reached: {mx}  →  {'✅ PREEMPTED' if passed else '❌ FAILED (continued to 800)'}")
+    passed = mx <= base + ((high - base) * 0.4)
+    print(f"  Max position reached: {mx}  →  {'✅ PREEMPTED' if passed else f'❌ FAILED (continued to {high})'}")
     save_result('test5_preemption', dict(servo_id=servo_id, max_pos_reached=mx,
         passed=passed, battery_mv_at_start=bat))
 
@@ -314,6 +341,7 @@ def test_6_bode(pub, srv, servo_id=5, joint='thigh'):
     for f in BODE_FREQS_EXTENDED:
         n_cycles = 10
         window_s = n_cycles / f
+        base = get_neutral(servo_id)
         print(f"  Sweeping {f} Hz ({n_cycles} cycles, {window_s:.1f}s window) ...")
         t0 = time.monotonic(); times = []; actuals = []
         msg = SetBusServoState(); msg.duration = 0.01
@@ -321,16 +349,16 @@ def test_6_bode(pub, srv, servo_id=5, joint='thigh'):
         rate = rospy.Rate(100)
         while time.monotonic() - t0 < window_s and not rospy.is_shutdown():
             t = time.monotonic() - t0
-            tgt = servo_to_rad(500) + amp_rad * math.sin(2*math.pi*f*t)
-            s.position = [1, rad_to_servo(tgt)]
+            tgt = servo_to_rad(base, base) + amp_rad * math.sin(2*math.pi*f*t)
+            s.position = [1, int(clamp_pos(servo_id, rad_to_servo(tgt, base)))]
             pub.publish(msg)
             pos, _ = poll_pos(srv, servo_id)
             if pos:
                 actuals.append(pos)
                 times.append(time.monotonic() - t0)
             rate.sleep()
-        tgt_units = [rad_to_servo(servo_to_rad(500) + amp_rad*math.sin(2*math.pi*f*t)) for t in times]
-        amp_tgt = rad_to_servo(amp_rad) - 500
+        tgt_units = [rad_to_servo(servo_to_rad(base, base) + amp_rad*math.sin(2*math.pi*f*t), base) for t in times]
+        amp_tgt = rad_to_servo(amp_rad, base) - base
         amp_act = float(np.std(actuals) * math.sqrt(2)) if len(actuals) > 10 else 0
         gain_db = 20 * math.log10(amp_act / amp_tgt) if (amp_tgt > 0 and amp_act > 0) else -99
         lag_ms  = phase_shift_ms(times, actuals, tgt_units) if len(times) > 10 else 0
@@ -351,9 +379,10 @@ def test_6_bode(pub, srv, servo_id=5, joint='thigh'):
 def test_7_step(pub, srv, servo_id=5, joint='thigh'):
     _hdr(f"TEST 7 · Step Response  (joint={joint}, servo={servo_id})")
     bat = read_bat()
-    pub.publish(make_msg(servo_id, 400, 0.5)); rospy.sleep(1.0)
-    print("  Sending instantaneous step 400 → 600 ...")
-    pub.publish(make_msg(servo_id, 600, 0.0))
+    base = get_neutral(servo_id)
+    pub.publish(make_msg(servo_id, base - 100, 0.5)); rospy.sleep(1.0)
+    print(f"  Sending instantaneous step {base - 100} → {base + 100} ...")
+    pub.publish(make_msg(servo_id, base + 100, 0.0))
     t0 = time.monotonic(); times = []; actuals = []
     while time.monotonic() - t0 < 0.5:
         pos, t = poll_pos(srv, servo_id)
@@ -397,13 +426,14 @@ def test_9_backlash(pub, srv, joint='calf'):
             rospy.sleep(0.02)
         return float(np.mean(samples)) if samples else None
 
-    print("  Measuring settled position at target=500 approached from BELOW (450 -> 500) ...")
-    pub.publish(make_msg(servo_id, 450, 1.0)); rospy.sleep(1.5)  # move to lower bound
-    pos_from_below = settle_and_sample(500)
+    base = get_neutral(servo_id)
+    print(f"  Measuring settled position at target={base} approached from BELOW ({base-50} -> {base}) ...")
+    pub.publish(make_msg(servo_id, base-50, 1.0)); rospy.sleep(1.5)  # move to lower bound
+    pos_from_below = settle_and_sample(base)
 
-    print("  Measuring settled position at target=500 approached from ABOVE (550 -> 500) ...")
-    pub.publish(make_msg(servo_id, 550, 1.0)); rospy.sleep(1.5)  # move to upper bound
-    pos_from_above = settle_and_sample(500)
+    print(f"  Measuring settled position at target={base} approached from ABOVE ({base+50} -> {base}) ...")
+    pub.publish(make_msg(servo_id, base+50, 1.0)); rospy.sleep(1.5)  # move to upper bound
+    pos_from_above = settle_and_sample(base)
 
     if pos_from_below is None or pos_from_above is None:
         print("  ❌ Failed to collect settled samples.")
@@ -483,8 +513,9 @@ def test_11_encoder(pub, srv, servo_id=5):
     poll_hz = require('test8_rtt', 'effective_poll_hz', "Run Test 8 first. Test 11 requires measured poll rate.")
     bat = read_bat()
     
+    base = get_neutral(servo_id)
     print(f"  Using measured poll rate: {poll_hz:.1f} Hz")
-    pub.publish(make_msg(servo_id, 500, 1.0)); rospy.sleep(1.0)
+    pub.publish(make_msg(servo_id, base, 1.0)); rospy.sleep(1.0)
     
     print("  Polling stationary servo for 2s ...")
     t0 = time.monotonic(); actuals = []; times = []
@@ -495,7 +526,7 @@ def test_11_encoder(pub, srv, servo_id=5):
             times.append(t)
             
     a = np.array(actuals)
-    a_rad = (a - 500) * RAD_PER_UNIT
+    a_rad = (a - base) * RAD_PER_UNIT
     
     quant_rad = RAD_PER_UNIT
     
@@ -525,7 +556,7 @@ def test_12_electrical():
     msg = SetBusServoState(); msg.duration = 0.5
     pub = rospy.Publisher('/ros_robot_controller/bus_servo/set_state', SetBusServoState, queue_size=10)
     for i in range(1, 13):
-        s = BusServoState(); s.present_id = [1, i]; s.position = [1, 500]
+        s = BusServoState(); s.present_id = [1, i]; s.position = [1, get_neutral(i)]
         msg.state.append(s)
     pub.publish(msg)
     
@@ -548,7 +579,7 @@ def test_12_electrical():
 # CATEGORY E — MANUAL / GUIDED
 # ══════════════════════════════════════════════════════════════════════════════
 
-def test_13_fourbar(pub, srv, servo_id=4):
+def test_13_fourbar(pub, srv, servo_id=6):
     """Four-bar linkage wizard: commands servo, user measures physical calf output angle."""
     _hdr("TEST 13 · Four-Bar Linkage Wizard")
     print(f"  Servo under test: ID {servo_id} (calf servo)")
@@ -556,10 +587,16 @@ def test_13_fourbar(pub, srv, servo_id=4):
     print("  At each step, the servo will move and hold. Measure the PHYSICAL")
     print("  output angle of the calf link and type it in.")
     print("  Press Enter WITHOUT a value to abort the entire test.")
-    units = [200, 300, 400, 500, 600, 700, 800]
+    
+    low, high = SAFE_LIMITS.get(servo_id, (200, 800))
+    # generate round steps inside the safe bounds
+    step_size = max(50, (high - low) // 6)
+    units = list(range(low, high + 1, step_size))
+    if high not in units: units.append(high)
+    
     asc = []; desc = []
 
-    print("\n  ─── Ascending Sweep (200 → 800) ───")
+    print(f"\n  ─── Ascending Sweep ({low} → {high}) ───")
     for u in units:
         pub.publish(make_msg(servo_id, u, 1.0))
         rospy.sleep(1.2)  # wait for servo to settle
@@ -570,7 +607,7 @@ def test_13_fourbar(pub, srv, servo_id=4):
             print("  Aborted."); return
         asc.append(float(val))
 
-    print("\n  ─── Descending Sweep (800 → 200) ───")
+    print(f"\n  ─── Descending Sweep ({high} → {low}) ───")
     for u in reversed(units):
         pub.publish(make_msg(servo_id, u, 1.0))
         rospy.sleep(1.2)
