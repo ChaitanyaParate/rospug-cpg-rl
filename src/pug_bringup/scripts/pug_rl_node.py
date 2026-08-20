@@ -200,16 +200,19 @@ HW_CALF_OFFSET_BACK = 0.00
 # Real servos cannot track the full simulation CPG amplitude (THIGH_AMP=0.25,
 # CALF_AMP=0.90). At 30Hz control with 40ms lag the joints overshoot badly,
 # causing violent ±50° pitch oscillations. Scale down to safe range.
-HW_THIGH_SCALE = 1.4  # 0.25 rad * 1.4 = 0.35 rad max swing (~20°)
+HW_THIGH_SCALE = 2.8  # BASE THIGH_AMP (from visualize_gaits.py) = 0.125 rad.
+                      # 0.125 * 2.8 = 0.350 rad max swing (~20°).
                       # With FRONT_THIGH_OFFSET=0.15, net stance retraction = 0.35-0.15 = 0.20 rad.
-                      # At 0.20 (v14/v15): offset consumed 75% of stance retraction → front legs couldn't lift.
-                      # Physical limit: FL_thi allows +44° forward, so 20° is safe (45% of range).
+                      # BUG HISTORY: Was set to 1.4 assuming base=0.25, but actual base=0.125.
+                      #   → Produced only 0.175 rad (v16 log confirmed: 84 PWM span, predicted=167).
+                      # Physical limit: FL_thi allows +44° forward, so 20° uses 45% of range (safe).
 HW_CALF_SCALE = 0.4  # 0.90 rad * 0.4 = 0.36  rad max flex (~21°)
 
 # Apply hardware amplitude overrides — must be AFTER HW_*_SCALE definitions
-# (overrides the values imported from cpg.py above)
-THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.25 * 0.8 = 0.20 rad
-CALF_AMP  = CALF_AMP  * HW_CALF_SCALE   # 0.90 * 0.4 = 0.36 rad
+# (overrides the values imported from visualize_gaits.py above)
+# BASE values (visualize_gaits.py): THIGH_AMP=0.125, CALF_AMP=0.90
+THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.125 * 2.8 = 0.35 rad
+CALF_AMP  = CALF_AMP  * HW_CALF_SCALE   # 0.90  * 0.4 = 0.36 rad
 
 # Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
 # τ=1s (reduced from 2s) flushes gravity-leak drift faster during tilt events
@@ -1045,15 +1048,17 @@ class PugRLNode:
         # Safe to zero: we command cmd_vy=0.0 for all current runs; the policy has no need
         # for accurate lateral velocity with zero lateral command.
         self._lin_vel[1] = 0.0
-        # Bug Fix (v6 run): Zero out forward velocity estimate.
-        # At the robot's persistent 4–5° initial roll, gravity leaks into the X-axis after
-        # remove_gravity(), causing vx_est to drift to −0.10 m/s mean (range −0.71..+0.42 m/s)
-        # even with cmd_vx=0.2 m/s. The policy sees it's moving backward and commands
-        # asymmetric hip forces to compensate → net yaw torque −1.34 (same as v5, same root cause).
-        # Safe to zero: the policy's forward velocity feedback is replaced by cmd_vx tracking
-        # error only. On flat ground at low speed (<0.3 m/s) this is acceptable and far better
-        # than a permanently corrupted estimate. Enable the SYNLOCO-VE estimator for real vx.
-        self._lin_vel[0] = 0.0
+        # v18 Fix: Feed cmd_vx as a proxy for the forward velocity estimate.
+        # History:
+        #   v6 fix: zeroed vel_x because IMU gravity-leak at 4–5° roll corrupted integration
+        #           to −0.71..+0.42 m/s range, causing the policy to see permanent max error.
+        #   v17 result: vel_x=0 with cmd_vx=0.2 gave the policy a CONSTANT large positive
+        #           velocity error on every step. It responded by saturating delta_thigh[rf]
+        #           at −0.98, flipping curr_amp_rf negative → inverted RF swing → backward motion.
+        # Fix: pass vel_x = cmd_vx (assume tracking achieved). This sets vel_error = 0,
+        # giving the policy a neutral operating point that matches the Isaac Lab distribution.
+        # The IMU integrator drift is still discarded; we just use the command as a stand-in.
+        self._lin_vel[0] = float(self.cmd_vx)
 
     # ── Observation builder ───────────────────────────────────────────────────
 
@@ -1550,13 +1555,20 @@ class PugRLNode:
             self._update_velocity()
 
             # Build CPG phase features (sin/cos of thigh phase for 4 legs)
-            thigh_indices = [IDX[leg][1] for leg in LEG_ORDER]  # [1,4,7,10]
+            # Must match Isaac Lab rospug_env.py _get_observations() exactly:
+            #   cpg_phase_sin = sin(atan2(y, x))  for [LF, LB, RF, RB] thighs → obs[45:49]
+            #   cpg_phase_cos = cos(atan2(y, x))  for [LF, LB, RF, RB] thighs → obs[49:53]
+            # BUG HISTORY: Was interleaved [sin_LF, cos_LF, sin_LB, cos_LB, ...] and used
+            # raw y/x instead of atan2-normalized. This scrambled obs[45:53], giving the
+            # policy completely wrong phase information → backward locomotion in v14-v18.
+            thigh_indices = [IDX[leg][1] for leg in LEG_ORDER]  # [1, 4, 7, 10] for [lf,lb,rf,rb]
             cpg_phases = np.zeros(8)
             for k, ti in enumerate(thigh_indices):
                 phase_y = theta_trot[ti]
                 phase_x = self._cpg_trot.x[ti]
-                cpg_phases[2 * k] = phase_y
-                cpg_phases[2 * k + 1] = phase_x
+                angle = math.atan2(phase_y, phase_x)
+                cpg_phases[k]     = math.sin(angle)   # sin block: obs[45:49]
+                cpg_phases[k + 4] = math.cos(angle)   # cos block: obs[49:53]
 
             obs = self._build_obs(cpg_phases)
 

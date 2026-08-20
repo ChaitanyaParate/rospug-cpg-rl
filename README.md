@@ -744,6 +744,19 @@ The physical hardware runs are documented in `hardware_run_log/`. We have iterat
 | FL_hip | [295, 580] | **[325, 550]** |
 | FR_hip | [410, 685] | **[440, 655]** |
 
+### v16 & v17: The Amplitude Illusion and Blind Policy
+- **Observation:** In v16, despite setting `HW_THIGH_SCALE = 1.4` (intending 0.35 rad), the front-left leg still dragged (span of 84 PWM, matching 0.175 rad). In v17, amplitude was fixed but the robot consistently moved backward.
+- **Root Cause 1 (Amplitude):** A stale comment misled the calculation; the base `THIGH_AMP` from `visualize_gaits.py` was `0.125 rad`, not `0.25 rad`. 1.4 scale produced 0.175 rad.
+- **Root Cause 2 (Velocity Error):** From a v6 fix, the forward velocity estimate (`vel_x`) was hardcoded to `0.0` to combat IMU gravity leak. With `cmd_vx = 0.2`, the policy received a constant maximum velocity error. It reacted by saturating the thigh amplitude modulation (`delta_thigh = -0.98`), inadvertently inverting the leg swing direction and pushing the robot backward.
+- **Fix:** 
+  1. Updated `HW_THIGH_SCALE = 2.8` (0.125 * 2.8 = 0.35 rad).
+  2. Substituted `cmd_vx` as a proxy for `vel_x` observation instead of 0.0, zeroing out the perceived velocity error and stabilizing policy outputs.
+
+### v18: Phase Blindness (Observation Space Scrambling)
+- **Observation:** `vel_x` proxy successfully stabilized the policy deltas, yet the robot still locomoted backward.
+- **Root Cause:** A massive sim-to-real gap in the observation space. The hardware implementation of the CPG phase inputs (`obs[45:53]`) was interleaving `[sin_LF, cos_LF, sin_LB, cos_LB, ...]` using raw `y` and `x` CPG state variables. The Isaac Lab policy was trained on a contiguous block of sines followed by cosines `[sin_LF, sin_LB, ... cos_LF, cos_LB, ...]` normalized to the unit circle via `sin(atan2(y, x))`. The policy was completely blind to the actual CPG phase.
+- **Fix:** Rewrote the phase observation builder in `pug_rl_node.py` to match the exact sorting and `atan2` normalization of the Isaac Lab environment.
+
 ## Key References
 
 | Resource | Purpose |
