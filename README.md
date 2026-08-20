@@ -757,6 +757,18 @@ The physical hardware runs are documented in `hardware_run_log/`. We have iterat
 - **Root Cause:** A massive sim-to-real gap in the observation space. The hardware implementation of the CPG phase inputs (`obs[45:53]`) was interleaving `[sin_LF, cos_LF, sin_LB, cos_LB, ...]` using raw `y` and `x` CPG state variables. The Isaac Lab policy was trained on a contiguous block of sines followed by cosines `[sin_LF, sin_LB, ... cos_LF, cos_LB, ...]` normalized to the unit circle via `sin(atan2(y, x))`. The policy was completely blind to the actual CPG phase.
 - **Fix:** Rewrote the phase observation builder in `pug_rl_node.py` to match the exact sorting and `atan2` normalization of the Isaac Lab environment.
 
+### v19-v21: The Great Mapping Inversion & Hardware Characterisation
+- **Observation:** In v19-v21, despite having perfect CPG phases, stable velocity observation, and scaled amplitudes, the robot STILL stubbornly moved backward, and the legs were actively fighting each other (two pushing forward, two dragging backward).
+- **Root Cause 1 (PWM Sign Inversion):** A catastrophic sim-to-real mapping inversion in `pug_rl_node.py`. The hardware script was applying `-(ctrl)` generically to all thigh servos. However, Isaac Lab physical geometry dictates that positive targets mean *forward* for FR, but *backward* for FL, BL, and BR. By applying `-(ctrl)` globally, the hardware was executing the stance phase in the exact opposite direction for 3 out of 4 legs, causing the robot to fight its own gait!
+- **Root Cause 2 (Hardware Limitations):** The `bench_hardware_limits.py` characterisation (`hw_characterisation.json`) revealed two major mechanical constraints:
+  - **Four-Bar Linkage Non-Linearity:** The physical calf linkage severely distorts linear servo rotation. Moving from PWM 600 to 700 produces *double* the rotation (47°) compared to moving from 400 to 500 (22°). This proves the `EXPERIMENTAL FIX` (2.0x software boost) is physically required to overcome mechanical dampening.
+  - **Slew-Rate Limiting:** While the servos can oscillate at ~5.5 Hz for small sine waves (Bode plot), they hit a severe slew-rate limit of **~2.94 Hz** for sudden step responses (Thigh). The robot literally cannot physically execute the high-frequency gait commands emitted by the simulated policy.
+- **Root Cause 3 (Deployment Sync):** The user was pushing changes via `git push`, but `src/` was in `.gitignore`. The Jetson Nano never received the updated Python nodes.
+- **Fix:** 
+  1. Rewrote `_action_to_pwm` to exactly match Isaac Lab signs (`+(ctrl)` for FL/FR thigh, `-(ctrl)` for BL/BR).
+  2. Integrated the hard physical bounds (Safe Range table) into `bench_hardware_limits.py` to safely test hardware without crushing the chassis.
+  3. Enforced manual `scp` copy of ignored files to the Jetson Nano.
+
 ## Key References
 
 | Resource | Purpose |
