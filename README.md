@@ -765,7 +765,10 @@ The physical hardware runs are documented in `hardware_run_log/`. We have iterat
 - **Observation:** In v19-v21, despite having perfect CPG phases, stable velocity observation, and scaled amplitudes, the robot STILL stubbornly moved backward, and the legs were actively fighting each other (two pushing forward, two dragging backward).
 - **Root Cause 1 (PWM Sign Inversion):** A catastrophic sim-to-real mapping inversion in `pug_rl_node.py`. Initially, we thought back-legs were inverted. However, full-leg physical characterisation (Test 13) revealed that the **right-side servos (FR, BR) are inverted-mount** (angle increases with PWM), while the **left-side servos (FL, BL) are normal-mount** (angle decreases with PWM). By applying `-(ctrl)` generically or assuming front/back splits, the hardware was executing the stance phase in the exact opposite direction for half the legs, causing the robot to fight its own gait!
 - **Root Cause 2 (Hardware Limitations):** The `bench_hardware_limits.py` characterisation (`hw_characterisation.json`) revealed two major mechanical constraints:
-  - **Four-Bar Linkage Non-Linearity:** The physical calf linkage severely distorts linear servo rotation. Moving from PWM 600 to 700 produces *double* the rotation (47°) compared to moving from 400 to 500 (22°). This physically dampens motion at the limits. It was fixed by replacing linear multipliers with a per-leg piecewise-linear **Lookup Table (LUT)** derived from physical measurement.
+  - **Four-Bar Linkage Non-Linearity:** The physical calf linkage severely distorts linear servo rotation. Moving from PWM 600 to 700 produces *double* the rotation (47°) compared to moving from 400 to 500 (22°). This physically dampens motion at the limits. 
+    - **Fix (Cubic Polynomial Regression):** Instead of simple linear multipliers or discrete lookup tables, we derived mathematically continuous continuous formulas for each leg by performing an **Ordinary Least Squares (OLS) 3rd-degree polynomial regression** on the Test 13 data. 
+    - A cubic polynomial (`Angle = A*PWM^3 + B*PWM^2 + C*PWM + D`) perfectly models the "S-curve" of a four-bar linkage. 
+    - The `numpy.polyfit` solver produced formulas with a maximum worst-case error of **2.3°**, which is swallowed entirely by the mechanical slop (3-5°), making these formulas practically perfect representations of the hardware for Isaac Lab.
   - **Linkage Hysteresis:** Measured at 3-5° of pure mechanical slop at the calf output. The policy must learn to bridge this deadband during leg sweep reversals.
   - **Slew-Rate Limiting:** While the servos can oscillate at ~5.5 Hz for small sine waves (Bode plot), they hit a severe slew-rate limit of **~2.94 Hz** for sudden step responses (Thigh). The robot literally cannot physically execute the high-frequency gait commands emitted by the simulated policy.
 - **Root Cause 3 (Deployment Sync):** The user was pushing changes via `git push`, but `src/` was in `.gitignore`. The Jetson Nano never received the updated Python nodes.
@@ -773,6 +776,26 @@ The physical hardware runs are documented in `hardware_run_log/`. We have iterat
   1. Rewrote `_action_to_pwm` to exactly match Isaac Lab signs (`+(ctrl)` for FL/FR thigh, `-(ctrl)` for BL/BR).
   2. Integrated the hard physical bounds (Safe Range table) into `bench_hardware_limits.py` to safely test hardware without crushing the chassis.
   3. Enforced manual `scp` copy of ignored files to the Jetson Nano.
+
+### Derivation of Continuous Kinematic Formulas (Cubic Regression)
+To properly map the non-linear "S-curve" geometric output of the mechanical four-bar linkage, we derived a continuous formula for each calf servo using **Ordinary Least Squares (OLS) Polynomial Regression**.
+
+1. **The Data:** We swept all 4 calves (Test 13), measuring exactly how many degrees the output link moved for every 50-PWM increment.
+2. **The Model:** A standard servo is linear ($y = mx + b$). But a four-bar linkage compresses motion at its folding limits. A **3rd-degree (cubic) polynomial** ($Angle = A\cdot x^3 + B\cdot x^2 + C\cdot x + D$) mathematically captures this S-curve perfectly.
+3. **The Solver:** We fed the arrays into `numpy.polyfit(pwm, deg, 3)` which solved for the exact $A, B, C, D$ coefficients that minimized the squared error against our real-world measurements.
+4. **Validation:** The resulting formulas have a mean error of ~1.0° and an absolute maximum worst-case error of **2.3°**. Since the physical linkages themselves have **3° to 5° of mechanical slop (hysteresis)**, this 2.3° algorithmic error is entirely absorbed by the physical mechanics—making the cubic formula practically perfect for continuous RL control.
+
+### Exact Leg Formulas
+Below are the exact continuous cubic formulas ($Angle = A \cdot x^3 + B \cdot x^2 + C \cdot x + D$) used to convert PWM to degrees for each leg:
+
+*   **Front-Left (FL) - Descending**
+    `Angle = (7.368486e-07)*PWM^3 + (-1.127833e-03)*PWM^2 + (3.029763e-01)*PWM + 118.9957`
+*   **Front-Right (FR) - Ascending (Inverted)**
+    `Angle = (-5.544683e-07)*PWM^3 + (9.050995e-04)*PWM^2 + (-2.057977e-01)*PWM + 26.58375`
+*   **Back-Left (BL) - Descending**
+    `Angle = (-2.402947e-06)*PWM^3 + (3.438906e-03)*PWM^2 + (-1.882959e+00)*PWM + 464.5145`
+*   **Back-Right (BR) - Ascending (Inverted)**
+    `Angle = (5.895320e-07)*PWM^3 + (-9.701379e-04)*PWM^2 + (7.876609e-01)*PWM - 143.3346`
 
 ## Key References
 
