@@ -49,8 +49,12 @@ SAFE_LIMITS = {
     8: (30, 760),   # BR_thigh
     6: (370, 660),  # FL_calf
     3: (340, 690),  # FR_calf
+    12: (355, 620), # BL_calf
+    9: (345, 650),  # BR_calf
     4: (325, 550),  # FL_hip
     1: (440, 655),  # FR_hip
+    10: (465, 655), # BL_hip
+    7: (330, 550),  # BR_hip
 }
 
 def get_neutral(servo_id):
@@ -579,56 +583,110 @@ def test_12_electrical():
 # CATEGORY E — MANUAL / GUIDED
 # ══════════════════════════════════════════════════════════════════════════════
 
-def test_13_fourbar(pub, srv, servo_id=6):
-    """Four-bar linkage wizard: commands servo, user measures physical calf output angle."""
-    _hdr("TEST 13 · Four-Bar Linkage Wizard")
-    print(f"  Servo under test: ID {servo_id} (calf servo)")
+# Calf servo definitions for Test 13
+_CALF_SERVOS = [
+    (6,  'FL'),   # Front-Left  calf
+    (3,  'FR'),   # Front-Right calf
+    (12, 'BL'),   # Back-Left   calf
+    (9,  'BR'),   # Back-Right  calf
+]
+
+def _run_fourbar_single(pub, srv, servo_id, leg_label):
+    """
+    Runs the four-bar linkage wizard for a single calf servo.
+    Commands the servo through its safe range in ascending then descending order,
+    prompts the user to measure physical output angle at each step, and saves
+    the result as test13_fourbar_{leg_label} in hw_characterisation.json.
+
+    Returns the result dict, or None if aborted.
+    """
+    print(f"\n  ─── {leg_label} Calf (Servo ID {servo_id}) ───")
+    print(f"  Servo under test: ID {servo_id} ({leg_label} calf)")
     print("  You need a protractor/goniometer or phone clinometer app.")
     print("  At each step, the servo will move and hold. Measure the PHYSICAL")
-    print("  output angle of the calf link and type it in.")
-    print("  Press Enter WITHOUT a value to abort the entire test.")
-    
+    print("  output angle of the calf link and type it in (degrees).")
+    print("  Press Enter WITHOUT a value to skip this servo.")
+
     low, high = SAFE_LIMITS.get(servo_id, (200, 800))
-    # generate round steps inside the safe bounds
     step_size = max(50, (high - low) // 6)
     units = list(range(low, high + 1, step_size))
-    if high not in units: units.append(high)
-    
+    if high not in units:
+        units.append(high)
+
     asc = []; desc = []
 
-    print(f"\n  ─── Ascending Sweep ({low} → {high}) ───")
+    print(f"\n  Ascending Sweep ({low} \u2192 {high})")
     for u in units:
         pub.publish(make_msg(servo_id, u, 1.0))
-        rospy.sleep(1.2)  # wait for servo to settle
+        rospy.sleep(1.2)
         pos, _ = poll_pos(srv, servo_id)
-        print(f"  Servo commanded: {u}  |  Servo confirmed: {pos}")
-        val = input(f"  Measure calf output angle (deg) [Enter=abort]: ")
+        print(f"  Commanded: {u:4d}  |  Confirmed: {pos:4d}")
+        val = input(f"  [{leg_label}] Output angle (deg) [Enter=skip servo]: ")
         if not val.strip():
-            print("  Aborted."); return
+            print(f"  Skipping {leg_label} calf."); return None
         asc.append(float(val))
 
-    print(f"\n  ─── Descending Sweep ({high} → {low}) ───")
+    print(f"\n  Descending Sweep ({high} \u2192 {low})")
     for u in reversed(units):
         pub.publish(make_msg(servo_id, u, 1.0))
         rospy.sleep(1.2)
         pos, _ = poll_pos(srv, servo_id)
-        print(f"  Servo commanded: {u}  |  Servo confirmed: {pos}")
-        val = input(f"  Measure calf output angle (deg) [Enter=abort]: ")
+        print(f"  Commanded: {u:4d}  |  Confirmed: {pos:4d}")
+        val = input(f"  [{leg_label}] Output angle (deg) [Enter=skip servo]: ")
         if not val.strip():
-            print("  Aborted."); return
+            print(f"  Skipping {leg_label} calf."); return None
         desc.insert(0, float(val))
 
     hyst = [abs(d - a) for a, d in zip(asc, desc)]
     max_hyst = max(hyst)
     mean_curve = [(a + d) / 2.0 for a, d in zip(asc, desc)]
-    print(f"\n  Max linkage hysteresis : {max_hyst:.2f}°")
+
+    print(f"  [{leg_label}] Max hysteresis : {max_hyst:.2f}\u00b0")
     if max_hyst > 1.0:
-        print(f"  WARN: Hysteresis >1°. Use mean curve for MuJoCo kinematics; report max as DR range.")
-    save_result('test13_fourbar', dict(
-        servo_id=servo_id, input_units=units,
+        print(f"  WARN: Hysteresis >1\u00b0. Use mean curve for MuJoCo kinematics.")
+
+    result = dict(
+        servo_id=servo_id, leg=leg_label, input_units=units,
         output_curve_ascending=asc, output_curve_descending=desc,
         output_curve_mean=mean_curve,
-        hysteresis_deg=hyst, linkage_hysteresis_max_deg=max_hyst))
+        hysteresis_deg=hyst, linkage_hysteresis_max_deg=max_hyst)
+    save_result(f'test13_fourbar_{leg_label}', result)
+    return result
+
+
+def test_13_fourbar(pub, srv):
+    """
+    Four-bar linkage wizard: sweeps all 4 calf servos (FL, FR, BL, BR),
+    collects user-measured physical output angles, and saves per-servo results
+    plus a combined test13_fourbar_all summary.
+    """
+    _hdr("TEST 13 \u00b7 Four-Bar Linkage Wizard \u2014 All Calf Servos")
+    print("  This test sweeps all four calf servos sequentially.")
+    print("  For each servo you will measure the physical output angle at each")
+    print("  commanded PWM step using a protractor or phone clinometer.")
+    print("  You may skip individual servos by pressing Enter at the first prompt.")
+
+    all_results = {}
+    for servo_id, leg_label in _CALF_SERVOS:
+        result = _run_fourbar_single(pub, srv, servo_id, leg_label)
+        if result is not None:
+            all_results[leg_label] = result
+
+    if not all_results:
+        print("  No calf data collected — aborting Test 13."); return
+
+    # Combined summary: list mean curves per leg
+    combined = {
+        leg: {
+            'servo_id': r['servo_id'],
+            'input_units': r['input_units'],
+            'output_curve_mean': r['output_curve_mean'],
+            'linkage_hysteresis_max_deg': r['linkage_hysteresis_max_deg'],
+        }
+        for leg, r in all_results.items()
+    }
+    save_result('test13_fourbar_all', combined)
+    print(f"  \u2705  All-calf summary saved as test13_fourbar_all.")
 
 def test_14_mass():
     _hdr("TEST 14 · Mass / Inertia Wizard")
@@ -719,7 +777,7 @@ if __name__ == '__main__':
         sys.exit(0)
         
     t = int(args.test)
-    if t < 13: pub, srv = setup_ros()
+    if t <= 13: pub, srv = setup_ros()
     
     if t == 1: test_1_write_only(pub)
     elif t == 2: test_2_batch(pub)

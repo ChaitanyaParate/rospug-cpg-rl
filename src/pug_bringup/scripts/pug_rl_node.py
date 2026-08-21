@@ -222,6 +222,132 @@ VEL_DECAY_TAU = 1.0
 # into the horizontal channel; without this cap vel_est reaches >1 m/s at 0.15 cmd.
 VEL_EST_CLIP = 1.5  # m/s absolute max per axis
 
+# ── Four-Bar Calf Linkage Lookup Tables (Test 13, hw_characterisation.json) ───
+# One LUT per leg: FL, FR, BL, BR.  Angle convention: LARGER = more extended.
+# Baseline (FL, measured 2023-03-02) is duplicated to all legs until individual
+# legs are characterised by running Test 13 on a fully-charged battery.
+# Call load_calf_luts() after boot to hot-patch from hw_characterisation.json.
+#
+# PWM:   [370,    420,    470,    520,    570,    620,    660   ]  (front legs)
+# Angle: [114.5°, 101.0°, 91.0°,  78.0°,  62.5°,  53.0°,  38.0°]
+#
+# Layout: { leg_label: (pwm_array, rad_array) }
+# np.interp needs ascending x, so we store (pwm, rad) in descending-rad order
+# and reverse on demand inside rad_to_calf_pwm().
+
+_FL_PWM_BASE = np.array([370, 420, 470, 520, 570, 620, 660], dtype=float)
+_FL_RAD_BASE = np.radians([114.0, 102.0, 88.5, 75.5, 61.5, 49.0, 39.5])
+
+# Dict: leg_label -> (pwm_array, rad_array)  — both in ascending-PWM order.
+#
+# IMPORTANT sign convention (confirmed by Test 13 full-battery run 2023-03-02):
+#   FL, BL : angle DECREASES as PWM increases  (normal-mount, descending)
+#   FR, BR : angle INCREASES as PWM increases  (inverted-mount, ascending)
+#
+# This means FL/BL need the LUT reversed for np.interp (which needs ascending x).
+# FR/BR are already ascending and need NO mirroring — the LUT is used directly.
+#
+# Pre-loaded with real measured data. load_calf_luts() will overwrite from
+# hw_characterisation.json on startup if per-leg keys exist.
+_CALF_LUT: dict = {
+    'FL': (
+        np.array([370, 420, 470, 520, 570, 620, 660], dtype=float),
+        np.radians([114.0, 102.0, 88.5, 75.5, 61.5, 49.0, 39.5]),
+    ),
+    'FR': (
+        np.array([340, 398, 456, 514, 572, 630, 688, 690], dtype=float),
+        np.radians([39.0, 54.5, 67.0, 85.0, 101.0, 118.0, 133.0, 133.0]),
+    ),
+    'BL': (
+        np.array([355, 405, 455, 505, 555, 605, 620], dtype=float),
+        np.radians([122.5, 105.0, 93.5, 83.0, 67.0, 50.0, 48.0]),
+    ),
+    'BR': (
+        np.array([345, 395, 445, 495, 545, 595, 645, 650], dtype=float),
+        np.radians([37.5, 52.5, 65.5, 82.0, 94.5, 104.0, 117.5, 123.0]),
+    ),
+}
+
+# Legs whose angle INCREASES with PWM (FR/BR are inverted-mount servos).
+# For these legs np.interp can be used directly (pwm is ascending x).
+# For FL/BL (angle decreases) the arrays must be reversed before interp.
+_CALF_ASCENDING_LEGS = {'FR', 'BR'}
+
+
+def load_calf_luts(json_path: str) -> None:
+    """
+    Hot-patch _CALF_LUT from hw_characterisation.json after Test 13 is run for
+    individual legs.  Called once at node startup.  Safe to call when file is
+    missing or legs haven't been measured yet — will silently keep the FL baseline.
+
+    Keys expected: test13_fourbar_FL, test13_fourbar_FR, test13_fourbar_BL,
+                   test13_fourbar_BR  (each with 'input_units' and
+                   'output_curve_mean' inside 'latest').
+    """
+    import json as _json
+    if not os.path.exists(json_path):
+        return
+    try:
+        with open(json_path) as f:
+            db = _json.load(f)
+    except Exception as e:
+        rospy.logwarn(f"[pug_rl] Could not load calf LUTs from {json_path}: {e}")
+        return
+
+    for leg in ('FL', 'FR', 'BL', 'BR'):
+        key = f'test13_fourbar_{leg}'
+        if key in db and 'latest' in db[key]:
+            rec = db[key]['latest']
+            try:
+                pwm = np.array(rec['input_units'], dtype=float)
+                rad = np.radians(rec['output_curve_mean'])
+                _CALF_LUT[leg] = (pwm, rad)
+                rospy.loginfo(f"[pug_rl] Loaded calf LUT for {leg} calf from {key} "
+                              f"({len(pwm)} points, "
+                              f"{np.degrees(rad[0]):.1f}°–{np.degrees(rad[-1]):.1f}°)")
+            except (KeyError, ValueError) as e:
+                rospy.logwarn(f"[pug_rl] Bad LUT data for {key}: {e} — keeping FL baseline")
+
+def rad_to_calf_pwm(angle_rad: float, leg: str = 'FL', neutral: float = 500.0) -> float:
+    """
+    Convert a target calf angle (rad) to a servo PWM using the per-leg
+    four-bar linkage lookup table.
+
+    Sign convention (Test 13 full-battery run, 2023-03-02):
+      FL, BL : angle DECREASES as PWM increases  → reverse arrays for interp.
+      FR, BR : angle INCREASES as PWM increases  → use arrays directly, no mirroring.
+
+    Args:
+        angle_rad: Desired physical calf angle in radians.
+        leg:       One of 'FL', 'FR', 'BL', 'BR'.
+        neutral:   Unused (kept for API compatibility). LUTs are absolute.
+    Returns:
+        Servo PWM value (float, not yet clipped to safe limits).
+    """
+    pwm_arr, rad_arr = _CALF_LUT.get(leg, _CALF_LUT['FL'])
+    if leg in _CALF_ASCENDING_LEGS:
+        # FR, BR: angle increases with PWM — rad_arr already ascending
+        pwm = float(np.interp(angle_rad, rad_arr, pwm_arr))
+    else:
+        # FL, BL: angle decreases with PWM — reverse both arrays
+        pwm = float(np.interp(angle_rad, rad_arr[::-1], pwm_arr[::-1]))
+    return pwm
+
+def calf_pwm_to_rad(pwm: float, leg: str = 'FL') -> float:
+    """Inverse lookup: servo PWM → physical calf angle (rad) for a given leg.
+    pwm_arr is always ascending-PWM so np.interp works directly.
+    """
+    pwm_arr, rad_arr = _CALF_LUT.get(leg, _CALF_LUT['FL'])
+    return float(np.interp(pwm, pwm_arr, rad_arr))
+
+
+# ── IMU Sensor Biases (measured via bench_hardware_limits.py Test 10) ─────────
+# Subtract these before computing roll/pitch to prevent steady-state drift.
+# Source: hw_characterisation.json test10_imu (run 2023-03-02, full static characterisation).
+# Re-measure after battery replacement or if robot is physically disassembled.
+IMU_GYRO_BIAS = np.array([0.0147,  0.0015, -0.0013])  # rad/s [x, y, z]
+IMU_ACCEL_BIAS = np.array([0.081,   0.730,   0.000])   # m/s²  [x, y, z] (z excluded: absorbed by gravity subtraction)
+
 # SYNLOCO-VE constants (must match train_ve.py / collect_ve_data.py)
 VE_HIST_LEN = 50  # 50-step history window
 VE_OBS_DIM = 42  # proprioceptive dims per step
@@ -390,6 +516,12 @@ class PugRLNode:
         )
         self._rec_roll_init = None
         self._rec_last_t = None
+
+        # ── Load per-leg calf LUTs from hw_characterisation.json ─────────────
+        _hw_json = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), 'hw_characterisation.json'
+        )
+        load_calf_luts(_hw_json)
 
         rospy.loginfo(f"[pug_rl] model     : {self.model_path}")
         rospy.loginfo(f"[pug_rl] vecnorm   : {self.vecnorm_path or '(none)'}")
@@ -813,13 +945,17 @@ class PugRLNode:
     def _cb_imu(self, msg: Imu):
         q = msg.orientation
         la = msg.linear_acceleration
-        self._accel_body[:] = [la.x, la.y, la.z]
+        # Subtract measured sensor bias before any use
+        ax = la.x - IMU_ACCEL_BIAS[0]
+        ay = la.y - IMU_ACCEL_BIAS[1]
+        az = la.z  # Z bias excluded — absorbed by gravity subtraction downstream
+        self._accel_body[:] = [ax, ay, az]
 
         # Hardware fallback: If the orientation is empty (e.g. from raw IMU topic),
         # estimate roll and pitch directly from the gravity vector.
         if q.w == 0.0 and q.x == 0.0 and q.y == 0.0 and q.z == 0.0:
-            roll = math.atan2(la.y, la.z)
-            pitch = math.atan2(-la.x, math.sqrt(la.y**2 + la.z**2))
+            roll = math.atan2(ay, az)
+            pitch = math.atan2(-ax, math.sqrt(ay**2 + az**2))
             yaw = 0.0
             # Reconstruct a valid quaternion so _quat is never all-zeros.
             # This is critical: _build_ve_frame() uses _quat to compute
@@ -840,7 +976,12 @@ class PugRLNode:
         self._rpy[:] = [roll, pitch, yaw]
 
         av = msg.angular_velocity
-        self._ang_vel[:] = [av.x, av.y, av.z]
+        # Subtract measured gyro bias
+        self._ang_vel[:] = [
+            av.x - IMU_GYRO_BIAS[0],
+            av.y - IMU_GYRO_BIAS[1],
+            av.z - IMU_GYRO_BIAS[2],
+        ]
 
         self._imu_stamp = msg.header.stamp.to_sec()
         self._imu_recv = True
@@ -861,6 +1002,13 @@ class PugRLNode:
             imu_data = self.board.get_imu()
             if imu_data is not None:
                 ax, ay, az, gx, gy, gz = imu_data
+                # Subtract measured sensor biases before computing roll/pitch
+                ax -= IMU_ACCEL_BIAS[0]
+                ay -= IMU_ACCEL_BIAS[1]
+                # az: Z bias excluded — absorbed by gravity subtraction downstream
+                gx -= IMU_GYRO_BIAS[0]
+                gy -= IMU_GYRO_BIAS[1]
+                gz -= IMU_GYRO_BIAS[2]
                 self._accel_body[:] = [ax, ay, az]
                 self._ang_vel[:] = [gx, gy, gz]
 
@@ -1134,25 +1282,18 @@ class PugRLNode:
         # PWM array layout (SDK ordering):
         # [FR_calf, FL_calf, BR_calf, BL_calf, FR_thigh, FL_thigh, BR_thigh, BL_thigh, FR_hip, FL_hip, BR_hip, BL_hip]
         pwm = [0] * 12
-        # ── Calf Linkage Note ──────────────────────────────────────────────────
-        # KNOWN OPEN ISSUE: The calf joint is driven through a four-bar linkage
-        # with nonlinear mechanical advantage. The RAD_TO_PWM scale applied here
-        # is linear and therefore incorrect for calf joints, especially at range
-        # extremes. This causes commanded calf angle to diverge from actual angle
-        # nonlinearly. A proper fix requires a characterised linkage curve or a
-        # lookup table derived from loaded actuator data collection.
-        # Until then, treat all calf PWM commands as approximate.
-        RAD_TO_PWM = 1000.0 / 4.1887902047863905  # 240 degrees in rad
-        
-        # EXPERIMENTAL FIX: The physical four-bar linkage severely dampens the 
-        # linear servo rotation. To achieve the 20.6 degree lift simulated in 
-        # Isaac Lab, we must artificially boost the calf servo command by 2.0x.
-        CALF_RAD_TO_PWM = RAD_TO_PWM * 2.0
+        # ── Calf Linkage ───────────────────────────────────────────────────────
+        # Uses per-leg four-bar linkage LUTs loaded from hw_characterisation.json
+        # (test13_fourbar_FL/FR/BL/BR) at node startup via load_calf_luts().
+        # Falls back to FL baseline for any leg not yet individually characterised.
+        RAD_TO_PWM = 1000.0 / 4.1887902047863905  # 240 degrees in rad (thigh/hip only)
+
+        # Compute standing-neutral angle per leg from their own LUT (PWM 500)
+        CN = {leg: calf_pwm_to_rad(500.0, leg=leg) for leg in ('FL', 'FR', 'BL', 'BR')}
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
-        pwm[0] = (
-            -(ctrl[10]) * CALF_RAD_TO_PWM + 500
-        )  # FR calf:  +ctrl(up) -> -(+) -> PWM↓ -> UP (Correct)
+        pwm[0] = rad_to_calf_pwm(CN['FR'] - ctrl[10], leg='FR')
+        # FR calf: -ctrl shifts angle down (folded), +ctrl shifts up (extended)
         pwm[4] = (
             +(ctrl[6]) * RAD_TO_PWM + 300
         )  # FR thigh: +ctrl(fwd) -> +(+) -> PWM↑ -> FWD (Matches Isaac Lab +target=FWD)
@@ -1161,9 +1302,8 @@ class PugRLNode:
         )  # FR hip:   +ctrl (out/Right) -> PWM↓ -> Right (Correct)
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
-        pwm[1] = (
-            -(ctrl[8]) * CALF_RAD_TO_PWM + 500
-        )  # FL calf:  -ctrl(up) -> -(-) -> PWM↑ -> UP (Correct)
+        pwm[1] = rad_to_calf_pwm(CN['FL'] - ctrl[8], leg='FL')
+        # FL calf: same sign convention as FR (both front-mount)
         pwm[5] = (
             +(ctrl[4]) * RAD_TO_PWM + 700
         )  # FL thigh: -ctrl(fwd) -> +(-) -> PWM↓ -> FWD (Matches Isaac Lab -target=FWD)
@@ -1174,9 +1314,8 @@ class PugRLNode:
            #           +(pos target) = PWM↑ → LEFT (Correct)
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
-        pwm[2] = (
-            +(ctrl[11]) * CALF_RAD_TO_PWM + 500
-        )  # BR calf: back servos mounted 180-deg from front -> +(ctrl) -> LIFT
+        pwm[2] = rad_to_calf_pwm(CN['BR'] - ctrl[11], leg='BR')
+        # BR calf: back-mount inverted; rad_to_calf_pwm mirrors around neutral automatically
         pwm[6] = (
             -(ctrl[7]) * RAD_TO_PWM + 300
         )  # BR thigh: back servos mounted 180-deg from front -> -(ctrl) -> FWD
@@ -1190,9 +1329,8 @@ class PugRLNode:
            #           Verified correct for backward sweep in rb stance via sim parity.
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
-        pwm[3] = (
-            +(ctrl[9]) * CALF_RAD_TO_PWM + 500
-        )  # BL calf: back servos mounted 180-deg from front -> +(ctrl) -> LIFT
+        pwm[3] = rad_to_calf_pwm(CN['BL'] - ctrl[9], leg='BL')
+        # BL calf: back-mount inverted; rad_to_calf_pwm mirrors around neutral automatically
         pwm[7] = (
             -(ctrl[5]) * RAD_TO_PWM + 700
         )  # BL thigh: back servos mounted 180-deg from front -> -(ctrl) -> FWD

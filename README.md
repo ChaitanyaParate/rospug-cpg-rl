@@ -743,6 +743,10 @@ The physical hardware runs are documented in `hardware_run_log/`. We have iterat
 | FR_calf | [310, 720] | **[340, 690]** |
 | FL_hip | [295, 580] | **[325, 550]** |
 | FR_hip | [410, 685] | **[440, 655]** |
+| BL_hip | [435, 685] | **[465, 655]** |
+| BR_hip | [300, 580] | **[330, 550]** |
+| BL_calf | [325, 650] | **[355, 620]** |
+| BR_calf | [315, 680] | **[345, 650]** |
 
 ### v16 & v17: The Amplitude Illusion and Blind Policy
 - **Observation:** In v16, despite setting `HW_THIGH_SCALE = 1.4` (intending 0.35 rad), the front-left leg still dragged (span of 84 PWM, matching 0.175 rad). In v17, amplitude was fixed but the robot consistently moved backward.
@@ -759,9 +763,10 @@ The physical hardware runs are documented in `hardware_run_log/`. We have iterat
 
 ### v19-v21: The Great Mapping Inversion & Hardware Characterisation
 - **Observation:** In v19-v21, despite having perfect CPG phases, stable velocity observation, and scaled amplitudes, the robot STILL stubbornly moved backward, and the legs were actively fighting each other (two pushing forward, two dragging backward).
-- **Root Cause 1 (PWM Sign Inversion):** A catastrophic sim-to-real mapping inversion in `pug_rl_node.py`. The hardware script was applying `-(ctrl)` generically to all thigh servos. However, Isaac Lab physical geometry dictates that positive targets mean *forward* for FR, but *backward* for FL, BL, and BR. By applying `-(ctrl)` globally, the hardware was executing the stance phase in the exact opposite direction for 3 out of 4 legs, causing the robot to fight its own gait!
+- **Root Cause 1 (PWM Sign Inversion):** A catastrophic sim-to-real mapping inversion in `pug_rl_node.py`. Initially, we thought back-legs were inverted. However, full-leg physical characterisation (Test 13) revealed that the **right-side servos (FR, BR) are inverted-mount** (angle increases with PWM), while the **left-side servos (FL, BL) are normal-mount** (angle decreases with PWM). By applying `-(ctrl)` generically or assuming front/back splits, the hardware was executing the stance phase in the exact opposite direction for half the legs, causing the robot to fight its own gait!
 - **Root Cause 2 (Hardware Limitations):** The `bench_hardware_limits.py` characterisation (`hw_characterisation.json`) revealed two major mechanical constraints:
-  - **Four-Bar Linkage Non-Linearity:** The physical calf linkage severely distorts linear servo rotation. Moving from PWM 600 to 700 produces *double* the rotation (47°) compared to moving from 400 to 500 (22°). This proves the `EXPERIMENTAL FIX` (2.0x software boost) is physically required to overcome mechanical dampening.
+  - **Four-Bar Linkage Non-Linearity:** The physical calf linkage severely distorts linear servo rotation. Moving from PWM 600 to 700 produces *double* the rotation (47°) compared to moving from 400 to 500 (22°). This physically dampens motion at the limits. It was fixed by replacing linear multipliers with a per-leg piecewise-linear **Lookup Table (LUT)** derived from physical measurement.
+  - **Linkage Hysteresis:** Measured at 3-5° of pure mechanical slop at the calf output. The policy must learn to bridge this deadband during leg sweep reversals.
   - **Slew-Rate Limiting:** While the servos can oscillate at ~5.5 Hz for small sine waves (Bode plot), they hit a severe slew-rate limit of **~2.94 Hz** for sudden step responses (Thigh). The robot literally cannot physically execute the high-frequency gait commands emitted by the simulated policy.
 - **Root Cause 3 (Deployment Sync):** The user was pushing changes via `git push`, but `src/` was in `.gitignore`. The Jetson Nano never received the updated Python nodes.
 - **Fix:** 

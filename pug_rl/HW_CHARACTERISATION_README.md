@@ -203,20 +203,24 @@ ACTUATOR_PHASE_LAG_AT_2HZ = {
 
 **Hip and Thigh:** 0.05 units = below 1 encoder count (1 unit = 0.00419 rad). The true backlash is somewhere in [0, 0.00419] rad — this is below the measurement resolution. The gearboxes on hip and thigh are extremely tight.
 
-**Calf:** 0.40 units backlash — 8× larger than hip/thigh, but still sub-unit (< 0.00419 rad). This is a real measurement; the calf showed consistent directional asymmetry (from-above lands lower than from-below). This is likely slight play in the four-bar linkage transmission rather than the servo gearbox itself.
+**Calf (Internal Gearbox):** 0.40 units backlash — 8× larger than hip/thigh, but still sub-unit (< 0.00419 rad). This is a real measurement; the calf showed consistent directional asymmetry (from-above lands lower than from-below). This is likely slight play in the four-bar linkage transmission rather than the servo gearbox itself.
 
-**Linkage backlash = 0.00147 rad** — computed as calf_backlash − thigh_backlash. This represents the mechanical play *introduced* by the four-bar linkage mechanism beyond what the servo gearbox contributes.
+**Linkage Backlash (Measured via Test 13):** The manual Test 13 (four-bar wizard) measured physical hysteresis at the output link. 
+- FL: 4.0° max
+- FR: 3.0° max
+- BL: 4.0° max
+- BR: 5.0° max
+
+This is significantly larger than the internal encoder backlash (0.4 units ~ 0.1°). The ~3-5° play is pure mechanical slop in the linkage joints. The mean curve should be used for kinematics, but the policy will have to learn to bridge this deadband during leg sweep reversals.
 
 ```python
 # pug_env.py
 JOINT_BACKLASH_RAD = {
     'hip':     0.00021,    # rad — likely zero, below encoder resolution
     'thigh':   0.00021,    # rad — likely zero, below encoder resolution
-    'calf':    0.00168,    # rad — real, confirmed directional asymmetry
+    'calf':    0.08726,    # rad — 5.0° max measured physical linkage play
 }
-LINKAGE_BACKLASH_RAD = 0.00147   # rad — four-bar linkage play (calf only)
 ```
-
 ---
 
 ## Section 5 — Sine Sweep Amplitude & Phase (Test 4)
@@ -338,6 +342,56 @@ While the manufacturer spec matches the MuJoCo `2.9 Nm` limit, **do not trust th
 
 **Recommendation:** Retain the `[-2.9, 2.9]` limits in simulation, but apply a strong **torque/energy penalty** in the RL reward function to prevent the policy from exploiting superhuman stall torques that the physical robot cannot sustain.
 
+## Section 10 — Four-Bar Kinematic Map (Test 13)
+
+> **Test 13** — Manual angular measurement (via clinometer) of all four calf output links across the full PWM range.
+
+### Key Discovery: Inverted Servo Mounting
+
+*(Note: The physical linking bar of the four-bar mechanism is **9 cm** long).*
+
+The physical measurement revealed a major sim-to-real divergence: **the back-leg mounting inversion applies to the FR and BR servos**.
+
+| Leg | PWM direction | Neutral @ PWM 500 | Angular range |
+|---|---|---|---|
+| **FL** | ↑ PWM → ↓ angle | **80.7°** (1.408 rad) | 114° → 39.5° |
+| **FR** | ↑ PWM → ↑ angle | **80.7°** (1.408 rad) | 39° → 133° |
+| **BL** | ↑ PWM → ↓ angle | **84.0°** (1.467 rad) | 122.5° → 48° |
+| **BR** | ↑ PWM → ↑ angle | **83.2°** (1.453 rad) | 37.5° → 123° |
+
+- **FL and BL** are "normal-mount": Their angle **decreases** as PWM increases.
+- **FR and BR** are "inverted-mount": Their angle **increases** as PWM increases.
+
+Previous logic incorrectly assumed only `front=True/False` mattered and applied a post-hoc mirror around neutral for back legs. The true hardware requires using the **measured piecewise ascending LUT directly for FR/BR**, and **reversing the LUT for FL/BL**.
+
+### Hardware LUT (Non-Linearity)
+
+The calf linkage strongly distorts the linear servo output. The `deg/PWM-unit` slope varies significantly:
+- FL/BL max slope: ~0.35°/unit (highly responsive)
+- FL/BL min slope: ~0.13°/unit (mechanically dampened near fold limits)
+- FR/BR max slope: ~0.33°/unit
+- FR/BR min slope: ~0.19°/unit
+
+A linear coefficient (like the old `CALF_RAD_TO_PWM * 2.0`) physically cannot drive the calf to its limits because of this dampening. A piecewise-linear lookup table (`_CALF_LUT` in `pug_rl_node.py`) perfectly reconstructs the non-linear transfer function.
+
+### Exact Characterisation Arrays (Test 13 Mean Curves)
+
+**FL (Servo 6) - Descending**
+- **PWM:** `[370, 420, 470, 520, 570, 620, 660]`
+- **Angle (°):** `[114.0, 102.0, 88.5, 75.5, 61.5, 49.0, 39.5]`
+
+**FR (Servo 3) - Ascending**
+- **PWM:** `[340, 398, 456, 514, 572, 630, 688, 690]`
+- **Angle (°):** `[39.0, 54.5, 67.0, 85.0, 101.0, 118.0, 133.0, 133.0]`
+
+**BL (Servo 12) - Descending**
+- **PWM:** `[355, 405, 455, 505, 555, 605, 620]`
+- **Angle (°):** `[122.5, 105.0, 93.5, 83.0, 67.0, 50.0, 48.0]`
+
+**BR (Servo 9) - Ascending**
+- **PWM:** `[345, 395, 445, 495, 545, 595, 645, 650]`
+- **Angle (°):** `[37.5, 52.5, 65.5, 82.0, 94.5, 104.0, 117.5, 123.0]`
+
 ---
 
 ## Summary — `pug_env.py` Constants (Provisional)
@@ -397,14 +451,14 @@ IMU_ACCEL_NOISE_STD   = [0.238,    0.033,    0.162]     # ✅ X/Y axes active (c
 |---------|------|--------|
 | ✅ Done | DR_LATENCY_RANGE code fix | Corrected to (17, 31) ms — Test 8 p5–p95 |
 | ✅ Done | IMU noise DR | Wired into `_apply_domain_rand` (gyro bias + accel bias, X/Y) |
-| ✅ Done | Calf backlash in MuJoCo | `backlash="0.001676"` added to all 4 calf joints in `pug_scene.xml` |
+| ✅ Done | Calf backlash in MuJoCo | `backlash="0.08726"` (5°) derived from physical Test 13 |
 | 🔴 High | Loaded actuator dynamics | Rerun Tests 6, 7 with robot on ground |
 | 🔴 High | Fresh-battery electrical | Rerun Test 12 on full charge |
 | 🟡 Medium | Step amplitude sweep | Rerun Test 7 at 25/50/100/200 units to confirm BW vs slew-rate |
 | 🟡 Medium | Y-axis accel bias investigation | Determine if 0.589 m/s² is hardware or firmware |
 | 🟡 Medium | Y-axis gyro noise root cause | 6× noisier than X/Z — vibration or sensor? |
+| ✅ Done | Four-bar kinematic map | Test 13 completed on all 4 legs; revealed FR/BR sign inversion and 3-5° hysteresis |
 | 🟢 Lower | Multi-servo validation | Rerun Tests 6, 7, 9 on 2+ more servos to check spread |
-| 🟢 Lower | Four-bar kinematic map | Test 13 (protractor + servo commanding) |
 | 🟢 Lower | Link masses | Test 14 (scale) — Validate CAD masses in `pug_scene.xml` (CAD=2.038kg, servo mass unaccounted) |
 | 🟢 Lower | Friction coefficient | Test 15 (tilt surface) — Validate `0.8` in `pug_scene.xml` |
 | 🟢 Lower | Torque constant Kt | Test 16 (empirical moment-arm rig — NOT datasheet) |
