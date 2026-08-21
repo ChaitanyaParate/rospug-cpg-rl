@@ -782,11 +782,11 @@ To properly map the non-linear "S-curve" geometric output of the mechanical four
 
 1. **The Data:** We swept all 4 calves (Test 13), measuring exactly how many degrees the output link moved for every 50-PWM increment.
 2. **The Model:** A standard servo is linear ($y = mx + b$). But a four-bar linkage compresses motion at its folding limits. A **3rd-degree (cubic) polynomial** ($Angle = A\cdot x^3 + B\cdot x^2 + C\cdot x + D$) mathematically captures this S-curve perfectly.
-3. **The Solver:** We fed the arrays into `numpy.polyfit(pwm, deg, 3)` which solved for the exact $A, B, C, D$ coefficients that minimized the squared error against our real-world measurements.
-4. **Validation:** The resulting formulas have a mean error of ~1.0° and an absolute maximum worst-case error of **2.3°**. Since the physical linkages themselves have **3° to 5° of mechanical slop (hysteresis)**, this 2.3° algorithmic error is entirely absorbed by the physical mechanics—making the cubic formula practically perfect for continuous RL control.
+3. **The Solver:** We fed the arrays into `numpy.polyfit(pwm, deg, 3)` to generate forward formulas (PWM → Angle), and `numpy.polyfit(deg, pwm, 3)` to generate inverse formulas (Angle → PWM).
+4. **Validation:** The resulting formulas have a mean error of ~1.0° and an absolute maximum worst-case error of **2.3°**. Since the physical linkages themselves have **3° to 5° of mechanical slop (hysteresis)**, this 2.3° algorithmic error is entirely absorbed by the physical mechanics—making the cubic formulas practically perfect for continuous RL control.
 
-### Exact Leg Formulas
-Below are the exact continuous cubic formulas ($Angle = A \cdot x^3 + B \cdot x^2 + C \cdot x + D$) used to convert PWM to degrees for each leg:
+### Exact Forward Formulas (PWM → Angle)
+Below are the exact continuous cubic formulas ($Angle = A \cdot x^3 + B \cdot x^2 + C \cdot x + D$) used to convert PWM to degrees:
 
 *   **Front-Left (FL) - Descending**
     `Angle = (7.368486e-07)*PWM^3 + (-1.127833e-03)*PWM^2 + (3.029763e-01)*PWM + 118.9957`
@@ -796,6 +796,18 @@ Below are the exact continuous cubic formulas ($Angle = A \cdot x^3 + B \cdot x^
     `Angle = (-2.402947e-06)*PWM^3 + (3.438906e-03)*PWM^2 + (-1.882959e+00)*PWM + 464.5145`
 *   **Back-Right (BR) - Ascending (Inverted)**
     `Angle = (5.895320e-07)*PWM^3 + (-9.701379e-04)*PWM^2 + (7.876609e-01)*PWM - 143.3346`
+
+### Exact Inverse Formulas (Angle → PWM)
+By fitting the cubic polynomial inversely (`x=Angle, y=PWM`), we avoid computationally heavy cubic-root algebra during deployment while keeping error under 2°. These are used by the hardware driver to translate neural network angles into servo pulses:
+
+*   **Front-Left (FL) - Descending**
+    `PWM = (-1.692589e-04)*Angle^3 + (3.957528e-02)*Angle^2 + (-6.740575e+00)*Angle + 874.9579`
+*   **Front-Right (FR) - Ascending (Inverted)**
+    `PWM = (1.072350e-04)*Angle^3 + (-3.004986e-02)*Angle^2 + (6.277253e+00)*Angle + 133.0520`
+*   **Back-Left (BL) - Descending**
+    `PWM = (4.259231e-04)*Angle^3 + (-1.121981e-01)*Angle^2 + (5.751157e+00)*Angle + 549.7928`
+*   **Back-Right (BR) - Ascending (Inverted)**
+    `PWM = (-1.361909e-04)*Angle^3 + (3.621880e-02)*Angle^2 + (6.956334e-01)*Angle + 276.7853`
 
 ## Key References
 
