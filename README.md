@@ -715,8 +715,8 @@ The physical hardware runs are documented in `hardware_run_log/`. We have iterat
 
 ### v13: UART Saturation & Recovery Blackouts
 - **Observation:** Stand-up verification failed 100% of the time. The robot fell without triggering recovery in certain cases.
-- **Root Cause 1 (Stand-up):** The 200 Hz IMU thread over UART saturated the STM32's half-duplex bus. The `bus_servo_get_position` readback never returned a value because the SDK queue overflowed. The actual stand-up write command succeeded.
-- **Fix 1:** Demoted the stand-up verification failure from `sys.exit(1)` to `rospy.logwarn` and allowed boot to continue.
+- **Root Cause 1 (Stand-up & Telemetry):** The servo readback was falsely diagnosed as a hardware limitation (UART saturation). A standalone timing diagnostic revealed 100% readback success at 0.0ms delay. The actual bug was twofold in the software: 1) Calling a non-existent SDK method (`bus_servo_get_position` instead of `bus_servo_read_position`), and 2) The SDK correctly returns a list `[501]`, which threw a `TypeError` when passed to `int()`. A silent `except Exception: pass` swallowed the crashes, making the servos appear unresponsive.
+- **Fix 1:** Corrected SDK method calls, implemented `int(actual[0])`, and added explicit `rospy.logwarn` exceptions. True physical joint states are now successfully streamed into `_servo_actual_pwm`.
 - **Root Cause 2 (Recovery):** The recovery gate had a 1.0s cooldown that blocked re-entry even during catastrophic falls (e.g., 42° roll), creating a blind spot.
 - **Fix 2:** Implemented magnitude-aware cooldown bypass (`abs(roll) > 40°` or `abs(pitch) > 35°`) and added dedicated `recovery_mode: True` JSONL telemetry logging.
 
@@ -777,6 +777,16 @@ The physical hardware runs are documented in `hardware_run_log/`. We have iterat
   2. Integrated the hard physical bounds (Safe Range table) into `bench_hardware_limits.py` to safely test hardware without crushing the chassis.
   3. Enforced manual `scp` copy of ignored files to the Jetson Nano.
 
+### v22: The Readback Mirage & DESYNC Validation
+- **Observation:** In prior versions (including v13), we assumed the half-duplex UART bus was mechanically saturated by the 200 Hz IMU thread, causing all servo position readbacks to drop. `pwm_actual` was completely empty in all telemetry logs.
+- **Root Cause (The TypeError Bug):** A standalone readback script (run during v22 debugging) revealed 12/12 servos responding perfectly with a 0.0ms turnaround delay. The UART bus was never saturated. Instead:
+  1. The code called an invalid SDK method (`bus_servo_get_position` instead of `bus_servo_read_position`).
+  2. Even when corrected, the SDK returned a Python List (e.g., `[501]`). Casting a list to an integer (`int(actual)`) threw a `TypeError`.
+  3. A silent `except Exception: pass` swallowed both errors, forcing the system to silently skip readback.
+- **Fix:** 
+  1. Corrected SDK methods to `bus_servo_read_position` and extracted the integer safely via `int(actual[0])`. 
+  2. Removed silent exception swallowing, replacing it with `rospy.logwarn_throttle`.
+  3. **Validation:** Hardware deployment v22 successfully populated `pwm_actual` for all servos. Furthermore, the `DESYNC` tripwire successfully fired and triggered the Recovery Gate when a leg physically stalled (`cmd=500, actual=626`) after a fall, confirming our servo-saving safety mechanisms finally work.
 ### Derivation of Continuous Kinematic Formulas (Cubic Regression)
 To properly map the non-linear "S-curve" geometric output of the mechanical four-bar linkage, we derived a continuous formula for each calf servo using **Ordinary Least Squares (OLS) Polynomial Regression**.
 

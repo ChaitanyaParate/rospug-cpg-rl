@@ -207,13 +207,13 @@ HW_THIGH_SCALE = 2.8  # BASE THIGH_AMP (from visualize_gaits.py) = 0.125 rad.
                       # Net sim offset = 0.15+0.15=0.30; hardware uses 0.28 (5 PWM safety buffer).
 
                       # Physical limit: FL_thi allows +44° forward, so 20° uses 45% of range (safe).
-HW_CALF_SCALE = 0.4  # 0.90 rad * 0.4 = 0.36  rad max flex (~21°)
+HW_CALF_SCALE = 1.0  # 1.0 = full amplitude, cubic polynomials handle the non-linear math
 
 # Apply hardware amplitude overrides — must be AFTER HW_*_SCALE definitions
 # (overrides the values imported from visualize_gaits.py above)
 # BASE values (visualize_gaits.py): THIGH_AMP=0.125, CALF_AMP=0.90
 THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.125 * 2.8 = 0.35 rad
-CALF_AMP  = CALF_AMP  * HW_CALF_SCALE   # 0.90  * 0.4 = 0.36 rad
+CALF_AMP  = CALF_AMP  * HW_CALF_SCALE   # 0.90  * 1.0 = 0.90 rad
 
 # Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
 # τ=1s (reduced from 2s) flushes gravity-leak drift faster during tilt events
@@ -781,12 +781,13 @@ class PugRLNode:
                 # We retry up to 5 times per servo to punch through collisions.
                 for _ in range(5):
                     try:
-                        actual = self.board.bus_servo_get_position(sid)
-                        if actual is not None:
-                            self._servo_actual_pwm[sid] = int(actual)
+                        actual = self.board.bus_servo_read_position(sid)
+                        if actual is not None and len(actual) > 0:
+                            self._servo_actual_pwm[sid] = int(actual[0])
                             n_confirmed += 1
                             break
-                    except Exception:
+                    except Exception as e:
+                        rospy.logwarn_throttle(1.0, f"Readback error on servo {sid}: {repr(e)}")
                         pass
                     time.sleep(0.01)
             if n_confirmed == 0:
@@ -1699,10 +1700,11 @@ class PugRLNode:
                 # 12 servos polled sequentially means a full update every 12 steps (400ms).
                 poll_sid = (step % 12) + 1
                 try:
-                    actual = self.board.bus_servo_get_position(poll_sid)
-                    if actual is not None:
-                        self._servo_actual_pwm[poll_sid] = int(actual)
-                except Exception:
+                    actual = self.board.bus_servo_read_position(poll_sid)
+                    if actual is not None and len(actual) > 0:
+                        self._servo_actual_pwm[poll_sid] = int(actual[0])
+                except Exception as e:
+                    rospy.logwarn_throttle(1.0, f"Round-robin readback error on servo {poll_sid}: {repr(e)}")
                     pass  # non-critical, skip silently
             else:
                 pwm_log = {}
