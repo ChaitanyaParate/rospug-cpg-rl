@@ -54,9 +54,9 @@ CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}  # Matches physical hardwa
 
 # Physical output scaling (applied to the unit CPG output)
 HIP_AMP         = 0.00   # rad lateral hip CoM shift (disabled)
-THIGH_AMP       = 0.15   # Scaled for open-loop stability (RL policy uses 0.35)
-CALF_AMP        = 0.80   # Front legs: MuJoCo test: ctrl=-0.8 → Z=0.077m ✅
-BACK_CALF_AMP   = 1.50   # Rear legs: ctrl=-0.8 → Z=0.037m (half the lift) → needs 2× amp
+THIGH_AMP       = 0.28   # Increased for natural fore-aft swing visibility (RL policy uses 0.35)
+CALF_AMP        = 0.80   # Front legs: MuJoCo test ctrl=-0.8 → Z=0.077m ✅
+BACK_CALF_AMP   = 0.90   # Rear legs: slightly higher than front for geometry, but not aggressive
 FRONT_THIGH_OFFSET = 0.0 # Disabled for simulation. Hardware uses -0.15 to compensate for rear-heavy battery.
 
 # ── Gait definitions ──────────────────────────────────────────────────────────
@@ -65,19 +65,17 @@ GAITS = [
         'name': 'Trot',   'gait_id': 1,
         'color': '\033[92m', 'type': 'Dynamic',
         'description': 'Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG gait_id=1',
-        'period': 0.80,   # slowed from 0.50s for open-loop stability (no RL balancer)
-    },
-    {
-        'name': 'Amble',  'gait_id': 2,
-        'color': '\033[93m', 'type': 'Static',
-        'description': 'Sequential lateral: RF → LB → LF → RB — Hopf CPG gait_id=2',
-        'period': 0.70,
+        'period': 0.80,
+        'duty_factor': 0.65,
+        'back_calf_amp': 1.20,  # rear legs need more amp; stance_hold=1.20×0.454=0.545 rad ✅
     },
     {
         'name': 'Walk',   'gait_id': 3,
         'color': '\033[94m', 'type': 'Static',
-        'description': 'Sequential lateral (same as Amble but slower) — Hopf CPG gait_id=3',
-        'period': 0.72,
+        'description': 'Sequential: RF → LB → LF → RB — Hopf CPG gait_id=3',
+        'period': 1.10,
+        'duty_factor': 0.75,
+        'back_calf_amp': 0.90,  # lower to avoid 0.90×0.707=0.636 rad stance over-push
     }
 ]
 
@@ -215,11 +213,10 @@ class CPGController:
             ph = {LF_t: 0.0, RB_t: 0.0, RF_t: np.pi, LB_t: np.pi}
             calf_ph = {LF_c: 0.0, RB_c: 0.0, RF_c: np.pi, LB_c: np.pi}
             hip_ph = {LF_h: np.pi/2, RB_h: np.pi/2, RF_h: 3*np.pi/2, LB_h: 3*np.pi/2}
-        else:           # Amble / Walk
-            # Shifted by -π so LF=0 matches Trot for perfect blending alignment
-            ph = {LF_t: 0.0, RB_t: np.pi/2, RF_t: np.pi, LB_t: 3*np.pi/2}
-            calf_ph = {LF_c: 0.0, RB_c: np.pi/2, RF_c: np.pi, LB_c: 3*np.pi/2}
-            hip_ph = {LF_h: np.pi/2, RB_h: np.pi, RF_h: 3*np.pi/2, LB_h: 0.0}
+        else:           # Amble / Walk  — lateral walk sequence: RF → LB → LF → RB
+            ph = {RF_t: 0.0, LB_t: np.pi/2, LF_t: np.pi, RB_t: 3*np.pi/2}
+            calf_ph = {RF_c: 0.0, LB_c: np.pi/2, LF_c: np.pi, RB_c: 3*np.pi/2}
+            hip_ph = {RF_h: np.pi/2, LB_h: np.pi, LF_h: 3*np.pi/2, RB_h: 0.0}
 
         for idx, p0 in {**ph, **calf_ph, **hip_ph}.items():
             r0 = CPG_A[idx]   # seed AT the limit-cycle amplitude
@@ -349,6 +346,10 @@ class GaitVisualizer:
             self.turn_elapsed += DT
             # Ramp turn command in over 2 seconds to avoid sudden destabilisation
             turn_scale = min(1.0, self.turn_elapsed / 2.0)
+            # Smooth cubic ramp-up over 1.5s so first strides are gentle
+            RAMP_DURATION = 1.5  # seconds
+            t_ramp = min(1.0, self.state_time / RAMP_DURATION)
+            amplitude_scale = t_ramp * t_ramp * (3.0 - 2.0 * t_ramp)  # smoothstep
             theta = self.cpg.step(DT)
 
             # IMU Roll and Pitch Extraction
@@ -365,13 +366,14 @@ class GaitVisualizer:
                 cs = CALF_SIGN[leg]
                 
                 curr_hip_amp = HIP_AMP
-                curr_thigh_amp = THIGH_AMP
+                curr_thigh_amp = THIGH_AMP * amplitude_scale
                 
                 # Base offsets computed based on Robilliard 2007
                 # Stance phase occurs when knee is 0 (unflexed). This requires theta < (calf_offset / CALF_AMP).
                 # To achieve a stance phase fraction of `duty_factor`, we set calf_offset = CALF_AMP * sin(pi * (duty_factor - 0.5))
-                # For open-loop visualization, we use a fixed baseline.
-                duty_factor = 0.70   # 70% stance → foot has more time on ground to support body
+                # Duty factor per gait: trot has 2 swing legs (can tolerate lower),
+                # walk/amble have 1 swing leg (need more stance time for stability)
+                duty_factor = self.gait.get('duty_factor', 0.65)
                 calf_offset = CALF_AMP * math.sin(math.pi * (duty_factor - 0.5))
                 hip_base = 0.0
 
@@ -431,10 +433,10 @@ class GaitVisualizer:
                 thigh_offset = FRONT_THIGH_OFFSET if leg in ['lf', 'rf'] else 0.0
                 ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh] + thigh_offset)
                 # Calf: knee flexion with stance hold.
-                # Swing is detected when |theta| exceeds the duty-factor threshold.
-                # cs determines output direction: left legs lift with negative, right with positive.
-                c_amp = CALF_AMP if leg in ['lf', 'rf'] else BACK_CALF_AMP
-                calf_offset_leg = c_amp * math.sin(math.pi * (duty_factor - 0.5))
+                # back_calf_amp is per-gait: trot needs higher amp for swing, walk lower to avoid stance over-push
+                c_amp = CALF_AMP if leg in ['lf', 'rf'] else self.gait.get('back_calf_amp', BACK_CALF_AMP)
+                c_amp *= amplitude_scale
+                calf_offset_leg = c_amp * math.sin(math.pi * (duty_factor - 0.5)) if c_amp > 0 else 0.0
                 # Use raw positive swing magnitude for detection (theta > offset/c_amp)
                 swing_magnitude = max(0.0, c_amp * abs(theta[i_calf]) - calf_offset_leg)
                 if swing_magnitude > 0.0 and theta[i_calf] > 0.0:
@@ -442,7 +444,9 @@ class GaitVisualizer:
                     ctrl[i_calf] = cs * swing_magnitude
                 else:
                     # Stance phase: hold a fixed bent position to support body weight
-                    ctrl[i_calf] = cs * (-calf_offset_leg)
+                    # Cap stance at CALF_AMP to prevent over-extension / backward ground reaction
+                    stance_cmd = min(calf_offset_leg, CALF_AMP * math.sin(math.pi * (duty_factor - 0.5)))
+                    ctrl[i_calf] = cs * (-stance_cmd)
 
             return ctrl
         
@@ -452,7 +456,7 @@ class GaitVisualizer:
 def main():
     from pug_env import SENSOR_LIDAR_SLICE, LIDAR_SECTORS, LIDAR_SUBRAYS, LIDAR_REAR_MASK, LIDAR_CLIP_MAX, LIDAR_CLIP_MIN, LIDAR_NOISY_DIST, LIDAR_NOISE_MAX
     parser = argparse.ArgumentParser(description="Visualize Hopf CPG gaits for ROSpug")
-    parser.add_argument("--gait", type=str, choices=["trot", "amble", "walk", "all"],
+    parser.add_argument("--gait", type=str, choices=["trot", "walk", "all"],
                         default="walk", help="Gait to visualize")
     parser.add_argument("--turn-strategy", type=str, choices=["none", "asl", "aa", "tank"],
                         default="none", help="Turning strategy to test")

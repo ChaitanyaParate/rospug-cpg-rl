@@ -48,7 +48,7 @@
       <site name="imu_site" pos="0 0 0.109" size="0.015" type="box" rgba="0 1 0 1"/>
       <camera name="track" pos="-1.5 -1.5 1.0" xyaxes="0.707 -0.707 0 0.35 0.35 0.866" mode="trackcom"/>
       
-      <inertial pos="0 0 0" mass="1.65" diaginertia="0.0028 0.0055 0.0055"/>
+      <inertial pos="0 0 0" mass="0.965" diaginertia="0.0028 0.0055 0.0055"/>
       <geom pos="0 0 0.10947"               quat="1 0 0 0" type="mesh" mesh="base_link"/>
       <geom pos="0.0985053 3.11681e-05 0.204878" quat="1 0 0 0" type="mesh" mesh="lidy_Link"/>
 
