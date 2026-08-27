@@ -5,6 +5,7 @@
   <!-- It polls board.get_imu() internally - no ros_robot_controller_node needed. -->
   <!-- Usage:
        roslaunch pug_bringup pug_rl_hw.launch
+       roslaunch pug_bringup pug_rl_hw.launch open_loop:=true
        roslaunch pug_bringup pug_rl_hw.launch model_path:=/abs/path/to/policy.onnx
   -->
 
@@ -19,6 +20,8 @@
   <arg name="recurrent"     default="false"/>
   <!-- Alpha EMA smoothing (0=instant, 1=never changes). 0.85 ~ 3 steps at 30 Hz -->
   <arg name="alpha_ema_tau" default="0.85"/>
+  <!-- Open Loop: Set to true to bypass RL policy and run purely on CPG -->
+  <arg name="open_loop"     default="false"/>
 
   <!-- RL inference node - owns Board() serial connection directly.
        IMU is polled via board.get_imu() inside the node.
@@ -33,6 +36,7 @@
     <param name="cmd_vx"        value="$(arg cmd_vx)"/>
     <param name="recurrent"     value="$(arg recurrent)"/>
     <param name="alpha_ema_tau" value="$(arg alpha_ema_tau)"/>
+    <param name="open_loop"     value="$(arg open_loop)"/>
     <param name="sim"           value="false"/>
   </node>
 </launch>

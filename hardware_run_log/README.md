@@ -15,7 +15,8 @@ Telemetry logs and iteration summaries from physical deployment testing of the *
 | **[v6](./v6/README.md)** | `pug_rl_20230302_210136.jsonl` | `GYRO_CLIP=15` passed 5x training max (step 12 panic fall), `gyro_thresh=80` chatter false triggers, `vx_est` gravity leak | Lowered `GYRO_CLIP` to 5.0, raised `gyro_thresh` to 200, zeroed `lin_vel[0]` (`vx`) | Step 12 fall root-caused & fixed |
 | **[v7](./v7/README.md)** | `pug_rl_20230302_210128.jsonl` | `HIP_SIGN` inversion between sim (`lf=+1,rb=-1`) and hw (`lf=-1,rb=+1`) causing permanent yaw torque (−1.05) | Corrected `HIP_SIGN` in `visualize_gaits.py` to match Isaac Lab `cpg.py` | **21s clean run**, saturation dropped to 5.2%; sim-to-real hip sign bug resolved |
 | **[v8](./v8/README.md)** | `pug_rl_20230302_210417.jsonl` | `_action_to_pwm` used `+(ctrl)` for BR/BL hips but `-(ctrl)` for FL/FR — combined with `HIP_SIGN lb=-1,rb=-1`, all 4 hips pushed the same direction = **crab walk** | Changed `pwm[BR_hip]` and `pwm[BL_hip]` from `+(ctrl)` to `-(ctrl)` in `pug_rl_node.py` | Crab walk root-caused; net yaw torque unchanged at −1.02 |
-
+| **v23-v27** | `pug_rl_20230302_210430.jsonl`... | Explosive startup behavior, extreme thigh swings, immediate recovery on boot | Lowered `HW_THIGH_SCALE` from 2.8 to 0.90, added 1s IMU settle time, temporarily disabled `K_ROLL` | Explosive thigh swings resolved; robot stood but IMU bias calibration failed due to timing |
+| **v28-v29** | `pug_rl_20230302_214712.jsonl`... | Neutral stand error (thighs mapping to 664/336), 100+ PWM hip reading offsets | Restored `NEUTRAL_STAND = default_joint_pos` to match RL obs baseline, verified hip encoder offsets | Proven that hip neutrals are correct (500) but encoders are physically offset. Restored step-1 baseline. |
 
 ---
 
@@ -25,8 +26,13 @@ Telemetry logs and iteration summaries from physical deployment testing of the *
 - `accel_raw`: `x`, `y`, `z` (g)
 - `vel_est`: `x`, `y`, `z` (m/s)
 - `joints`: `pos`, `vel`, `cmd`, `cmd_hw` for all 12 joints
-- `pwm_cmd`, `pwm_actual`, `pwm_delta`, `pwm_range` (per servo ID 1–12)
+- `pwm_cmd`, `pwm_actual`, `pwm_delta`, `pwm_range` (per servo ID 1–12). *Note: readbacks happen round-robin to preserve 30Hz loop speed.*
 - `action`: `raw`, `delta_thigh`, `delta_hip`, `alpha_raw`, `saturation_frac`
 - `cpg`: `gait_alpha_blended`, `omega_rad_s`, `freq_hz`, `theta_per_leg`
 - `latency_ms`: `inference`, `step`, `step_gap`
 - `recovery_mode`: `boolean`
+
+## 🧠 Important Hardware Nuances Discovered
+1. **Hip Servo Readbacks (Constant Deltas)**: Due to how the physical servo horns were mounted during assembly, the internal encoders for the hips have a fixed offset. Commanding `500` places the physical arm perfectly flat, but the readback returns `~395` (FR) or `~595` (FL/BR). This causes a constant `pwm_delta` of ~100 that is normal and is *not* a tracking error.
+2. **Round-Robin Readbacks**: Hardware telemetry polls 1 servo per loop step. A full update of all 12 `pwm_actual` values takes 400ms (12 steps).
+3. **IMU Bias & Startup**: The node relies on a 1.0s settle period during the initial standup to measure the static mounting bias of the IMU (`roll_bias`, `pitch_bias`) before entering the run loop, because the IMU board is physically tilted inside the chassis.

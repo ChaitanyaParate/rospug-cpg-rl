@@ -412,6 +412,8 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v11/` | — | — | — | **Chassis Stall:** Robot nosedived causing severe loop stalls (203ms). Front thighs jammed at PWM 795 collision boundary. |
 | `hardware_run_log/v12/` | — | — | 30 | **Breakthrough run:** Removed double-dipped `FRONT_THIGH_OFFSET` & fixed `alpha` gait blending math. Front leg stall resolved; healthy stride proven. |
 | `hardware_run_log/v13/` | — | — | 30 | **Calf Linkage Boost:** Added 2.0x CALF_RAD_TO_PWM multiplier to overcome mechanical dragging from the four-bar linkages. |
+| `hardware_run_log/v23/` to `v27/` | — | — | 30 | **Explosive Startup:** Thighs swung wildly on boot. Lowered `HW_THIGH_SCALE` from 2.8 to 0.90, added 1s IMU settle time. |
+| `hardware_run_log/v28/` to `v29/` | — | — | 30 | **Neutral Stance / EMA Bug:** Standup targeted physical neutral, but RL step 1 expected Isaac Lab offset (-0.15 rad). EMA artifact caused step-1 snap. Fixed. |
 
 ### v3 Run Root Cause Analysis (`pug_rl_20230302_215941.jsonl`)
 
@@ -489,6 +491,23 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 > 16. **Front Leg Chassis Stall (v11):** Double-dipped thigh offset pushed physical servo horns into the 23° chassis plastic (PWM 795). Fixed by relying strictly on CPG math (v12).
 > 17. **Alpha Blending Misalignment:** Raw RL action `[-1, 1]` caused gait extrapolation. Remapped to `[0, 1]` to match Isaac Lab (v12).
 > 18. **Four-Bar Calf Dragging:** Linear radian scaling under-actuated the physical calves. Applied 2.0x multiplier to overcome mechanical disadvantage (v13).
+
+### v23-v29 Run Root Cause Analysis (Explosive Startup & Neutral Stance Mirage)
+
+#### 🔴 Bug 23 — Explosive Thigh Swings on Startup
+- **Observation (v23-v27):** The moment the RL loop started, the thighs swung violently, often triggering immediate recovery.
+- **Root Cause:** `HW_THIGH_SCALE` was set to `2.8` (leftover from an older debugging phase). The base `THIGH_AMP` was `0.28 rad`, meaning the commanded amplitude was `0.28 * 2.8 = 0.784 rad` (~45°), causing massive leg swings that physically couldn't be executed at 2.0 Hz.
+- **Fix:** Reduced `HW_THIGH_SCALE` back to a realistic `0.90`.
+
+#### 🔴 Bug 24 — The Step-1 EMA Smoothing Artifact
+- **Observation (v28-v29):** The robot stood up perfectly flat, but the moment the RL loop took over (Step 1), the legs "snapped", looking like a neutral stance error.
+- **Root Cause:** The startup sequence `NEUTRAL_STAND` targeted `default_joint_pos` (which contains Isaac Lab's -0.15 rad thigh offset, sending thighs to PWM 664/336). However, the EMA smoothing array `_pwm_cmd_prev` was initialized to the *physical* zeros (700/300). On Step 1, the EMA algorithm blended the two, causing an instantaneous 20-PWM snap on the thighs before the policy even output an action.
+- **Fix:** Seeded `_pwm_cmd_prev` dynamically using the exact `pwm_vals` sent during the standup write, completely eliminating the Step 1 discontinuity.
+
+#### 💡 Hardware Insight — The Hip Encoder Offset "Mirage"
+- **Observation (v29):** The telemetry log showed a constant error on the hips: commanded PWM was `500`, but `pwm_actual` was `~395` (FR) and `~595` (FL/BR). `pwm_delta` was perpetually ~100. It looked like the hips were failing to reach neutral.
+- **Root Cause:** This is **not a tracking error**. Because the bus servo horns are press-fit onto splines during physical assembly, their mechanical center (flat stance) often doesn't perfectly align with the internal magnetic encoder's zero. Commanding `500` physically places the leg perfectly flat, but the encoder reads `395` due to this assembly rotation. 
+- **Conclusion:** The commanded `500` neutral is physically correct. The constant ~100 delta is a harmless readback offset inherent to the hardware build. No fix required.
 ---
 
 ## Project Status
@@ -818,6 +837,28 @@ By fitting the cubic polynomial inversely (`x=Angle, y=PWM`), we avoid computati
     `PWM = (4.259231e-04)*Angle^3 + (-1.121981e-01)*Angle^2 + (5.751157e+00)*Angle + 549.7928`
 *   **Back-Right (BR) - Ascending (Inverted)**
     `PWM = (-1.361909e-04)*Angle^3 + (3.621880e-02)*Angle^2 + (6.956334e-01)*Angle + 276.7853`
+
+### v23: The Great Kinematic Inversion & Rear Linkage Discoveries
+During open-loop CPG visualization (`visualize_gaits.py`), several profound kinematic mismatches were discovered that explained prior hardware limping and RL instability. These findings directly affect how we shape RL rewards going forward:
+
+1. **The Stance Hold Fix (The "Sinking" Bug):** 
+   Previously, the CPG control formula `max(0, swing_signal - offset)` clamped the output to `0.0` during the "stance" half-cycle. Because the legs received zero torque when they were supposed to be supporting the body, the robot simply sank through the floor under its own weight (or required the RL policy to independently invent stance support). 
+   *Fix:* Added an active stance hold command (`cs * -calf_offset_leg`) during the off-cycle so the legs actively push down to maintain body height.
+
+2. **Rear Linkage Discrepancy (`BACK_CALF_AMP`):** 
+   Physical testing in MuJoCo revealed that the rear four-bar linkages have roughly **half the vertical lift efficiency** of the front legs per degree of servo rotation. To achieve a symmetrical gait, the rear calves require significantly higher amplitude than the front. 
+   *Fix:* Decoupled the calf amplitudes. Trot now uses `CALF_AMP = 0.80` and `BACK_CALF_AMP = 1.20`. 
+   *RL Implication:* The RL action scale for the rear calves must be allowed to go higher, or the reward kernel for rear foot clearance must be relaxed compared to the front.
+
+3. **Walk Gait Phase Alignment (The "Limping" Bug):** 
+   The original Walk gait phase sequence seeded `LF=0` and `RF=\pi`. Because the mechanical linkages on the left and right sides are mirrored (and thus have opposite `THIGH_SIGN` definitions), both front legs were mathematically commanded to swing backward simultaneously. This created a lateral oscillation rather than a forward walk.
+   *Fix:* Transitioned to a true lateral sequence: `RF=0, LB=\pi/2, LF=\pi, RB=3\pi/2`.
+
+4. **Duty Factor Variations & Startup Jolt:** 
+   Walk and Trot require different parameters. Trot (2 swinging legs) operates best at `duty_factor=0.65`, while Walk (1 swinging leg) requires `duty_factor=0.75` for stability. Walk also required dropping `BACK_CALF_AMP` to `0.90` to prevent excessive pitch/roll. Additionally, a 1.5-second cubic smooth-step ramp-up was added to prevent aggressive destabilizing jolts at startup.
+
+5. **Base Mass Correction:**
+   The `base_link` mass in `pug_scene.xml` was corrected to `0.965 kg` to accurately bring the total robot mass to `1.637 kg`, perfectly matching the physical hardware's weighed mass.
 
 ## Key References
 
