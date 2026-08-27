@@ -48,26 +48,16 @@ JOINT_IDX = {
 # Sign conventions (verified against foot_scan):
 #   THIGH: negative → forward for LF/LB; positive → forward for RF/RB
 #   CALF : negative → lift for LF/LB;    positive → lift for RF/RB
-HIP_SIGN   = {'lf': +1, 'lb': -1, 'rf': +1, 'rb': -1}  # Front/Back grouping — MUST match Isaac Lab cpg.py line 33.
-# BUG HISTORY: Was {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1} (Left/Right grouping).
-# This inverted lf and rb signs relative to training, causing net yaw torque of ~-1.1
-# in every hardware run (v5/v6/v7 confirmed). The policy learned lf=+1,rb=-1 (front/back)
-# but hardware applied lf=-1,rb=+1 — the exact opposite on 2 of 4 hip joints.
+HIP_SIGN   = {'lf': +1, 'lb': -1, 'rf': +1, 'rb': -1}  # Front/Back grouping
 THIGH_SIGN = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
-CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
+CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}  # Matches physical hardware S-curve descending/ascending
 
 # Physical output scaling (applied to the unit CPG output)
-HIP_AMP    = 0.00   # rad lateral hip CoM shift (disabled)
-THIGH_AMP  = 0.125  # 7.2° — within hardware 5.5 Hz Bode bandwidth at 30 Hz (was 0.25 = 14.3°, too fast)
-CALF_AMP   = 0.36   # 20.6° — achievable at 30 Hz without overshoot (was 0.90 = 51.6°, caused Ghost Actuator Bug)
-FRONT_THIGH_OFFSET = 0.28  # rad forward shift for front legs to match Isaac Lab effective target.
-# Isaac Lab applies two additive offsets:
-#   1. CPG formula:      ctrl = ts*(amp*theta + 0.15)
-#   2. Joint target:     target = ctrl + default_joint_pos  (lf=-0.15, rf=+0.15)
-# Net effective offset in sim: ts*(0.15) + default = ±0.30 rad.
-# Hardware skips step 2, so FRONT_THIGH_OFFSET must absorb both: 0.15+0.15 = 0.30.
-# Using 0.28 (vs ideal 0.30) for 5 PWM safety margin: peak PWM≈848 vs hard-limit 855.
-# History: was 0.15 → thigh sat 0.15 rad too shallow → stance swept FORWARD (backward motion v14-v19).
+HIP_AMP         = 0.00   # rad lateral hip CoM shift (disabled)
+THIGH_AMP       = 0.15   # Scaled for open-loop stability (RL policy uses 0.35)
+CALF_AMP        = 0.80   # Front legs: MuJoCo test: ctrl=-0.8 → Z=0.077m ✅
+BACK_CALF_AMP   = 1.50   # Rear legs: ctrl=-0.8 → Z=0.037m (half the lift) → needs 2× amp
+FRONT_THIGH_OFFSET = 0.0 # Disabled for simulation. Hardware uses -0.15 to compensate for rear-heavy battery.
 
 # ── Gait definitions ──────────────────────────────────────────────────────────
 GAITS = [
@@ -75,7 +65,7 @@ GAITS = [
         'name': 'Trot',   'gait_id': 1,
         'color': '\033[92m', 'type': 'Dynamic',
         'description': 'Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG gait_id=1',
-        'period': 0.50,
+        'period': 0.80,   # slowed from 0.50s for open-loop stability (no RL balancer)
     },
     {
         'name': 'Amble',  'gait_id': 2,
@@ -306,7 +296,7 @@ class GaitVisualizer:
         if self.user_k_pitch is not None:
             self.k_pitch = self.user_k_pitch
         else:
-            self.k_pitch = 1.5
+            self.k_pitch = 0.0  # Pitch compensation removed (interferes with swing clearance)
             
         if self.user_k_roll is not None:
             self.k_roll = self.user_k_roll
@@ -380,8 +370,8 @@ class GaitVisualizer:
                 # Base offsets computed based on Robilliard 2007
                 # Stance phase occurs when knee is 0 (unflexed). This requires theta < (calf_offset / CALF_AMP).
                 # To achieve a stance phase fraction of `duty_factor`, we set calf_offset = CALF_AMP * sin(pi * (duty_factor - 0.5))
-                # For open-loop visualization, we use a fixed baseline (0.60) since speed is constant.
-                duty_factor = 0.60
+                # For open-loop visualization, we use a fixed baseline.
+                duty_factor = 0.70   # 70% stance → foot has more time on ground to support body
                 calf_offset = CALF_AMP * math.sin(math.pi * (duty_factor - 0.5))
                 hip_base = 0.0
 
@@ -440,8 +430,19 @@ class GaitVisualizer:
                 # Thigh: fore-aft swing + nominal forward offset for front legs
                 thigh_offset = FRONT_THIGH_OFFSET if leg in ['lf', 'rf'] else 0.0
                 ctrl[i_thigh] = ts * (curr_thigh_amp * theta[i_thigh] + thigh_offset)
-                # Calf: knee flexion (rectified with dynamically stabilized stance offset)
-                ctrl[i_calf]  = cs * max(0.0, CALF_AMP * theta[i_calf] - calf_offset)
+                # Calf: knee flexion with stance hold.
+                # Swing is detected when |theta| exceeds the duty-factor threshold.
+                # cs determines output direction: left legs lift with negative, right with positive.
+                c_amp = CALF_AMP if leg in ['lf', 'rf'] else BACK_CALF_AMP
+                calf_offset_leg = c_amp * math.sin(math.pi * (duty_factor - 0.5))
+                # Use raw positive swing magnitude for detection (theta > offset/c_amp)
+                swing_magnitude = max(0.0, c_amp * abs(theta[i_calf]) - calf_offset_leg)
+                if swing_magnitude > 0.0 and theta[i_calf] > 0.0:
+                    # Swing phase (positive half-cycle for all legs in their natural CPG phase)
+                    ctrl[i_calf] = cs * swing_magnitude
+                else:
+                    # Stance phase: hold a fixed bent position to support body weight
+                    ctrl[i_calf] = cs * (-calf_offset_leg)
 
             return ctrl
         

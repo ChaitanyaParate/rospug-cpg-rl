@@ -83,3 +83,5 @@ kaggle_training_setup
 
 /src/
 kaggle_training_setup_backup/
+
+*venv*
