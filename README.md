@@ -361,19 +361,22 @@ Measured with torque **off**, robot on flat ground. These are the physical mecha
 The servo bus uses 0–1000 raw counts (0–240°). `RAD_TO_PWM ≈ 238.7 counts/rad`.
 Following a rigorous manual re-calibration, the true physical baseline PWM values for the ideal 0-degree stance are:
 
-| Servo IDs | Joints | Center PWM (0 rad) | ctrl→PWM Direction | Physical Effect | Notes |
-|---|---|---|---|---|---|
-| 1 (FR_hip) | FR hip | **500** | `-(ctrl)` → PWM↓ | PWM↑ moves front hips **Left** | Front hips are inverted vs back |
-| 4 (FL_hip) | FL hip | **500** | `-(ctrl)` → PWM↑ | PWM↑ moves front hips **Left** | Front hips are inverted vs back |
-| 7 (BR_hip) | BR hip | **500** | `+(ctrl)` → PWM↑ | PWM↑ moves back hips **Right** | |
-| 10 (BL_hip) | BL hip | **500** | `+(ctrl)` → PWM↓ | PWM↑ moves back hips **Right** | |
-| 2, 8 | FR_thigh, BR_thigh | **300** | `+(ctrl)` → PWM↑ | PWM↑ → **forward** swing | Right thighs swing forward on PWM increase |
-| 5, 11 | FL_thigh, BL_thigh | **700** | `+(ctrl)` → PWM↓ | PWM↓ → **forward** swing | Left thighs swing forward on PWM decrease |
-| 3, 9 | FR_calf, BR_calf | **500** | `-(ctrl)` → PWM↓ | PWM↓ → **up** (fold) | Right calves fold up on PWM decrease |
-| 6, 12 | FL_calf, BL_calf | **500** | `+(ctrl)` → PWM↑ | PWM↑ → **up** (fold) | Left calves fold up on PWM increase |
+| Servo IDs | Joints | Commanded Center (0 rad) | Encoder Readback (0 rad) | ctrl→PWM Direction | Physical Effect | Notes |
+|---|---|---|---|---|---|---|
+| 1 (FR_hip) | FR hip | **500** | **~395** | `-(ctrl)` → PWM↓ | PWM↑ moves front hips **Left** | Front hips are inverted vs back |
+| 4 (FL_hip) | FL hip | **500** | **~595** | `-(ctrl)` → PWM↑ | PWM↑ moves front hips **Left** | Front hips are inverted vs back |
+| 7 (BR_hip) | BR hip | **500** | **~597** | `+(ctrl)` → PWM↑ | PWM↑ moves back hips **Right** | |
+| 10 (BL_hip) | BL hip | **500** | **~408** | `+(ctrl)` → PWM↓ | PWM↑ moves back hips **Right** | |
+| 2, 8 | FR_thigh, BR_thigh | **300** | ≈ Cmd | `+(ctrl)` → PWM↑ | PWM↑ → **forward** swing | Right thighs swing forward on PWM increase |
+| 5, 11 | FL_thigh, BL_thigh | **700** | ≈ Cmd | `+(ctrl)` → PWM↓ | PWM↓ → **forward** swing | Left thighs swing forward on PWM decrease |
+| 3, 9 | FR_calf, BR_calf | **500** | ≈ Cmd | `-(ctrl)` → PWM↓ | PWM↓ → **up** (fold) | Right calves fold up on PWM decrease |
+| 6, 12 | FL_calf, BL_calf | **500** | ≈ Cmd | `+(ctrl)` → PWM↑ | PWM↑ → **up** (fold) | Left calves fold up on PWM increase |
 
-> ⚠️ **Critical Physical Ground Truth (validated 2026-08-17):**
-> - `Thigh Left`: PWM↓ = forward. `Thigh Right`: PWM↑ = forward.
+> ⚠️ **Critical Physical Ground Truth (validated 2026-08-17 / 2026-08-28):**
+> - `FR_thigh` ---- PWM increase ---- leg go forward
+> - `FL_thigh` ---- PWM increase ---- leg go backward
+> - `BR_thigh` ---- PWM increase ---- leg go forward
+> - `BL_thigh` ---- PWM increase ---- leg go backward
 > - `Calf Left`: PWM↓ = down (toward ground). `Calf Right`: PWM↑ = up (away from ground).
 > - `Front Hips`: PWM↑ moves **both** front hips **Left**.
 > - `Back Hips`: PWM↑ moves **both** back hips **Right**.

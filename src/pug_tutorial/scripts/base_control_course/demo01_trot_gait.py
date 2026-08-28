@@ -18,6 +18,13 @@ time.sleep(0.5)
 gait_pub.publish(0.2, 0.18, 0.02, 0.04)
 
 velocity_pub.publish(0.1, 0, 0, False)
-time.sleep(2)
 
-velocity_pub.publish(0, 0, 0, True)
+print("Robot is trotting forward. Press Ctrl+C to stop.")
+try:
+    while not rospy.is_shutdown():
+        time.sleep(0.1)
+except KeyboardInterrupt:
+    pass
+finally:
+    print("Stopping robot...")
+    velocity_pub.publish(0, 0, 0, True)

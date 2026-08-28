@@ -161,6 +161,7 @@ from visualize_gaits import (
     HIP_AMP,
     THIGH_AMP,
     CALF_AMP,
+    BACK_CALF_AMP,
     FRONT_THIGH_OFFSET,
     FALL_HEIGHT,
     FALL_PITCH,
@@ -200,20 +201,21 @@ HW_CALF_OFFSET_BACK = 0.00
 # Real servos cannot track the full simulation CPG amplitude (THIGH_AMP=0.25,
 # CALF_AMP=0.90). At 30Hz control with 40ms lag the joints overshoot badly,
 # causing violent ±50° pitch oscillations. Scale down to safe range.
-HW_THIGH_SCALE = 2.8  # BASE THIGH_AMP (from visualize_gaits.py) = 0.125 rad.
-                      # 0.125 * 2.8 = 0.350 rad max swing (~20°).
-                      # FRONT_THIGH_OFFSET=0.28 (from visualize_gaits.py) matches Isaac Lab's effective
-                      # target (sim applies ctrl + default_joint_pos where default_lf=-0.15).
-                      # Net sim offset = 0.15+0.15=0.30; hardware uses 0.28 (5 PWM safety buffer).
+HW_THIGH_SCALE = 0.90  # BASE THIGH_AMP (from visualize_gaits.py) = 0.28 rad.
+# 0.28 * 0.90 = 0.252 rad max swing (~14.4°).
+# Prevents violent over-amplitude leg swings (Bug 23).
 
-                      # Physical limit: FL_thi allows +44° forward, so 20° uses 45% of range (safe).
-HW_CALF_SCALE = 1.0  # 1.0 = full amplitude, cubic polynomials handle the non-linear math
+# Physical limit: FL_thi allows +44° forward, so 20° uses 45% of range (safe).
+HW_CALF_SCALE = (
+    1.0  # 1.0 = full amplitude, cubic polynomials handle the non-linear math
+)
 
 # Apply hardware amplitude overrides — must be AFTER HW_*_SCALE definitions
 # (overrides the values imported from visualize_gaits.py above)
 # BASE values (visualize_gaits.py): THIGH_AMP=0.125, CALF_AMP=0.90
 THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.125 * 2.8 = 0.35 rad
-CALF_AMP  = CALF_AMP  * HW_CALF_SCALE   # 0.90  * 1.0 = 0.90 rad
+CALF_AMP = CALF_AMP * HW_CALF_SCALE  # 0.90  * 1.0 = 0.90 rad
+BACK_CALF_AMP = BACK_CALF_AMP * HW_CALF_SCALE
 
 # Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
 # τ=1s (reduced from 2s) flushes gravity-leak drift faster during tilt events
@@ -228,36 +230,78 @@ VEL_EST_CLIP = 1.5  # m/s absolute max per axis
 # neural network commands to raw hardware PWM instantly, in O(1) time, without
 # JSON loading overhead or np.interp lookups. Max mathematical error is < 2°.
 
-def rad_to_calf_pwm(angle_rad: float, leg: str = 'FL', neutral: float = 500.0) -> float:
+
+def rad_to_calf_pwm(angle_rad: float, leg: str = "FL", neutral: float = 500.0) -> float:
     """
-    Inverse model: Convert a target calf angle (rad) to a servo PWM using 
+    Inverse model: Convert a target calf angle (rad) to a servo PWM using
     the per-leg fitted inverse cubic polynomials (Angle → PWM).
     """
     deg = math.degrees(angle_rad)
-    if leg == 'FL':
-        return (-1.692589e-04)*deg**3 + (3.957528e-02)*deg**2 + (-6.740575e+00)*deg + 874.9579
-    elif leg == 'FR':
-        return (1.072350e-04)*deg**3 + (-3.004986e-02)*deg**2 + (6.277253e+00)*deg + 133.0520
-    elif leg == 'BL':
-        return (4.259231e-04)*deg**3 + (-1.121981e-01)*deg**2 + (5.751157e+00)*deg + 549.7928
-    elif leg == 'BR':
-        return (-1.361909e-04)*deg**3 + (3.621880e-02)*deg**2 + (6.956334e-01)*deg + 276.7853
+    if leg == "FL":
+        return (
+            (-1.692589e-04) * deg**3
+            + (3.957528e-02) * deg**2
+            + (-6.740575e00) * deg
+            + 874.9579
+        )
+    elif leg == "FR":
+        return (
+            (1.072350e-04) * deg**3
+            + (-3.004986e-02) * deg**2
+            + (6.277253e00) * deg
+            + 133.0520
+        )
+    elif leg == "BL":
+        return (
+            (4.259231e-04) * deg**3
+            + (-1.121981e-01) * deg**2
+            + (5.751157e00) * deg
+            + 549.7928
+        )
+    elif leg == "BR":
+        return (
+            (-1.361909e-04) * deg**3
+            + (3.621880e-02) * deg**2
+            + (6.956334e-01) * deg
+            + 276.7853
+        )
     return 500.0
 
-def calf_pwm_to_rad(pwm: float, leg: str = 'FL') -> float:
+
+def calf_pwm_to_rad(pwm: float, leg: str = "FL") -> float:
     """
     Forward model: Convert a servo PWM to physical calf angle (rad) using
     the per-leg fitted forward cubic polynomials (PWM → Angle).
     Used primarily to compute the neutral baseline at PWM=500.
     """
-    if leg == 'FL':
-        deg = (7.368486e-07)*pwm**3 + (-1.127833e-03)*pwm**2 + (3.029763e-01)*pwm + 118.9957
-    elif leg == 'FR':
-        deg = (-5.544683e-07)*pwm**3 + (9.050995e-04)*pwm**2 + (-2.057977e-01)*pwm + 26.58375
-    elif leg == 'BL':
-        deg = (-2.402947e-06)*pwm**3 + (3.438906e-03)*pwm**2 + (-1.882959e+00)*pwm + 464.5145
-    elif leg == 'BR':
-        deg = (5.895320e-07)*pwm**3 + (-9.701379e-04)*pwm**2 + (7.876609e-01)*pwm - 143.3346
+    if leg == "FL":
+        deg = (
+            (7.368486e-07) * pwm**3
+            + (-1.127833e-03) * pwm**2
+            + (3.029763e-01) * pwm
+            + 118.9957
+        )
+    elif leg == "FR":
+        deg = (
+            (-5.544683e-07) * pwm**3
+            + (9.050995e-04) * pwm**2
+            + (-2.057977e-01) * pwm
+            + 26.58375
+        )
+    elif leg == "BL":
+        deg = (
+            (-2.402947e-06) * pwm**3
+            + (3.438906e-03) * pwm**2
+            + (-1.882959e00) * pwm
+            + 464.5145
+        )
+    elif leg == "BR":
+        deg = (
+            (5.895320e-07) * pwm**3
+            + (-9.701379e-04) * pwm**2
+            + (7.876609e-01) * pwm
+            - 143.3346
+        )
     else:
         deg = 80.63
     return math.radians(deg)
@@ -267,8 +311,10 @@ def calf_pwm_to_rad(pwm: float, leg: str = 'FL') -> float:
 # Subtract these before computing roll/pitch to prevent steady-state drift.
 # Source: hw_characterisation.json test10_imu (run 2023-03-02, full static characterisation).
 # Re-measure after battery replacement or if robot is physically disassembled.
-IMU_GYRO_BIAS = np.array([0.0147,  0.0015, -0.0013])  # rad/s [x, y, z]
-IMU_ACCEL_BIAS = np.array([0.081,   0.730,   0.000])   # m/s²  [x, y, z] (z excluded: absorbed by gravity subtraction)
+IMU_GYRO_BIAS = np.array([0.0147, 0.0015, -0.0013])  # rad/s [x, y, z]
+IMU_ACCEL_BIAS = np.array(
+    [0.081, 0.730, 0.000]
+)  # m/s²  [x, y, z] (z excluded: absorbed by gravity subtraction)
 
 # SYNLOCO-VE constants (must match train_ve.py / collect_ve_data.py)
 VE_HIST_LEN = 50  # 50-step history window
@@ -418,8 +464,12 @@ class PugRLNode:
         # Trigger recovery if any servo is desynchronised for 2+ consecutive polls.
         # PWM_DESYNC_THRESH = 120 counts ≈ 28.8° — large enough to ignore minor lag,
         # small enough to catch a stalled or desynced servo before the IMU notices.
-        self._PWM_DESYNC_THRESH = 120
+        self._servo_actual_pwm = {}
+        self._encoder_offsets = {}  # static magnetic encoder assembly offsets per servo
         self._servo_desync_count = {sid: 0 for sid in range(1, 13)}
+        self._PWM_DESYNC_THRESH = (
+            120  # PWM error > 120 for 2+ steps triggers recovery
+        )
         self._recovery_cooldown_until = (
             0.0  # wall-clock time before which re-entry is blocked
         )
@@ -477,6 +527,10 @@ class PugRLNode:
         # EMA coefficient: 0.85 gives ~3 step time constant (0.06s at 50 Hz).
         self._alpha_ema = 0.5  # initialised to mid-blend
         self._alpha_ema_tau = float(rospy.get_param("~alpha_ema_tau", 0.85))
+
+        # ── Action EMA (smooths aggressive RL policy output at 30 Hz) ─────────
+        # tau = 0.60 gives a decent smoothing without excessive phase delay.
+        self._action_ema_tau = float(rospy.get_param("~action_ema_tau", 0.60))
 
         # ── Load ONNX Policy (Isaac Lab rsl_rl export) ──────────────────────────────
         # play.py exports policy.onnx to logs/.../exported/policy.onnx automatically.
@@ -662,19 +716,37 @@ class PugRLNode:
         # Servo IDs: 1-4=hips, 5-8=thighs, 9-12=calves (SDK numbering)
         # Indexed by servo_id (1-12), so we use a dict.
         self._pwm_min = {sid: 1000 for sid in range(1, 13)}
-        self._pwm_max = {sid: 0    for sid in range(1, 13)}
+        self._pwm_max = {sid: 0 for sid in range(1, 13)}
         # Servo read-back cache: actual position reported by hardware
         self._servo_actual_pwm = {sid: None for sid in range(1, 13)}
         # Servo names for console display
         self._servo_names = {
-            1: "FR_hip", 4: "FL_hip", 7: "BR_hip", 10: "BL_hip",
-            2: "FR_thi", 5: "FL_thi", 8: "BR_thi", 11: "BL_thi",
-            3: "FR_cal", 6: "FL_cal", 9: "BR_cal", 12: "BL_cal",
+            1: "FR_hip",
+            4: "FL_hip",
+            7: "BR_hip",
+            10: "BL_hip",
+            2: "FR_thi",
+            5: "FL_thi",
+            8: "BR_thi",
+            11: "BL_thi",
+            3: "FR_cal",
+            6: "FL_cal",
+            9: "BR_cal",
+            12: "BL_cal",
         }
         self._servo_centers = {
-            1: 500, 4: 500, 7: 500, 10: 500,   # hips
-            2: 300, 5: 700, 8: 300, 11: 700,   # thighs
-            3: 500, 6: 500, 9: 500, 12: 500,   # calves
+            1: 500,
+            4: 500,
+            7: 500,
+            10: 500,  # hips
+            2: 300,
+            5: 700,
+            8: 300,
+            11: 700,  # thighs
+            3: 500,
+            6: 500,
+            9: 500,
+            12: 500,  # calves
         }
 
         # ── PWM smoothing filter (EMA on raw PWM output) ─────────────────
@@ -682,10 +754,21 @@ class PugRLNode:
         # from the standing pose rather than jumping from zero.
         # SDK order: [FR_calf, FL_calf, BR_calf, BL_calf, FR_thigh, FL_thigh, BR_thigh, BL_thigh, FR_hip, FL_hip, BR_hip, BL_hip]
         self._pwm_cmd_prev = np.array(
-            [500, 500, 500, 500,   # calves
-             300, 700, 300, 700,   # thighs
-             500, 500, 500, 500],  # hips
-            dtype=np.float64
+            [
+                500,
+                500,
+                500,
+                500,  # calves
+                300,
+                700,
+                300,
+                700,  # thighs
+                500,
+                500,
+                500,
+                500,
+            ],  # hips
+            dtype=np.float64,
         )
         # EMA alpha: 0.65 = blend 65% new + 35% old each step (33ms).
         # Time constant ~25ms — total lag at 1.5Hz gait ~18ms (< 3% cycle).
@@ -740,11 +823,20 @@ class PugRLNode:
 
             # Build cmd_list directly from manual_servo_calibration.py DEFAULT_PWMS
             cmd_list = [
-                [3, 500], [6, 500], [9, 500], [12, 500],  # calves (FR, FL, BR, BL)
-                [2, 300], [5, 700], [8, 300], [11, 700],  # thighs (FR, FL, BR, BL)
-                [1, 500], [4, 500], [7, 500], [10, 500],  # hips (FR, FL, BR, BL)
+                [3, 500],
+                [6, 500],
+                [9, 500],
+                [12, 500],  # calves (FR, FL, BR, BL)
+                [2, 300],
+                [5, 700],
+                [8, 300],
+                [11, 700],  # thighs (FR, FL, BR, BL)
+                [1, 500],
+                [4, 500],
+                [7, 500],
+                [10, 500],  # hips (FR, FL, BR, BL)
             ]
-            
+
             # The EMA seed array needs to match the same SDK order
             pwm_vals = [cmd[1] for cmd in cmd_list]
 
@@ -759,21 +851,25 @@ class PugRLNode:
             # This is the ONLY place we can verify a write actually moved the hardware.
             time.sleep(1.0)
             n_confirmed = 0
-            for sid in range(1, 13):
+            for i, (sid, target_pwm) in enumerate(cmd_list):
                 # The UART bus is highly congested due to the 200Hz IMU stream.
                 # We retry up to 5 times per servo to punch through collisions.
                 for _ in range(5):
                     try:
                         actual = self.board.bus_servo_read_position(sid)
                         if actual is not None and len(actual) > 0:
-                            self._servo_actual_pwm[sid] = int(actual[0])
+                            act_val = int(actual[0])
+                            self._servo_actual_pwm[sid] = act_val
+                            self._encoder_offsets[sid] = act_val - target_pwm
                             n_confirmed += 1
                             break
                     except Exception as e:
-                        rospy.logwarn_throttle(1.0, f"Readback error on servo {sid}: {repr(e)}")
+                        rospy.logwarn_throttle(
+                            1.0, f"Readback error on servo {sid}: {repr(e)}"
+                        )
                         pass
                     time.sleep(0.01)
-            
+
             # Update internal state to match the confirmed hardware position.
             # _joint_pos must equal default_joint_pos so obs[12:24]=_joint_pos-default=0.
             self._joint_pos[:] = NEUTRAL_STAND
@@ -792,7 +888,9 @@ class PugRLNode:
                     f"[pug_rl] ⚠ Stand-up partially verified: only {n_confirmed}/12 servos responded."
                 )
             else:
-                rospy.loginfo(f"[pug_rl] ✅ Stand-up verified — all 12 servos confirmed at neutral.")
+                rospy.loginfo(
+                    f"[pug_rl] ✅ Stand-up verified — all 12 servos confirmed at neutral."
+                )
 
             # ── IMU Bias Calibration ─────────────────────────────────────────
             # Sample the IMU for 0.5s while the robot is stationary in the
@@ -853,8 +951,8 @@ class PugRLNode:
         # Hardware fallback: If the orientation is empty (e.g. from raw IMU topic),
         # estimate roll and pitch directly from the gravity vector.
         if q.w == 0.0 and q.x == 0.0 and q.y == 0.0 and q.z == 0.0:
-            roll = math.atan2(ay, az)
-            pitch = math.atan2(-ax, math.sqrt(ay**2 + az**2))
+            roll = math.atan2(ay, az) - self._imu_roll_bias
+            pitch = math.atan2(-ax, math.sqrt(ay**2 + az**2)) - self._imu_pitch_bias
             yaw = 0.0
             # Reconstruct a valid quaternion so _quat is never all-zeros.
             # This is critical: _build_ve_frame() uses _quat to compute
@@ -870,7 +968,9 @@ class PugRLNode:
             ]
         else:
             self._quat[:] = [q.w, q.x, q.y, q.z]
-            roll, pitch, yaw = quat_to_rpy(q.w, q.x, q.y, q.z)
+            r, p, yaw = quat_to_rpy(q.w, q.x, q.y, q.z)
+            roll = r - self._imu_roll_bias
+            pitch = p - self._imu_pitch_bias
 
         self._rpy[:] = [roll, pitch, yaw]
 
@@ -911,12 +1011,12 @@ class PugRLNode:
                 self._accel_body[:] = [ax, ay, az]
                 self._ang_vel[:] = [gx, gy, gz]
 
-                # Estimate roll/pitch from gravity vector (no magnetometer/filter)
-                roll = math.atan2(ay, az)
-                pitch = math.atan2(-ax, math.sqrt(ay**2 + az**2))
+                # Estimate roll/pitch from gravity vector and subtract calibrated IMU bias
+                roll = math.atan2(ay, az) - self._imu_roll_bias
+                pitch = math.atan2(-ax, math.sqrt(ay**2 + az**2)) - self._imu_pitch_bias
                 yaw = self._rpy[2]  # Keep last yaw (gyro-integrated, not reset)
 
-                # Reconstruct quaternion from RPY for VE gravity vector computation
+                # Reconstruct quaternion from bias-corrected RPY for VE gravity vector computation
                 cr, sr = math.cos(roll / 2), math.sin(roll / 2)
                 cp, sp = math.cos(pitch / 2), math.sin(pitch / 2)
                 cy, sy = math.cos(yaw / 2), math.sin(yaw / 2)
@@ -966,8 +1066,12 @@ class PugRLNode:
             ts = THIGH_SIGN[leg]
             cs = CALF_SIGN[leg]
 
-            curr_hip_amp = HIP_AMP + delta_hip[i]   # delta_hip already scaled by HIP_DELTA_SCALE in run loop
-            curr_thigh_amp = THIGH_AMP + delta_thigh[i]  # delta_thigh already scaled by THIGH_DELTA_SCALE
+            curr_hip_amp = (
+                HIP_AMP + delta_hip[i]
+            )  # delta_hip already scaled by HIP_DELTA_SCALE in run loop
+            curr_thigh_amp = (
+                THIGH_AMP + delta_thigh[i]
+            )  # delta_thigh already scaled by THIGH_DELTA_SCALE
 
             # Base offsets computed dynamically from forward velocity (Robilliard 2007)
             v = abs(self.cmd_vx)
@@ -976,25 +1080,35 @@ class PugRLNode:
             else:
                 dynamic_duty_factor = max(0.60, min(0.75, 0.75 - 0.375 * v))
 
-            calf_offset = CALF_AMP * math.sin(math.pi * (dynamic_duty_factor - 0.5))
+            c_amp = CALF_AMP if leg in ["lf", "rf"] else BACK_CALF_AMP
+            if gait_id == 1 and leg in ["lb", "rb"]:
+                c_amp = 1.98 * HW_CALF_SCALE
+
+            calf_offset = c_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5))
             hip_base = 0.0
 
             # Note: Hardcoded pitch correction removed to match Isaac Lab CPG.
             # The RL policy handles pitch natively via delta_thigh.
 
-            # Roll compensation
+            # Roll compensation (matches visualize_gaits.py & rospug_env.py)
             if leg in ["lf", "lb"]:
-                hip_base += K_ROLL * roll
-            else:
                 hip_base -= K_ROLL * roll
+            else:
+                hip_base += K_ROLL * roll
 
-            ctrl[j_hip]   = hs * (curr_hip_amp * theta[cpg_hip]) + hip_base
-            thigh_offset  = FRONT_THIGH_OFFSET if leg in ("lf", "rf") else 0.0
+            ctrl[j_hip] = hs * (curr_hip_amp * theta[cpg_hip]) + hip_base
+            thigh_offset = FRONT_THIGH_OFFSET if leg in ("lf", "rf") else 0.0
             ctrl[j_thigh] = ts * (curr_thigh_amp * theta[cpg_thigh] + thigh_offset)
-            # Rectified calf: only positive (fold) during swing.
-            # During stance theta<0 so (CALF_AMP*theta - calf_offset)<0 → clamped to 0.
-            # Matches rospug_env.py line 253 exactly.
-            ctrl[j_calf]  = cs * max(0.0, CALF_AMP * theta[cpg_calf] - calf_offset)
+            
+            # Calf: knee flexion with stance hold (sync with visualize_gaits.py)
+            swing_magnitude = max(0.0, c_amp * abs(theta[cpg_calf]) - calf_offset)
+            if swing_magnitude > 0.0 and theta[cpg_calf] > 0.0:
+                # Swing phase: fold up to clear ground
+                ctrl[j_calf] = cs * swing_magnitude
+            else:
+                # Stance phase: actively push down/extend to support body weight
+                stance_cmd = min(calf_offset, CALF_AMP * math.sin(math.pi * (dynamic_duty_factor - 0.5)))
+                ctrl[j_calf] = cs * (-stance_cmd)
 
         return ctrl
 
@@ -1188,27 +1302,27 @@ class PugRLNode:
         RAD_TO_PWM = 1000.0 / 4.1887902047863905  # 240 degrees in rad (thigh/hip only)
 
         # Compute standing-neutral angle per leg from their own LUT (PWM 500)
-        CN = {leg: calf_pwm_to_rad(500.0, leg=leg) for leg in ('FL', 'FR', 'BL', 'BR')}
+        CN = {leg: calf_pwm_to_rad(500.0, leg=leg) for leg in ("FL", "FR", "BL", "BR")}
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
-        pwm[0] = rad_to_calf_pwm(CN['FR'] - ctrl[10], leg='FR')
+        pwm[0] = rad_to_calf_pwm(CN["FR"] - ctrl[10], leg="FR")
         pwm[4] = +(ctrl[6]) * RAD_TO_PWM + 300  # FR_thigh: +(ctrl) -> PWM↑
-        pwm[8] = -(ctrl[2]) * RAD_TO_PWM + 500  # FR_hip: -(ctrl) -> PWM↑
+        pwm[8] = -(ctrl[2]) * RAD_TO_PWM + 500  # FR_hip: -(ctrl) -> PWM↓
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
-        pwm[1] = rad_to_calf_pwm(CN['FL'] - ctrl[8], leg='FL')
-        pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700  # FL_thigh: -(ctrl) -> PWM↑
+        pwm[1] = rad_to_calf_pwm(CN["FL"] - ctrl[8], leg="FL")
+        pwm[5] = +(ctrl[4]) * RAD_TO_PWM + 700  # FL_thigh: +(ctrl) -> PWM↓ -> forward
         pwm[9] = -(ctrl[0]) * RAD_TO_PWM + 500  # FL_hip: -(ctrl) -> PWM↑
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
-        pwm[2] = rad_to_calf_pwm(CN['BR'] - ctrl[11], leg='BR')
+        pwm[2] = rad_to_calf_pwm(CN["BR"] - ctrl[11], leg="BR")
         pwm[6] = +(ctrl[7]) * RAD_TO_PWM + 300  # BR_thigh: +(ctrl) -> PWM↑
-        pwm[10] = +(ctrl[3]) * RAD_TO_PWM + 500 # BR_hip: +(ctrl) -> PWM↑
+        pwm[10] = +(ctrl[3]) * RAD_TO_PWM + 500  # BR_hip: +(ctrl) -> PWM↑
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
-        pwm[3] = rad_to_calf_pwm(CN['BL'] - ctrl[9], leg='BL')
-        pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700  # BL_thigh: -(ctrl) -> PWM↑
-        pwm[11] = -(ctrl[1]) * RAD_TO_PWM + 500 # BL_hip: -(ctrl) -> PWM↑
+        pwm[3] = rad_to_calf_pwm(CN["BL"] - ctrl[9], leg="BL")
+        pwm[7] = +(ctrl[5]) * RAD_TO_PWM + 700  # BL_thigh: +(ctrl) -> PWM↓ -> forward
+        pwm[11] = +(ctrl[1]) * RAD_TO_PWM + 500  # BL_hip: +(ctrl) -> PWM↓
 
         # ── Per-servo hard limits from physical calibration (ROSPug 12-Servo Calibrator) ──
         # Source: physical end-stop sweep on real hardware, 2023-03-02.
@@ -1217,37 +1331,36 @@ class PugRLNode:
         # prevent jamming the servo gears against the mechanical hard stop.
         _BUF = 30  # PWM safety buffer
         PWM_LO = [
-            310 + _BUF,   # FR_calf  (ID3):  physical lo=310
-            340 + _BUF,   # FL_calf  (ID6):  physical lo=340
-            315 + _BUF,   # BR_calf  (ID9):  physical lo=315
-            325 + _BUF,   # BL_calf  (ID12): physical lo=325
-            100 + _BUF,   # FR_thigh (ID2):  physical lo=100
-            230 + _BUF,   # FL_thigh (ID5):  physical lo=230
-              0 + _BUF,   # BR_thigh (ID8):  physical lo=0
-            210 + _BUF,   # BL_thigh (ID11): physical lo=210
-            410 + _BUF,   # FR_hip   (ID1):  physical lo=410
-            295 + _BUF,   # FL_hip   (ID4):  physical lo=295
-            300 + _BUF,   # BR_hip   (ID7):  physical lo=300
-            435 + _BUF,   # BL_hip   (ID10): physical lo=435
+            310 + _BUF,  # FR_calf  (ID3):  physical lo=310
+            340 + _BUF,  # FL_calf  (ID6):  physical lo=340
+            315 + _BUF,  # BR_calf  (ID9):  physical lo=315
+            325 + _BUF,  # BL_calf  (ID12): physical lo=325
+            100 + _BUF,  # FR_thigh (ID2):  physical lo=100
+            230 + _BUF,  # FL_thigh (ID5):  physical lo=230
+            0 + _BUF,  # BR_thigh (ID8):  physical lo=0
+            210 + _BUF,  # BL_thigh (ID11): physical lo=210
+            410 + _BUF,  # FR_hip   (ID1):  physical lo=410
+            295 + _BUF,  # FL_hip   (ID4):  physical lo=295
+            300 + _BUF,  # BR_hip   (ID7):  physical lo=300
+            435 + _BUF,  # BL_hip   (ID10): physical lo=435
         ]
         PWM_HI = [
-            720 - _BUF,   # FR_calf  (ID3):  physical hi=720
-            690 - _BUF,   # FL_calf  (ID6):  physical hi=690
-            680 - _BUF,   # BR_calf  (ID9):  physical hi=680
-            650 - _BUF,   # BL_calf  (ID12): physical hi=650
-            800 - _BUF,   # FR_thigh (ID2):  physical hi=800
-            885 - _BUF,   # FL_thigh (ID5):  physical hi=885
-            790 - _BUF,   # BR_thigh (ID8):  physical hi=790
-            800 - _BUF,   # BL_thigh (ID11): physical hi=800
-            685 - _BUF,   # FR_hip   (ID1):  physical hi=685
-            580 - _BUF,   # FL_hip   (ID4):  physical hi=580
-            580 - _BUF,   # BR_hip   (ID7):  physical hi=580
-            685 - _BUF,   # BL_hip   (ID10): physical hi=685
+            720 - _BUF,  # FR_calf  (ID3):  physical hi=720
+            690 - _BUF,  # FL_calf  (ID6):  physical hi=690
+            680 - _BUF,  # BR_calf  (ID9):  physical hi=680
+            650 - _BUF,  # BL_calf  (ID12): physical hi=650
+            800 - _BUF,  # FR_thigh (ID2):  physical hi=800
+            885 - _BUF,  # FL_thigh (ID5):  physical hi=885
+            790 - _BUF,  # BR_thigh (ID8):  physical hi=790
+            800 - _BUF,  # BL_thigh (ID11): physical hi=800
+            685 - _BUF,  # FR_hip   (ID1):  physical hi=685
+            580 - _BUF,  # FL_hip   (ID4):  physical hi=580
+            580 - _BUF,  # BR_hip   (ID7):  physical hi=580
+            685 - _BUF,  # BL_hip   (ID10): physical hi=685
         ]
 
         clipped_pwm = [
-            float(max(lo, min(hi, p)))
-            for lo, hi, p in zip(PWM_LO, PWM_HI, pwm)
+            float(max(lo, min(hi, p))) for lo, hi, p in zip(PWM_LO, PWM_HI, pwm)
         ]
 
         return clipped_pwm
@@ -1303,16 +1416,23 @@ class PugRLNode:
                 7,
                 10,
             ]  # hip:   FR=1, FL=4, BR=7,  BL=10
-            cmd_list_raw = [[sid, int(pwm)] for sid, pwm in zip(SERVO_ID_ORDER, pwm_vals)]
+            cmd_list_raw = [
+                [sid, int(pwm)] for sid, pwm in zip(SERVO_ID_ORDER, pwm_vals)
+            ]
 
             # ── PWM EMA Smoothing ─────────────────────────────────────────────
             # Blend new PWM with previous frame to eliminate policy-level jitter.
             # This is the most effective smoothing because it works in the actual
             # output space (PWM counts) that the servo motor sees.
             pwm_arr = np.array([p for _, p in cmd_list_raw], dtype=np.float64)
-            pwm_arr = self._pwm_smooth_alpha * pwm_arr + (1.0 - self._pwm_smooth_alpha) * self._pwm_cmd_prev
+            pwm_arr = (
+                self._pwm_smooth_alpha * pwm_arr
+                + (1.0 - self._pwm_smooth_alpha) * self._pwm_cmd_prev
+            )
             self._pwm_cmd_prev = pwm_arr.copy()
-            cmd_list = [[sid, int(round(pwm))] for sid, pwm in zip(SERVO_ID_ORDER, pwm_arr)]
+            cmd_list = [
+                [sid, int(round(pwm))] for sid, pwm in zip(SERVO_ID_ORDER, pwm_arr)
+            ]
 
             try:
                 # 1.1x trajectory: only 3ms extra over loop period — EMA already provides
@@ -1338,8 +1458,8 @@ class PugRLNode:
 
         pug_node.py is NOT running — commands SetJointAngle directly.
         """
-        roll_deg = math.degrees(self._rpy[0] - self._imu_roll_bias)
-        pitch_deg = math.degrees(self._rpy[1] - self._imu_pitch_bias)
+        roll_deg = math.degrees(self._rpy[0])
+        pitch_deg = math.degrees(self._rpy[1])
         now = time.time()
 
         # ── IMU staleness check ────────────────────────────────────────────────
@@ -1370,11 +1490,25 @@ class PugRLNode:
                 # Compute which pwm_log key maps to this sid
                 # We need the current commanded PWM — use the cached prev EMA value
                 # (index into SERVO_ID_ORDER: [3,6,9,12,2,5,8,11,1,4,7,10])
-                sid_to_idx = {3:0,6:1,9:2,12:3,2:4,5:5,8:6,11:7,1:8,4:9,7:10,10:11}
+                sid_to_idx = {
+                    3: 0,
+                    6: 1,
+                    9: 2,
+                    12: 3,
+                    2: 4,
+                    5: 5,
+                    8: 6,
+                    11: 7,
+                    1: 8,
+                    4: 9,
+                    7: 10,
+                    10: 11,
+                }
                 idx = sid_to_idx.get(sid)
                 if idx is not None:
                     cmd_pwm = int(self._pwm_cmd_prev[idx])
-                    delta = abs(cmd_pwm - actual)
+                    base_offset = self._encoder_offsets.get(sid, 0)
+                    delta = abs((actual - base_offset) - cmd_pwm)
                     if delta > self._PWM_DESYNC_THRESH:
                         self._servo_desync_count[sid] += 1
                     else:
@@ -1382,7 +1516,7 @@ class PugRLNode:
                     if self._servo_desync_count[sid] >= 2:
                         rospy.logwarn(
                             f"[pug_rl] ⚠ Servo {sid} DESYNC: cmd={cmd_pwm} actual={actual} "
-                            f"delta={delta} (>{self._PWM_DESYNC_THRESH} for 2+ polls)"
+                            f"offset={base_offset} delta={delta} (>{self._PWM_DESYNC_THRESH} for 2+ polls)"
                         )
                         servo_desync_triggered = True
 
@@ -1422,12 +1556,21 @@ class PugRLNode:
             if not self.sim:
                 # Use exactly the same perfect neutral pose as initialization
                 _NS = np.zeros(12, dtype=np.float32)
-                
+
                 # Command hardware neutral manually to bypass _action_to_pwm math
                 cmd_list = [
-                    [3, 500], [6, 500], [9, 500], [12, 500],
-                    [2, 300], [5, 700], [8, 300], [11, 700],
-                    [1, 500], [4, 500], [7, 500], [10, 500],
+                    [3, 500],
+                    [6, 500],
+                    [9, 500],
+                    [12, 500],
+                    [2, 300],
+                    [5, 700],
+                    [8, 300],
+                    [11, 700],
+                    [1, 500],
+                    [4, 500],
+                    [7, 500],
+                    [10, 500],
                 ]
                 try:
                     self.board.bus_servo_set_position(self._dt * 1.1, cmd_list)
@@ -1528,7 +1671,7 @@ class PugRLNode:
                                 "y": round(self._ang_vel[1], 4),
                                 "z": round(self._ang_vel[2], 4),
                             },
-                            "recovery_mode": True
+                            "recovery_mode": True,
                         }
                         self._log_file.write(json.dumps(rec_log) + "\n")
                         self._log_file.flush()
@@ -1580,14 +1723,16 @@ class PugRLNode:
             # BUG HISTORY: Was interleaved [sin_LF, cos_LF, sin_LB, cos_LB, ...] and used
             # raw y/x instead of atan2-normalized. This scrambled obs[45:53], giving the
             # policy completely wrong phase information → backward locomotion in v14-v18.
-            thigh_indices = [IDX[leg][1] for leg in LEG_ORDER]  # [1, 4, 7, 10] for [lf,lb,rf,rb]
+            thigh_indices = [
+                IDX[leg][1] for leg in LEG_ORDER
+            ]  # [1, 4, 7, 10] for [lf,lb,rf,rb]
             cpg_phases = np.zeros(8)
             for k, ti in enumerate(thigh_indices):
                 phase_y = theta_trot[ti]
                 phase_x = self._cpg_trot.x[ti]
                 angle = math.atan2(phase_y, phase_x)
-                cpg_phases[k]     = math.sin(angle)   # sin block: obs[45:49]
-                cpg_phases[k + 4] = math.cos(angle)   # cos block: obs[49:53]
+                cpg_phases[k] = math.sin(angle)  # sin block: obs[45:49]
+                cpg_phases[k + 4] = math.cos(angle)  # cos block: obs[49:53]
 
             obs = self._build_obs(cpg_phases)
 
@@ -1608,7 +1753,13 @@ class PugRLNode:
                 {self._input_name: obs_norm[None].astype(np.float32)},
             )[0][0]
             inference_ms = (time.time() - t_inf_start) * 1000.0
-            action = np.clip(action, -1.0, 1.0)
+            raw_action = np.clip(action, -1.0, 1.0)
+
+            # Apply Action EMA smoothing to prevent aggressive servo jitter
+            action = (
+                self._action_ema_tau * self._prev_action
+                + (1.0 - self._action_ema_tau) * raw_action
+            )
 
             # Apply policy deltas on top of CPG
             delta_thigh_new = action[:4] * THIGH_DELTA_SCALE
@@ -1633,8 +1784,8 @@ class PugRLNode:
             )
             ctrl_policy = alpha_new * ctrl_trot_p + (1.0 - alpha_new) * ctrl_walk_p
 
-            # REMOVED double-dipping of default_joint_pos. 
-            # cpg.py already applies FRONT_THIGH_OFFSET (0.15 rad). Adding default_joint_pos (-0.15) 
+            # REMOVED double-dipping of default_joint_pos.
+            # cpg.py already applies FRONT_THIGH_OFFSET (0.15 rad). Adding default_joint_pos (-0.15)
             # resulted in a 30-degree offset, pinning the physical front legs against the chassis.
             self._publish_joints(ctrl_policy)
             self._prev_action = action.copy()
@@ -1667,7 +1818,10 @@ class PugRLNode:
                     if actual is not None and len(actual) > 0:
                         self._servo_actual_pwm[poll_sid] = int(actual[0])
                 except Exception as e:
-                    rospy.logwarn_throttle(1.0, f"Round-robin readback error on servo {poll_sid}: {repr(e)}")
+                    rospy.logwarn_throttle(
+                        1.0,
+                        f"Round-robin readback error on servo {poll_sid}: {repr(e)}",
+                    )
                     pass  # non-critical, skip silently
             else:
                 pwm_log = {}
@@ -1721,16 +1875,34 @@ class PugRLNode:
                 },
                 "pwm_cmd": pwm_log,
                 "pwm_actual": {
-                    str(sid): v for sid, v in self._servo_actual_pwm.items() if v is not None
+                    str(sid): v
+                    for sid, v in self._servo_actual_pwm.items()
+                    if v is not None
                 },
-                "pwm_delta": {
-                    str(sid): int(pwm_log.get(str(sid), 0)) - (self._servo_actual_pwm.get(sid) or int(pwm_log.get(str(sid), 0)))
-                    for sid in SERVO_ID_LOG
-                } if not self.sim else {},
-                "pwm_range": {
-                    str(sid): {"min": self._pwm_min[sid], "max": self._pwm_max[sid], "span": self._pwm_max[sid] - self._pwm_min[sid]}
-                    for sid in range(1, 13)
-                } if not self.sim else {},
+                "pwm_delta": (
+                    {
+                        str(sid): int(pwm_log.get(str(sid), 0))
+                        - (
+                            self._servo_actual_pwm.get(sid)
+                            or int(pwm_log.get(str(sid), 0))
+                        )
+                        for sid in SERVO_ID_LOG
+                    }
+                    if not self.sim
+                    else {}
+                ),
+                "pwm_range": (
+                    {
+                        str(sid): {
+                            "min": self._pwm_min[sid],
+                            "max": self._pwm_max[sid],
+                            "span": self._pwm_max[sid] - self._pwm_min[sid],
+                        }
+                        for sid in range(1, 13)
+                    }
+                    if not self.sim
+                    else {}
+                ),
                 "action": {
                     "raw": [round(float(v), 4) for v in action],
                     "delta_thigh": [round(float(v), 4) for v in action[:4]],
@@ -1744,10 +1916,12 @@ class PugRLNode:
                     "freq_hz": round(float(omega_blend) / (2 * math.pi), 3),
                     "theta_per_leg": {
                         leg: {
-                            "hip":   round(float(theta_trot[IDX[leg][0]]), 4),
+                            "hip": round(float(theta_trot[IDX[leg][0]]), 4),
                             "thigh": round(float(theta_trot[IDX[leg][1]]), 4),
-                            "calf":  round(float(theta_trot[IDX[leg][2]]), 4),
-                            "stance": bool(theta_trot[IDX[leg][2]] > 0.0),  # calf > 0 → stance
+                            "calf": round(float(theta_trot[IDX[leg][2]]), 4),
+                            "stance": bool(
+                                theta_trot[IDX[leg][2]] > 0.0
+                            ),  # calf > 0 → stance
                         }
                         for leg in LEG_ORDER
                     },
@@ -1772,14 +1946,13 @@ class PugRLNode:
             # Rich periodic console dump every 3 seconds (90 steps @ 30 Hz)
             if step % 90 == 0:
                 vx = self._lin_vel[0]
-                roll_d  = math.degrees(self._rpy[0])
+                roll_d = math.degrees(self._rpy[0])
                 pitch_d = math.degrees(self._rpy[1])
-                yaw_d   = math.degrees(self._rpy[2])
+                yaw_d = math.degrees(self._rpy[2])
                 gyro_mag = math.sqrt(sum(v**2 for v in self._ang_vel))
                 gait_name = "TROT" if alpha_new > 0.5 else "WALK"
                 leg_states = "".join(
-                    "S" if theta_trot[IDX[leg][2]] > 0.0 else "W"
-                    for leg in LEG_ORDER
+                    "S" if theta_trot[IDX[leg][2]] > 0.0 else "W" for leg in LEG_ORDER
                 )  # S=stance W=swing for [lf,lb,rf,rb]
 
                 sep = "=" * 72
@@ -1813,14 +1986,16 @@ class PugRLNode:
                 )
                 if not self.sim:
                     # Per-servo table: ID | Name | Cmd PWM | Actual PWM | Delta | Range
-                    rospy.loginfo("[pug_rl] SERVO  ID  Name     Cmd   Act   Δ     Min  Max  Span")
-                    for sid in [1,4,7,10, 2,5,8,11, 3,6,9,12]:
-                        cmd_p  = int(pwm_log.get(str(sid), -1))
-                        act_p  = self._servo_actual_pwm.get(sid)
-                        act_s  = f"{act_p:4d}" if act_p is not None else "  - "
-                        delta  = f"{cmd_p - act_p:+4d}" if act_p is not None else "   -"
+                    rospy.loginfo(
+                        "[pug_rl] SERVO  ID  Name     Cmd   Act   Δ     Min  Max  Span"
+                    )
+                    for sid in [1, 4, 7, 10, 2, 5, 8, 11, 3, 6, 9, 12]:
+                        cmd_p = int(pwm_log.get(str(sid), -1))
+                        act_p = self._servo_actual_pwm.get(sid)
+                        act_s = f"{act_p:4d}" if act_p is not None else "  - "
+                        delta = f"{cmd_p - act_p:+4d}" if act_p is not None else "   -"
                         center = self._servo_centers.get(sid, 500)
-                        cmd_deg= (cmd_p - center) / (1000.0/240.0)
+                        cmd_deg = (cmd_p - center) / (1000.0 / 240.0)
                         rospy.loginfo(
                             f"[pug_rl]       {sid:2d}  {self._servo_names[sid]}  "
                             f"{cmd_p:4d}  {act_s}  {delta}  "
@@ -1876,3 +2051,5 @@ if __name__ == "__main__":
             node._log_file.flush()
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
+
+# EOF - Fixed HW_THIGH_SCALE, K_ROLL, and _action_to_pwm kinematics from README.md ground truth.
