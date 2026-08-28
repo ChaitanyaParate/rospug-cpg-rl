@@ -173,7 +173,7 @@ from visualize_gaits import (
 # These are re-applied after the HW_* constants are defined (line ~197).
 # (Overridden at module level after HW_THIGH_SCALE / HW_CALF_SCALE are set.)
 
-K_PITCH = 1.8  # Increased from 1.5 to actively push the front calves down when the nose dives
+K_PITCH = 1.5  # calf-offset gain for pitch correction (from pug_env.py)
 
 # ── ONNX Runtime (replaces SB3 for Isaac Lab policy deployment) ───────────────
 import onnxruntime as ort
@@ -187,31 +187,33 @@ SUBSTEPS = int(DT_CTRL / DT_PHYS)  # 33 physics steps per policy step
 # ── Action decode scales (must match rospug_env.py _pre_physics_step) ─────────
 THIGH_DELTA_SCALE = 0.25
 HIP_DELTA_SCALE = 0.35  # matches Isaac Lab HIP_DELTA_SCALE constant
-K_ROLL = 0.0  # Disabled until IMU bias calibration is confirmed correct.
-              # With an uncorrected -33° bias the roll compensation was saturating
-              # all 4 hips on every step. Re-enable at 0.3 once bias is verified.
+K_ROLL = 0.8  # matches Isaac Lab _cpg_to_joints (positive convention)
 
 # ── Hardware Tuning Offsets (Radians) ─────────────────────────────────────────
 # Positive = swing leg FORWARD, Negative = swing leg BACKWARD
-HW_THIGH_OFFSET_FRONT = 0.15  # Shift front legs forward to catch the nose
-HW_THIGH_OFFSET_BACK = 0.10   # Shift back legs forward slightly to maintain wheelbase
+HW_THIGH_OFFSET_FRONT = 0.00  # zero offset confirmed best on hardware
+HW_THIGH_OFFSET_BACK = 0.00  # Shift back thighs
 HW_CALF_OFFSET_FRONT = 0.00
 HW_CALF_OFFSET_BACK = 0.00
 
 # ── Hardware CPG Amplitude Scaling ────────────────────────────────────────────
-# Real servos cannot track the full simulation CPG amplitude (THIGH_AMP=0.28,
-# CALF_AMP=0.90). At 30Hz control with 40ms lag the joints overshoot badly.
-# NOTE: Base THIGH_AMP imported from visualize_gaits.py = 0.28 rad (NOT 0.125!)
-# 0.28 * 2.8 = 0.784 rad → 187 PWM swing → CLIPS both front thighs every stride.
-# Correct scale: target ~60 PWM swing (0.25 rad) → scale = 0.25/0.28 = 0.90
-HW_THIGH_SCALE = 0.90  # 0.28 * 0.90 = 0.252 rad ≈ 60 PWM swing (safe, ~25% of range)
-HW_CALF_SCALE = 0.90   # Reduced from 1.0 to soften steps and prevent lateral vaulting
+# Real servos cannot track the full simulation CPG amplitude (THIGH_AMP=0.25,
+# CALF_AMP=0.90). At 30Hz control with 40ms lag the joints overshoot badly,
+# causing violent ±50° pitch oscillations. Scale down to safe range.
+HW_THIGH_SCALE = 2.8  # BASE THIGH_AMP (from visualize_gaits.py) = 0.125 rad.
+                      # 0.125 * 2.8 = 0.350 rad max swing (~20°).
+                      # FRONT_THIGH_OFFSET=0.28 (from visualize_gaits.py) matches Isaac Lab's effective
+                      # target (sim applies ctrl + default_joint_pos where default_lf=-0.15).
+                      # Net sim offset = 0.15+0.15=0.30; hardware uses 0.28 (5 PWM safety buffer).
+
+                      # Physical limit: FL_thi allows +44° forward, so 20° uses 45% of range (safe).
+HW_CALF_SCALE = 1.0  # 1.0 = full amplitude, cubic polynomials handle the non-linear math
 
 # Apply hardware amplitude overrides — must be AFTER HW_*_SCALE definitions
 # (overrides the values imported from visualize_gaits.py above)
-# BASE values (visualize_gaits.py): THIGH_AMP=0.28, CALF_AMP=0.90
-THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.28 * 0.90 = 0.252 rad ≈ 60 PWM swing
-CALF_AMP  = CALF_AMP  * HW_CALF_SCALE   # 0.90 * 0.90 = 0.81 rad
+# BASE values (visualize_gaits.py): THIGH_AMP=0.125, CALF_AMP=0.90
+THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.125 * 2.8 = 0.35 rad
+CALF_AMP  = CALF_AMP  * HW_CALF_SCALE   # 0.90  * 1.0 = 0.90 rad
 
 # Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
 # τ=1s (reduced from 2s) flushes gravity-leak drift faster during tilt events
@@ -358,7 +360,6 @@ class PugRLNode:
         ctrl_hz = int(rospy.get_param("~ctrl_hz", CTRL_HZ))
         self.recurrent = rospy.get_param("~recurrent", False)
         self.sim = rospy.get_param("~sim", False)
-        self.open_loop = rospy.get_param("~open_loop", False)
         self.offsets_path = rospy.get_param("~offsets_path", "")
         self._neutral_offsets = np.zeros(12, dtype=np.float32)
         log_dir = rospy.get_param("~log_dir", os.path.expanduser("~/pug_rl_logs"))
@@ -560,20 +561,14 @@ class PugRLNode:
         ]
 
         if not self.sim:
-            # ── Hardware Neutral Offsets ───────────────────────────────────────────
-            # Manual servo calibration (manual_servo_calibration.py) confirmed that
-            # the robot stands FLAT at the hardcoded PWM neutrals:
-            #   thighs: FR/BR=300, FL/BL=700  |  hips/calves: all=500
-            # The persistent -33° roll seen in logs is a pure IMU SENSOR MOUNTING
-            # OFFSET, not a physical lean. It is correctly captured and zeroed out
-            # by the IMU bias calibration step in __init__ (sampled after standup).
-            # The actuator_dataset.json neutral_offsets encode servo horn assembly
-            # misalignment in joint-angle space and must NOT be applied here —
-            # _action_to_pwm already embeds the correct physical PWM baselines.
+            # ── Hardware Calibration Bugfix ──
+            # We now completely ignore the `actuator_dataset.json` neutral offsets.
+            # The exact physical 12-servo calibration values (300/700 for thighs, 500 for rest)
+            # are mathematically baked directly into `_action_to_pwm`.
+            # Adding offsets here would artificially break the perfect manual calibration.
             self._neutral_offsets = np.zeros(12, dtype=np.float32)
             rospy.loginfo(
-                "[pug_rl] neutral_offsets = zeros "
-                "(manual calibration confirmed PWM neutrals are mechanically correct)."
+                "[pug_rl] Using mathematically perfect manual hardware baselines (JSON offsets ignored)."
             )
 
         # ── Hardware SDK Board (direct servo control) ─────────────────────────
@@ -735,39 +730,24 @@ class PugRLNode:
             # [lf_joint, lf_thigh, lf_calf, lb_joint, lb_thigh, lb_calf,
             #  rf_joint, rf_thigh, rf_calf, rb_joint, rb_thigh, rb_calf]
             # NEUTRAL_STAND values are in ctrl (MuJoCo) space.
-            #
-            # NEUTRAL_STAND must exactly match Isaac Lab default_joint_pos.
-            # Observation is computed as: obs[12:24] = _joint_pos - default_joint_pos
-            # So after standup, _joint_pos = default_joint_pos → obs[12:24] = 0.
-            # Using np.zeros() here would give obs[12:24] = -default_joint_pos,
-            # causing the policy to see +0.15 rad error on thighs at step 1 and thrash.
-            NEUTRAL_STAND = self._default_joint_pos.copy()
+            # We command a perfect flat stance (ctrl = 0.0) and bypass _action_to_pwm
+            # to guarantee the exact DEFAULT_PWMS from manual_servo_calibration.py.
+            NEUTRAL_STAND = np.zeros(12, dtype=np.float32)
 
             rospy.loginfo(
                 "[pug_rl] Hardware mode — smoothly transitioning to neutral stand over 1.0s ..."
             )
 
-            # Send a single 1000ms duration command to the STM32 board.
-            # This allows the physical servos to smoothly interpolate from their
-            # resting power-on state to the stand pose over 1 full second,
-            # avoiding a massive current spike and hard swing.
-            hw_ctrl = NEUTRAL_STAND + self._neutral_offsets
-            pwm_vals = self._action_to_pwm(hw_ctrl)
-            SERVO_ID_ORDER = [
-                3,
-                6,
-                9,
-                12,  # calf
-                2,
-                5,
-                8,
-                11,  # thigh
-                1,
-                4,
-                7,
-                10,
-            ]  # hip
-            cmd_list = [[sid, int(pwm)] for sid, pwm in zip(SERVO_ID_ORDER, pwm_vals)]
+            # Build cmd_list directly from manual_servo_calibration.py DEFAULT_PWMS
+            cmd_list = [
+                [3, 500], [6, 500], [9, 500], [12, 500],  # calves (FR, FL, BR, BL)
+                [2, 300], [5, 700], [8, 300], [11, 700],  # thighs (FR, FL, BR, BL)
+                [1, 500], [4, 500], [7, 500], [10, 500],  # hips (FR, FL, BR, BL)
+            ]
+            
+            # The EMA seed array needs to match the same SDK order
+            pwm_vals = [cmd[1] for cmd in cmd_list]
+
             try:
                 self.board.bus_servo_set_position(1.0, cmd_list)
             except Exception as e:
@@ -793,12 +773,14 @@ class PugRLNode:
                         rospy.logwarn_throttle(1.0, f"Readback error on servo {sid}: {repr(e)}")
                         pass
                     time.sleep(0.01)
+            
+            # Update internal state to match the confirmed hardware position.
+            # _joint_pos must equal default_joint_pos so obs[12:24]=_joint_pos-default=0.
+            self._joint_pos[:] = NEUTRAL_STAND
+            # Seed EMA from the actual standup PWMs to eliminate step-1 EMA artifact.
+            self._pwm_cmd_prev = np.array(pwm_vals, dtype=np.float64)
+
             if n_confirmed == 0:
-                # bus_servo_get_position never returns on this half-duplex UART
-                # bus (confirmed: pwm_actual={} across all 643 steps in v13 log).
-                # Readback is structurally broken. Log a warning and continue —
-                # the stand-up write itself is fire-and-forget and has been
-                # confirmed to work reliably by physical observation.
                 rospy.logwarn(
                     "[pug_rl] ⚠ Stand-up write could not be verified via readback "
                     "(0/12 servos responded). This is expected on this hardware — "
@@ -812,31 +794,15 @@ class PugRLNode:
             else:
                 rospy.loginfo(f"[pug_rl] ✅ Stand-up verified — all 12 servos confirmed at neutral.")
 
-            # Update internal state to match the confirmed hardware position.
-            # _joint_pos must equal default_joint_pos so obs[12:24]=_joint_pos-default=0.
-            self._joint_pos[:] = NEUTRAL_STAND
-            # Seed EMA from the actual standup PWMs to eliminate step-1 EMA artifact.
-            self._pwm_cmd_prev = np.array(pwm_vals, dtype=np.float64)
-
             # ── IMU Bias Calibration ─────────────────────────────────────────
-            # Sample the IMU for 1.0s while the robot is stationary in the
+            # Sample the IMU for 0.5s while the robot is stationary in the
             # neutral stand to measure the physical mounting angle of the sensor.
             # This offset is then subtracted from every future RPY reading so
             # the recovery gate uses the TRUE body tilt, not the sensor offset.
-            rospy.loginfo("[pug_rl] Waiting for IMU to settle (1.0s extra)...")
-            time.sleep(1.0)  # Extra settle time so servos fully reach target and IMU stops ringing
-
-            # Ensure IMU is actually publishing before we sample
-            t_wait = time.time()
-            while self._imu_stamp == 0.0 and time.time() - t_wait < 3.0:
-                time.sleep(0.05)
-            if self._imu_stamp == 0.0:
-                rospy.logwarn("[pug_rl] ⚠ IMU has not published after 3s — bias will be 0.0")
-
-            rospy.loginfo("[pug_rl] Calibrating IMU bias (1.0s) — keep robot still...")
+            rospy.loginfo("[pug_rl] Calibrating IMU bias (0.5s) — keep robot still...")
             pitch_samples, roll_samples = [], []
             t_cal = time.time()
-            while time.time() - t_cal < 1.0:
+            while time.time() - t_cal < 0.5:
                 pitch_samples.append(self._rpy[1])
                 roll_samples.append(self._rpy[0])
                 time.sleep(0.005)  # 200Hz sample rate
@@ -1007,12 +973,14 @@ class PugRLNode:
             v = abs(self.cmd_vx)
             if gait_id == 1:
                 dynamic_duty_factor = max(0.40, min(0.50, 0.50 - 0.25 * v))
-                back_calf_amp_mult = 2.20
             else:
                 dynamic_duty_factor = max(0.60, min(0.75, 0.75 - 0.375 * v))
-                back_calf_amp_mult = 1.60
 
+            calf_offset = CALF_AMP * math.sin(math.pi * (dynamic_duty_factor - 0.5))
             hip_base = 0.0
+
+            # Note: Hardcoded pitch correction removed to match Isaac Lab CPG.
+            # The RL policy handles pitch natively via delta_thigh.
 
             # Roll compensation
             if leg in ["lf", "lb"]:
@@ -1023,14 +991,10 @@ class PugRLNode:
             ctrl[j_hip]   = hs * (curr_hip_amp * theta[cpg_hip]) + hip_base
             thigh_offset  = FRONT_THIGH_OFFSET if leg in ("lf", "rf") else 0.0
             ctrl[j_thigh] = ts * (curr_thigh_amp * theta[cpg_thigh] + thigh_offset)
-            
-            c_amp = CALF_AMP if leg in ("lf", "rf") else CALF_AMP * back_calf_amp_mult
-            calf_offset = c_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5))
-
             # Rectified calf: only positive (fold) during swing.
-            # During stance theta<0 so (c_amp*theta - calf_offset)<0 → clamped to -calf_offset.
-            # This holds the leg in a slightly bent position during stance, improving biomechanical stability.
-            ctrl[j_calf]  = cs * max(-calf_offset, c_amp * theta[cpg_calf] - calf_offset)
+            # During stance theta<0 so (CALF_AMP*theta - calf_offset)<0 → clamped to 0.
+            # Matches rospug_env.py line 253 exactly.
+            ctrl[j_calf]  = cs * max(0.0, CALF_AMP * theta[cpg_calf] - calf_offset)
 
         return ctrl
 
@@ -1228,43 +1192,23 @@ class PugRLNode:
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
         pwm[0] = rad_to_calf_pwm(CN['FR'] - ctrl[10], leg='FR')
-        # FR calf: -ctrl shifts angle down (folded), +ctrl shifts up (extended)
-        pwm[4] = (
-            +(ctrl[6]) * RAD_TO_PWM + 300
-        )  # FR thigh: +ctrl(fwd) -> +(+) -> PWM↑ -> BACKWARD (robot forward)
-        pwm[8] = (
-            -(ctrl[2]) * RAD_TO_PWM + 500
-        )  # FR hip: +ctrl (out/Right) -> PWM↓ -> Right (Correct)
+        pwm[4] = +(ctrl[6]) * RAD_TO_PWM + 300  # FR_thigh: +(ctrl) -> PWM↑
+        pwm[8] = -(ctrl[2]) * RAD_TO_PWM + 500  # FR_hip: -(ctrl) -> PWM↑
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
         pwm[1] = rad_to_calf_pwm(CN['FL'] - ctrl[8], leg='FL')
-        # FL calf: same sign convention as FR (both front-mount)
-        pwm[5] = (
-            +(ctrl[4]) * RAD_TO_PWM + 700
-        )  # FL thigh: -ctrl(fwd) -> +(-) -> PWM↓ -> BACKWARD (robot forward)
-        pwm[9] = (
-            +(ctrl[0]) * RAD_TO_PWM + 500
-        )  # FL hip: +ctrl → PWM↑ → LEFT (Correct)
+        pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700  # FL_thigh: -(ctrl) -> PWM↑
+        pwm[9] = -(ctrl[0]) * RAD_TO_PWM + 500  # FL_hip: -(ctrl) -> PWM↑
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
         pwm[2] = rad_to_calf_pwm(CN['BR'] - ctrl[11], leg='BR')
-        # BR calf: back-mount inverted; rad_to_calf_pwm mirrors around neutral automatically
-        pwm[6] = (
-            +(ctrl[7]) * RAD_TO_PWM + 300
-        )  # BR thigh: back servos mounted identical to front -> +(ctrl) -> BACKWARD
-        pwm[10] = (
-            +(ctrl[3]) * RAD_TO_PWM + 500
-        )  # BR hip: +ctrl -> PWM swing (Correct)
+        pwm[6] = +(ctrl[7]) * RAD_TO_PWM + 300  # BR_thigh: +(ctrl) -> PWM↑
+        pwm[10] = +(ctrl[3]) * RAD_TO_PWM + 500 # BR_hip: +(ctrl) -> PWM↑
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
         pwm[3] = rad_to_calf_pwm(CN['BL'] - ctrl[9], leg='BL')
-        # BL calf: back-mount inverted; rad_to_calf_pwm mirrors around neutral automatically
-        pwm[7] = (
-            +(ctrl[5]) * RAD_TO_PWM + 700
-        )  # BL thigh: back servos mounted identical to front -> +(ctrl) -> BACKWARD
-        pwm[11] = (
-            -(ctrl[1]) * RAD_TO_PWM + 500
-        )  # BL hip: -ctrl → PWM↓ → LEFT (Correct)
+        pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700  # BL_thigh: -(ctrl) -> PWM↑
+        pwm[11] = -(ctrl[1]) * RAD_TO_PWM + 500 # BL_hip: -(ctrl) -> PWM↑
 
         # ── Per-servo hard limits from physical calibration (ROSPug 12-Servo Calibrator) ──
         # Source: physical end-stop sweep on real hardware, 2023-03-02.
@@ -1368,7 +1312,7 @@ class PugRLNode:
             pwm_arr = np.array([p for _, p in cmd_list_raw], dtype=np.float64)
             pwm_arr = self._pwm_smooth_alpha * pwm_arr + (1.0 - self._pwm_smooth_alpha) * self._pwm_cmd_prev
             self._pwm_cmd_prev = pwm_arr.copy()
-            cmd_list = [[sid, int(np.round(pwm))] for sid, pwm in zip(SERVO_ID_ORDER, pwm_arr)]
+            cmd_list = [[sid, int(round(pwm))] for sid, pwm in zip(SERVO_ID_ORDER, pwm_arr)]
 
             try:
                 # 1.1x trajectory: only 3ms extra over loop period — EMA already provides
@@ -1476,9 +1420,19 @@ class PugRLNode:
         # command the neutral stand so legs can push back to a stable stance.
         if self._recovery_active:
             if not self.sim:
-                # Use exactly the same pose as initialization and default RL state
-                _NS = self._default_joint_pos.copy()
-                self._publish_joints(_NS)
+                # Use exactly the same perfect neutral pose as initialization
+                _NS = np.zeros(12, dtype=np.float32)
+                
+                # Command hardware neutral manually to bypass _action_to_pwm math
+                cmd_list = [
+                    [3, 500], [6, 500], [9, 500], [12, 500],
+                    [2, 300], [5, 700], [8, 300], [11, 700],
+                    [1, 500], [4, 500], [7, 500], [10, 500],
+                ]
+                try:
+                    self.board.bus_servo_set_position(self._dt * 1.1, cmd_list)
+                except Exception as e:
+                    pass
 
             # Only exit recovery once IMU is fresh AND orientation is stable
             imu_fresh = imu_age <= IMU_STALE_SECS
@@ -1649,16 +1603,12 @@ class PugRLNode:
 
             # Policy inference — ONNX (Isaac Lab rsl_rl export)
             t_inf_start = time.time()
-            if self.open_loop:
-                action = np.zeros(9)
-                inference_ms = 0.0
-            else:
-                action = self._sess.run(
-                    [self._output_name],
-                    {self._input_name: obs_norm[None].astype(np.float32)},
-                )[0][0]
-                inference_ms = (time.time() - t_inf_start) * 1000.0
-                action = np.clip(action, -1.0, 1.0)
+            action = self._sess.run(
+                [self._output_name],
+                {self._input_name: obs_norm[None].astype(np.float32)},
+            )[0][0]
+            inference_ms = (time.time() - t_inf_start) * 1000.0
+            action = np.clip(action, -1.0, 1.0)
 
             # Apply policy deltas on top of CPG
             delta_thigh_new = action[:4] * THIGH_DELTA_SCALE
@@ -1686,13 +1636,6 @@ class PugRLNode:
             # REMOVED double-dipping of default_joint_pos. 
             # cpg.py already applies FRONT_THIGH_OFFSET (0.15 rad). Adding default_joint_pos (-0.15) 
             # resulted in a 30-degree offset, pinning the physical front legs against the chassis.
-
-            # 1.5-second cubic smooth-step startup ramp
-            run_time = step / float(CTRL_HZ)
-            ramp = min(1.0, run_time / 1.5)
-            ramp = 3 * ramp**2 - 2 * ramp**3
-            ctrl_policy = ctrl_policy * ramp
-
             self._publish_joints(ctrl_policy)
             self._prev_action = action.copy()
 
