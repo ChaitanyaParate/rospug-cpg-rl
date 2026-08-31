@@ -22,6 +22,8 @@
   <arg name="alpha_ema_tau" default="0.85"/>
   <!-- Open Loop: Set to true to bypass RL policy and run purely on CPG -->
   <arg name="open_loop"     default="false"/>
+  <!-- Open Loop Gait: 'trot' or 'walk' (only used if open_loop is true) -->
+  <arg name="open_loop_gait" default="trot"/>
 
   <!-- RL inference node - owns Board() serial connection directly.
        IMU is polled via board.get_imu() inside the node.
@@ -37,6 +39,16 @@
     <param name="recurrent"     value="$(arg recurrent)"/>
     <param name="alpha_ema_tau" value="$(arg alpha_ema_tau)"/>
     <param name="open_loop"     value="$(arg open_loop)"/>
+    <param name="open_loop_gait" value="$(arg open_loop_gait)"/>
+    <!-- Startup ramp: linearly scale CPG from 0→100% over N steps (default 60 = 2s at 30Hz) -->
+    <param name="startup_ramp_steps" value="60"/>
+    <!-- Pre-positioning: hold all joints at neutral for N steps before ramp (default 30 = 1s) -->
+    <param name="prepos_steps" value="30"/>
+    <!-- IMU stability gate: pre-pos and ramp counters only advance when the robot is level.
+         Prevents servo snap-to-neutral transients from advancing the startup state machine
+         while the chassis is still settling. Tune up if false-triggering on bumpy surfaces. -->
+    <param name="prepos_imu_roll_deg"  value="5.0"/>
+    <param name="prepos_imu_pitch_deg" value="4.0"/>
     <param name="sim"           value="false"/>
   </node>
 </launch>

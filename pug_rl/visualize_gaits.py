@@ -45,12 +45,14 @@ JOINT_IDX = {
     'rb': (3, 7, 11),
 }
 
-# Sign conventions (verified against foot_scan):
+# Sign conventions (verified against foot_scan and polynomial LUT slopes):
 #   THIGH: negative → forward for LF/LB; positive → forward for RF/RB
-#   CALF : negative → lift for LF/LB;    positive → lift for RF/RB
+#   CALF : positive ctrl → foot LIFTS (away from ground) for ALL legs.
+#          The physical servo inversion (Left calves: PWM↑=up; Right calves: PWM↑=down)
+#          is handled in _action_to_pwm via CN+ctrl for Left legs, CN-ctrl for Right legs.
 HIP_SIGN   = {'lf': +1, 'lb': -1, 'rf': +1, 'rb': -1}  # Front/Back grouping
 THIGH_SIGN = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}
-CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}  # Matches physical hardware S-curve descending/ascending
+CALF_SIGN  = {'lf': -1, 'lb': -1, 'rf': +1, 'rb': +1}  # CPG: positive swing → positive ctrl for rf/rb, negative for lf/lb
 
 # Physical output scaling (applied to the unit CPG output)
 HIP_AMP         = 0.00   # rad lateral hip CoM shift (disabled)

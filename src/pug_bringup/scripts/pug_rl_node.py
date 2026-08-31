@@ -188,7 +188,9 @@ SUBSTEPS = int(DT_CTRL / DT_PHYS)  # 33 physics steps per policy step
 # ── Action decode scales (must match rospug_env.py _pre_physics_step) ─────────
 THIGH_DELTA_SCALE = 0.25
 HIP_DELTA_SCALE = 0.35  # matches Isaac Lab HIP_DELTA_SCALE constant
-K_ROLL = 0.8  # matches Isaac Lab _cpg_to_joints (positive convention)
+K_ROLL  = 0.8   # matches Isaac Lab _cpg_to_joints (positive convention)
+K_PITCH = 0.25  # IMU pitch compensation on thighs (open-loop stabilization)
+               # Positive pitch (nose-down) → front thighs push back, rear forward
 
 # ── Hardware Tuning Offsets (Radians) ─────────────────────────────────────────
 # Positive = swing leg FORWARD, Negative = swing leg BACKWARD
@@ -406,6 +408,8 @@ class PugRLNode:
         ctrl_hz = int(rospy.get_param("~ctrl_hz", CTRL_HZ))
         self.recurrent = rospy.get_param("~recurrent", False)
         self.sim = rospy.get_param("~sim", False)
+        self.open_loop = rospy.get_param("~open_loop", False)
+        self.open_loop_gait = rospy.get_param("~open_loop_gait", "trot")
         self.offsets_path = rospy.get_param("~offsets_path", "")
         self._neutral_offsets = np.zeros(12, dtype=np.float32)
         log_dir = rospy.get_param("~log_dir", os.path.expanduser("~/pug_rl_logs"))
@@ -440,8 +444,8 @@ class PugRLNode:
         #                large pitch/roll simultaneously. Using pitch/roll as the primary gate
         #                and a higher gyro-only threshold prevents false triggers.
         self._recover_gyro_thresh = float(
-            rospy.get_param("~recovery_gyro_thresh", 80.0)
-        )  # rad/s — measured: trot ~15, fall 40-150, threshold 80 discriminates cleanly
+            rospy.get_param("~recovery_gyro_thresh", 200.0)
+        )  # rad/s — increased from 80 to 200 to prevent servo bus chatter from triggering recovery
         # Thresholds to EXIT recovery (robot has stabilised enough for RL)
         self._resume_pitch_thresh = float(
             rospy.get_param("~resume_pitch_thresh", 10.0)
@@ -516,6 +520,7 @@ class PugRLNode:
         self._lin_vel = np.zeros(3)  # velocity estimate (VE or IMU fallback)
         self._accel_body = np.zeros(3)  # raw IMU linear_acceleration (for fallback)
         self._prev_action = np.zeros(9)
+        self._last_cmd_ctrl = np.zeros(12)  # stores last computed joint angles
         self._imu_recv = False
         self._js_recv = False
         self._imu_stamp = 0.0  # ROS time of last IMU message
@@ -532,28 +537,68 @@ class PugRLNode:
         # tau = 0.60 gives a decent smoothing without excessive phase delay.
         self._action_ema_tau = float(rospy.get_param("~action_ema_tau", 0.60))
 
+        if self.open_loop:
+            # Pre-seed EMA buffers to completely bypass the ramp-up phase
+            if self.open_loop_gait.lower() == "walk":
+                self._alpha_ema = 0.0
+                self._prev_action[8] = -1.0
+            else:
+                self._alpha_ema = 1.0
+                self._prev_action[8] = 1.0
+
+        # ── Startup pre-positioning phase ─────────────────────────────────────
+        # Before the amplitude ramp begins, spend N steps commanding all joints
+        # to zero (neutral/500 PWM). This drives calves from their stale startup
+        # position to neutral so the ramp starts from a known good physical state.
+        self._prepos_step = 0
+        self._prepos_steps = int(rospy.get_param("~prepos_steps", 30))
+
+        # ── Startup amplitude ramp ─────────────────────────────────────────────
+        # Linearly scale CPG amplitude from 0 → 100% over the first
+        # STARTUP_RAMP_STEPS control steps (~2s at 30 Hz). This prevents the
+        # cold-start transient (CPG jumping into middle of oscillation) from
+        # commanding a large PWM step on Step 1 and destabilizing the robot.
+        self._startup_ramp_step = 0
+        self._startup_ramp_steps = int(rospy.get_param("~startup_ramp_steps", 60))
+
+        # ── IMU stability gate for startup phases ──────────────────────────────
+        # Pre-pos and ramp counters only advance when the robot is sufficiently
+        # level. This prevents the servo snap-to-neutral transient at startup
+        # (when the robot is placed non-flat) from prematurely exiting pre-pos
+        # and starting the ramp from an unstable physical state.
+        # Defaults: 5° roll, 4° pitch — permissive enough to allow natural
+        # gyro noise but tight enough to catch a tipping robot.
+        self._prepos_imu_roll_thresh  = math.radians(
+            float(rospy.get_param("~prepos_imu_roll_deg",  5.0)))
+        self._prepos_imu_pitch_thresh = math.radians(
+            float(rospy.get_param("~prepos_imu_pitch_deg", 4.0)))
+
         # ── Load ONNX Policy (Isaac Lab rsl_rl export) ──────────────────────────────
         # play.py exports policy.onnx to logs/.../exported/policy.onnx automatically.
         # Copy that file + obs_stats.npz to the Jetson before deployment.
-        rospy.loginfo(f"[pug_rl] Loading ONNX policy from: {self.model_path}")
-        self._sess = ort.InferenceSession(
-            self.model_path, providers=["CPUExecutionProvider"]
-        )
-        self._input_name = self._sess.get_inputs()[0].name
-        self._output_name = self._sess.get_outputs()[0].name
-        rospy.loginfo(
-            f"[pug_rl] ONNX loaded ✔  "
-            f"input={self._input_name}{self._sess.get_inputs()[0].shape}  "
-            f"output={self._output_name}{self._sess.get_outputs()[0].shape}"
-        )
+        if not self.open_loop:
+            rospy.loginfo(f"[pug_rl] Loading ONNX policy from: {self.model_path}")
+            self._sess = ort.InferenceSession(
+                self.model_path, providers=["CPUExecutionProvider"]
+            )
+            self._input_name = self._sess.get_inputs()[0].name
+            self._output_name = self._sess.get_outputs()[0].name
+            rospy.loginfo(
+                f"[pug_rl] ONNX loaded ✔  "
+                f"input={self._input_name}{self._sess.get_inputs()[0].shape}  "
+                f"output={self._output_name}{self._sess.get_outputs()[0].shape}"
+            )
 
-        # Warm-up: pre-compile ONNX JIT kernels so Step 1 latency is normal
-        rospy.loginfo("[pug_rl] Running ONNX warm-up pass ...")
-        _dummy = np.zeros((1, 53), dtype=np.float32)
-        for _ in range(3):
-            self._sess.run([self._output_name], {self._input_name: _dummy})
-        del _dummy
-        rospy.loginfo("[pug_rl] Warm-up done — Step 1 latency will be normal")
+            # Warm-up: pre-compile ONNX JIT kernels so Step 1 latency is normal
+            rospy.loginfo("[pug_rl] Running ONNX warm-up pass ...")
+            _dummy = np.zeros((1, 53), dtype=np.float32)
+            for _ in range(3):
+                self._sess.run([self._output_name], {self._input_name: _dummy})
+            del _dummy
+            rospy.loginfo("[pug_rl] Warm-up done — Step 1 latency will be normal")
+        else:
+            rospy.loginfo("[pug_rl] Open-loop mode: Skipping ONNX policy load")
+            self._sess = None
 
         # ── VE history buffer ──────────────────────────────────────────────────
         # Sliding window of 50 proprioceptive frames; filled as steps arrive.
@@ -1082,7 +1127,11 @@ class PugRLNode:
 
             c_amp = CALF_AMP if leg in ["lf", "rf"] else BACK_CALF_AMP
             if gait_id == 1 and leg in ["lb", "rb"]:
-                c_amp = 1.98 * HW_CALF_SCALE
+                # v37: 1.3 caused rear foot drag during swing → tripped at step 37.
+                # v36: 1.98 hit 1.5 rad hard clip at step 218 via IMU pitch cascade.
+                # 1.65 restores sufficient swing clearance while staying below the clip
+                # under normal (non-pitch-unstable) operation.
+                c_amp = 1.65 * HW_CALF_SCALE
 
             calf_offset = c_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5))
             hip_base = 0.0
@@ -1098,6 +1147,14 @@ class PugRLNode:
 
             ctrl[j_hip] = hs * (curr_hip_amp * theta[cpg_hip]) + hip_base
             thigh_offset = FRONT_THIGH_OFFSET if leg in ("lf", "rf") else 0.0
+
+            # Pitch compensation: when robot tilts forward (pitch > 0), push
+            # front thighs back and rear thighs forward to arrest the fall.
+            # Mirrors the existing roll compensation on hips.
+            if leg in ("lf", "rf"):  # front legs
+                thigh_offset += K_PITCH * pitch
+            else:  # rear legs
+                thigh_offset -= K_PITCH * pitch
             ctrl[j_thigh] = ts * (curr_thigh_amp * theta[cpg_thigh] + thigh_offset)
             
             # Calf: knee flexion with stance hold (sync with visualize_gaits.py)
@@ -1109,6 +1166,13 @@ class PugRLNode:
                 # Stance phase: actively push down/extend to support body weight
                 stance_cmd = min(calf_offset, CALF_AMP * math.sin(math.pi * (dynamic_duty_factor - 0.5)))
                 ctrl[j_calf] = cs * (-stance_cmd)
+
+            # Soft-clip rear calf output to stay safely within the 1.5 rad hardware limit.
+            # The combined CPG + c_amp*theta can exceed 1.5 even with c_amp=1.65 since
+            # the swing formula adds the offset on top. Clip here, before the ramp scalar,
+            # so cmd_cpg_raw in the log reflects the true pre-ramp command ceiling.
+            if leg in ("lb", "rb"):
+                ctrl[j_calf] = float(np.clip(ctrl[j_calf], -1.4, 1.4))
 
         return ctrl
 
@@ -1305,22 +1369,22 @@ class PugRLNode:
         CN = {leg: calf_pwm_to_rad(500.0, leg=leg) for leg in ("FL", "FR", "BL", "BR")}
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
-        pwm[0] = rad_to_calf_pwm(CN["FR"] - ctrl[10], leg="FR")
+        pwm[0] = rad_to_calf_pwm(CN["FR"] - ctrl[10], leg="FR")  # FR (Right): ctrl+ -> angle_down -> PWM_down -> foot_UP ✅
         pwm[4] = +(ctrl[6]) * RAD_TO_PWM + 300  # FR_thigh: +(ctrl) -> PWM↑
         pwm[8] = -(ctrl[2]) * RAD_TO_PWM + 500  # FR_hip: -(ctrl) -> PWM↓
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
-        pwm[1] = rad_to_calf_pwm(CN["FL"] - ctrl[8], leg="FL")
+        pwm[1] = rad_to_calf_pwm(CN["FL"] + ctrl[8], leg="FL")  # FL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
         pwm[5] = +(ctrl[4]) * RAD_TO_PWM + 700  # FL_thigh: +(ctrl) -> PWM↓ -> forward
         pwm[9] = -(ctrl[0]) * RAD_TO_PWM + 500  # FL_hip: -(ctrl) -> PWM↑
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
-        pwm[2] = rad_to_calf_pwm(CN["BR"] - ctrl[11], leg="BR")
+        pwm[2] = rad_to_calf_pwm(CN["BR"] - ctrl[11], leg="BR")  # BR (Right): ctrl+ -> angle_down -> PWM_up -> foot_UP ✅
         pwm[6] = +(ctrl[7]) * RAD_TO_PWM + 300  # BR_thigh: +(ctrl) -> PWM↑
         pwm[10] = +(ctrl[3]) * RAD_TO_PWM + 500  # BR_hip: +(ctrl) -> PWM↑
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
-        pwm[3] = rad_to_calf_pwm(CN["BL"] - ctrl[9], leg="BL")
+        pwm[3] = rad_to_calf_pwm(CN["BL"] + ctrl[9], leg="BL")  # BL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
         pwm[7] = +(ctrl[5]) * RAD_TO_PWM + 700  # BL_thigh: +(ctrl) -> PWM↓ -> forward
         pwm[11] = +(ctrl[1]) * RAD_TO_PWM + 500  # BL_hip: +(ctrl) -> PWM↓
 
@@ -1534,7 +1598,7 @@ class PugRLNode:
             and not self._recovery_active
             and (now >= self._recovery_cooldown_until or cooldown_bypass)
         ):
-            self._pre_recovery_joints = self._joint_pos.copy()
+            self._pre_recovery_joints = self._last_cmd_ctrl.copy()
             self._recovery_stable_since = None
             self._recovery_started_at = now
             self._recovery_active = True
@@ -1746,14 +1810,24 @@ class PugRLNode:
             else:
                 obs_norm = obs
 
-            # Policy inference — ONNX (Isaac Lab rsl_rl export)
-            t_inf_start = time.time()
-            action = self._sess.run(
-                [self._output_name],
-                {self._input_name: obs_norm[None].astype(np.float32)},
-            )[0][0]
-            inference_ms = (time.time() - t_inf_start) * 1000.0
-            raw_action = np.clip(action, -1.0, 1.0)
+            if self.open_loop:
+                inference_ms = 0.0
+                action = np.zeros(9, dtype=np.float32)
+                # alpha maps from action[-1, 1] to [0, 1]. Trot = 1.0 (action[8]=1.0), Walk = 0.0 (action[8]=-1.0)
+                if self.open_loop_gait.lower() == "walk":
+                    action[8] = -1.0
+                else:
+                    action[8] = 1.0
+                raw_action = action
+            else:
+                # Policy inference — ONNX (Isaac Lab rsl_rl export)
+                t_inf_start = time.time()
+                action = self._sess.run(
+                    [self._output_name],
+                    {self._input_name: obs_norm[None].astype(np.float32)},
+                )[0][0]
+                inference_ms = (time.time() - t_inf_start) * 1000.0
+                raw_action = np.clip(action, -1.0, 1.0)
 
             # Apply Action EMA smoothing to prevent aggressive servo jitter
             action = (
@@ -1784,11 +1858,43 @@ class PugRLNode:
             )
             ctrl_policy = alpha_new * ctrl_trot_p + (1.0 - alpha_new) * ctrl_walk_p
 
+            # Save the raw CPG command before startup ramp/pre-pos overrides
+            ctrl_cpg_raw = ctrl_policy.copy()
+
+            # ── Startup phases (pre-pos → ramp → full amplitude) ──────────────
+            # Phase 1: Pre-positioning (hold neutral so calves reach PWM 500)
+            #   Counter only advances when IMU is stable (roll/pitch within
+            #   thresholds) so servo snap-to-neutral transients don't cause
+            #   premature exit from pre-pos.
+            # Phase 2: Amplitude ramp (0 → 100% over startup_ramp_steps)
+            #   Counter also gated on IMU stability — if the robot is tilting
+            #   mid-ramp the ramp pauses, holding current amplitude until level.
+            # Phase 3: Full amplitude locomotion
+            _imu_stable = (
+                abs(self._rpy[0]) < self._prepos_imu_roll_thresh
+                and abs(self._rpy[1]) < self._prepos_imu_pitch_thresh
+            )
+            if self._prepos_step < self._prepos_steps:
+                # Override ctrl_policy to zero — commands all servos to neutral
+                ctrl_policy = np.zeros(12)
+                if _imu_stable:
+                    self._prepos_step += 1
+                # else: robot is tilting — hold neutral, don't advance counter
+            elif self._startup_ramp_step < self._startup_ramp_steps:
+                ramp_scale = self._startup_ramp_step / float(self._startup_ramp_steps)
+                ctrl_policy = ctrl_policy * ramp_scale
+                if _imu_stable:
+                    self._startup_ramp_step += 1
+                # else: robot is tilting mid-ramp — freeze ramp scale, don't advance
+            # (else: full amplitude — no modification to ctrl_policy)
+
+
             # REMOVED double-dipping of default_joint_pos.
             # cpg.py already applies FRONT_THIGH_OFFSET (0.15 rad). Adding default_joint_pos (-0.15)
             # resulted in a 30-degree offset, pinning the physical front legs against the chassis.
             self._publish_joints(ctrl_policy)
             self._prev_action = action.copy()
+            self._last_cmd_ctrl = ctrl_policy.copy()
 
             step += 1
             step_ms = (time.time() - t0) * 1000.0
@@ -1867,6 +1973,7 @@ class PugRLNode:
                         "pos": round(self._joint_pos[i], 4),
                         "vel": round(self._joint_vel[i], 4),
                         "cmd": round(ctrl_policy[i], 4),
+                        "cmd_cpg_raw": round(ctrl_cpg_raw[i], 4),
                         "cmd_hw": round(
                             ctrl_policy[i] + float(self._neutral_offsets[i]), 4
                         ),
