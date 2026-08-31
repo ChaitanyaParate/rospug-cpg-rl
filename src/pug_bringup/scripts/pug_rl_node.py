@@ -1602,6 +1602,11 @@ class PugRLNode:
             self._recovery_stable_since = None
             self._recovery_started_at = now
             self._recovery_active = True
+            
+            # Reset startup phases to ensure smooth CPG ramp-up when recovery ends
+            self._prepos_step = 0
+            self._startup_ramp_step = 0
+            
             if imu_stale:
                 rospy.logwarn(
                     f"[pug_rl] ⚠️  RECOVERY GATE activated (IMU STALE {imu_age:.2f}s)  "
@@ -1638,6 +1643,8 @@ class PugRLNode:
                 ]
                 try:
                     self.board.bus_servo_set_position(self._dt * 1.1, cmd_list)
+                    # Update EMA seed so RL resumes smoothly from the physical recovery pose
+                    self._pwm_cmd_prev = np.array([cmd[1] for cmd in cmd_list], dtype=np.float64)
                 except Exception as e:
                     pass
 

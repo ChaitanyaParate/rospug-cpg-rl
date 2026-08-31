@@ -18,8 +18,8 @@
   <arg name="cmd_vx"        default="0.2"/>
   <!-- ONNX policy is MLP, not recurrent -->
   <arg name="recurrent"     default="false"/>
-  <!-- Alpha EMA smoothing (0=instant, 1=never changes). 0.85 ~ 3 steps at 30 Hz -->
-  <arg name="alpha_ema_tau" default="0.85"/>
+  <!-- Alpha EMA smoothing (0=instant, 1=never changes). 0.95 ~ 6 steps at 30 Hz -->
+  <arg name="alpha_ema_tau" default="0.95"/>
   <!-- Open Loop: Set to true to bypass RL policy and run purely on CPG -->
   <arg name="open_loop"     default="false"/>
   <!-- Open Loop Gait: 'trot' or 'walk' (only used if open_loop is true) -->
@@ -49,6 +49,7 @@
          while the chassis is still settling. Tune up if false-triggering on bumpy surfaces. -->
     <param name="prepos_imu_roll_deg"  value="5.0"/>
     <param name="prepos_imu_pitch_deg" value="4.0"/>
+    <param name="recover_gyro_thresh"  value="20.0"/>
     <param name="sim"           value="false"/>
   </node>
 </launch>
