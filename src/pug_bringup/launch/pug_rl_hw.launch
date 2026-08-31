@@ -49,7 +49,9 @@
          while the chassis is still settling. Tune up if false-triggering on bumpy surfaces. -->
     <param name="prepos_imu_roll_deg"  value="5.0"/>
     <param name="prepos_imu_pitch_deg" value="4.0"/>
-    <param name="recover_gyro_thresh"  value="20.0"/>
+    <param name="recovery_pitch_thresh" value="35.0"/>
+    <param name="recovery_roll_thresh"  value="40.0"/>
+    <param name="recovery_gyro_thresh"  value="200.0"/>
     <param name="sim"           value="false"/>
   </node>
 </launch>

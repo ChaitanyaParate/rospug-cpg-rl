@@ -420,10 +420,10 @@ class PugRLNode:
         # ── Recovery Gate parameters ───────────────────────────────────────────
         # Thresholds to ENTER recovery
         self._recover_pitch_thresh = float(
-            rospy.get_param("~recovery_pitch_thresh", 25.0)
+            rospy.get_param("~recovery_pitch_thresh", 35.0)
         )  # deg
         self._recover_roll_thresh = float(
-            rospy.get_param("~recovery_roll_thresh", 30.0)
+            rospy.get_param("~recovery_roll_thresh", 40.0)
             # Raised from 20° → 30°: v5 log shows normal trot strides reaching
             # 21-27° of roll without instability. 20° was triggering spurious
             # recoveries mid-stride, resetting cmd_vx and breaking gait rhythm.
@@ -1572,7 +1572,7 @@ class PugRLNode:
                 if idx is not None:
                     cmd_pwm = int(self._pwm_cmd_prev[idx])
                     base_offset = self._encoder_offsets.get(sid, 0)
-                    delta = abs((actual - base_offset) - cmd_pwm)
+                    delta = abs(actual - cmd_pwm)
                     if delta > self._PWM_DESYNC_THRESH:
                         self._servo_desync_count[sid] += 1
                     else:

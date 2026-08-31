@@ -414,6 +414,10 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v13/` | — | — | 30 | **Calf Linkage Boost:** Added 2.0x CALF_RAD_TO_PWM multiplier to overcome mechanical dragging from the four-bar linkages. |
 | `hardware_run_log/v23/` to `v27/` | — | — | 30 | **Explosive Startup:** Thighs swung wildly on boot. Lowered `HW_THIGH_SCALE` from 2.8 to 0.90, added 1s IMU settle time. |
 | `hardware_run_log/v28/` to `v29/` | — | — | 30 | **Neutral Stance / EMA Bug:** Standup targeted physical neutral, but RL step 1 expected Isaac Lab offset (-0.15 rad). EMA artifact caused step-1 snap. Fixed. |
+| `hardware_run_log/v30/` to `v39/` | — | — | 30 | Iterative gait and telemetry testing. |
+| `hardware_run_log/v40_cpg_only/` | 100+ | — | 30 | **Recovery Loop & Desync Bug Fixed:** Root-caused infinite recovery loops caused by physically snagged legs. Added state-machine resets and smoothed EMA transitions. |
+| `hardware_run_log/v41_cpg_only/` | 1300+ | — | 30 | **The 500 Delta Bug:** Found catastrophic math error in desync check triggering false-positive recoveries. |
+| `hardware_run_log/v42_cpg_only/` | 740+ | — | 30 | **Gyro Threshold & Node Crash:** Fixed gyro thresholds causing false recoveries, and patched NameError causing torque loss. |
 
 ### v3 Run Root Cause Analysis (`pug_rl_20230302_215941.jsonl`)
 
@@ -859,6 +863,32 @@ During open-loop CPG visualization (`visualize_gaits.py`), several profound kine
 
 5. **Base Mass Correction:**
    The `base_link` mass in `pug_scene.xml` was corrected to `0.965 kg` to accurately bring the total robot mass to `1.637 kg`, perfectly matching the physical hardware's weighed mass.
+
+### v40: The Persistent Recovery Loop Bug & State Reset Fix
+During run v40 (`pug_rl_20230302_211647.jsonl`), the robot exhibited a repeating failure pattern where it would take a few steps, suddenly fold into the recovery pose (`NEUTRAL_STAND`), stand back up, take a few more steps, and fold again (19 distinct recovery episodes).
+
+1. **The Post-Recovery Jerk (EMA Smoothing Fix):**
+   * **Root Cause:** When the `_recovery_gate` triggered (e.g. from a fall or servo desync), it commanded the `NEUTRAL_STAND` to stabilize the chassis. However, it failed to update the EMA (Exponential Moving Average) filter seed (`self._pwm_cmd_prev`). When the robot exited recovery and the RL policy resumed, it instantly attempted to command the previous full-stride walking pose. Because the EMA filter was still anchored to the walking pose rather than the folded recovery pose, the robot experienced a violent 200+ PWM step jump in a single 33ms frame. This violently jerked the robot into the air, causing it to tumble and re-trigger recovery.
+   * **Fix:** Updated `_pwm_cmd_prev` dynamically to the exact recovery pose (`NEUTRAL_STAND`) right before exiting recovery, forcing the EMA filter to smoothly interpolate from the folded pose to the walking pose.
+
+2. **The "Stuck in Recovery" Loop (State Machine Reset):**
+   * **Root Cause:** The startup sequence is gated by `_prepos_step` (wait 1s) and `_startup_ramp_step` (slowly scale CPG amplitude from 0 to 100% over 2s). When a recovery event occurred mid-stride, these state machine counters were NOT reset. Upon exiting recovery, the robot jumped directly to 100% CPG amplitude, destabilizing the chassis instantly. Furthermore, if a user restarted the node after a crash without lifting the robot, the robot's physical weight trapped its legs. The safety `servo_desync` gate would detect the stall, trigger recovery, wait for stability, exit recovery, and immediately command a 100% CPG stride, stalling the trapped legs again and infinitely looping the recovery gate.
+   * **Fix:** Modified `_recovery_gate` to explicitly reset `_prepos_step = 0` and `_startup_ramp_step = 0` upon activation. After any recovery event, the robot now safely performs a 1-second cold-start hold, followed by a gentle 2-second amplitude ramp.
+
+3. **Gait Smoothing & Gyro Thresholds:**
+   * **Root Cause:** Step 52 falsely triggered a recovery because the angular velocity hit `12.05 rad/s` (barely over the hardcoded 12.0 threshold) due to standard walking jitter. Additionally, the transition between walk and trot gaits (the `alpha` parameter) caused slight jerkiness.
+   * **Fix:** Exposed `recovery_gyro_thresh` in `pug_rl_hw.launch` and increased it from `12.0` to `20.0 rad/s` to prevent false positives from normal servo vibrations. Increased `alpha_ema_tau` from `0.85` to `0.95`, widening the gait-blending smoothing window from ~3 steps to ~6 steps.
+
+### v41: The 500 Delta Bug
+During run v41, despite all resets being properly configured, the robot entered recovery mode repeatedly (e.g. 292 recoveries in 1343 steps).
+* **Root Cause:** A fatal mathematical flaw existed in the `servo_desync` safety check. The formula was: `delta = abs((actual - base_offset) - cmd_pwm)`. Because both `actual` and `cmd_pwm` were absolute servo positions (~500), subtracting the `base_offset` (~500) artificially deflated the actual reading, producing an artificial `delta` of ~500. This guaranteed a false-positive desync trigger (threshold > 120) on every step with valid servo readbacks.
+* **Fix:** Corrected the tracking error formula to `delta = abs(actual - cmd_pwm)`.
+
+### v42: The Torque Loss & Gyro Threshold False Positive
+During run v42, the robot successfully bypassed the desync loop but falsely entered recovery due to hitting ~45-50 rad/s gyro readings. Worse, the servos completely lost torque upon entering recovery.
+* **Root Cause 1 (False Positive Gyro Limit):** The `recovery_gyro_thresh` parameter name was typoed in the launch file, causing the python node to enforce a default `200.0` limit. Upon fixing the typo, the node enforced the `40.0` limit from the launch file. Since normal trot vibrations reach 45-50 rad/s, it falsely triggered tumbling recoveries constantly.
+* **Root Cause 2 (Node Crash):** During the v41 bugfix, the variable `base_offset` was accidentally deleted from the desync logic but remained in a `rospy.logwarn` statement. When recovery mode engaged, this triggered a `NameError`, crashing the ROS node, terminating the serial stream, and forcing the servos to release all torque.
+* **Fix:** Restored `base_offset` to fix the `NameError`, and explicitly raised `recovery_gyro_thresh` to `200.0` to properly ignore bus vibration chatter.
 
 ## Key References
 
