@@ -1163,8 +1163,14 @@ class PugRLNode:
                 # Swing phase: fold up to clear ground
                 ctrl[j_calf] = cs * swing_magnitude
             else:
-                # Stance phase: actively push down/extend to support body weight
-                stance_cmd = min(calf_offset, CALF_AMP * math.sin(math.pi * (dynamic_duty_factor - 0.5)))
+                # Stance phase: actively push down to support body weight.
+                # For rear legs, c_amp is boosted to 1.65 for swing clearance,
+                # but that same large amplitude drives the stance offset too deep,
+                # forcing the rear knees into the ground.
+                # Cap the rear stance command using the front CALF_AMP so that
+                # swing height and stance depth are decoupled.
+                stance_amp = CALF_AMP if leg in ("lb", "rb") else c_amp
+                stance_cmd = min(calf_offset, stance_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5)))
                 ctrl[j_calf] = cs * (-stance_cmd)
 
             # Soft-clip rear calf output to stay safely within the 1.5 rad hardware limit.
@@ -1545,6 +1551,17 @@ class PugRLNode:
         # the commanded position keeps advancing. The LPF joint model can't detect this
         # (it only tracks the command, not the hardware). This check catches the exact
         # failure mode that caused the FL leg incident: servo desync invisible to obs.
+        #
+        # IMPORTANT: Suppress the desync check during the prepos and startup ramp
+        # phases. After a CTRL-C restart, servos physically rest in the last walking
+        # pose (~373/626) while the node commands neutral (500/500). This produces a
+        # legitimate but expected delta of ~127 at step 1 — before the robot has had
+        # any time to reach the commanded pose. Triggering recovery here is wrong;
+        # the prepos phase is specifically designed to handle this transition smoothly.
+        startup_in_progress = (
+            self._prepos_step < self._prepos_steps
+            or self._startup_ramp_step < self._startup_ramp_steps
+        )
         servo_desync_triggered = False
         for sid in range(1, 13):
             actual = self._servo_actual_pwm.get(sid)
@@ -1573,7 +1590,11 @@ class PugRLNode:
                     cmd_pwm = int(self._pwm_cmd_prev[idx])
                     base_offset = self._encoder_offsets.get(sid, 0)
                     delta = abs(actual - cmd_pwm)
-                    if delta > self._PWM_DESYNC_THRESH:
+                    if startup_in_progress:
+                        # During startup, clear any accumulated desync counts so
+                        # stale counts from the previous run don't carry over.
+                        self._servo_desync_count[sid] = 0
+                    elif delta > self._PWM_DESYNC_THRESH:
                         self._servo_desync_count[sid] += 1
                     else:
                         self._servo_desync_count[sid] = 0

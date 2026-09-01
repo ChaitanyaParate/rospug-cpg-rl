@@ -216,7 +216,13 @@ rospug_ws/
 ├── docker-compose.yml               # Both services: rospug_train + rospug_deploy
 ├── docker-entrypoint.sh             # Deployment entrypoint (sources ROS + workspace)
 ├── docker-entrypoint-train.sh       # Training entrypoint  (GPU check, no ROS)
-├── hardware_run_log/                # Telemetry from physical hardware runs (CSV + JSONL)
+├── hardware_run_log/                # Telemetry from physical hardware runs (JSONL)
+├── actuator_data/
+│   └── final_dataset/               # Combined actuator identification dataset (9,042 steps)
+│       ├── actuator_dataset_merged_corrected.json  # Active sweeps — isolated per-joint excitation
+│       ├── trot_dataset.json         # Converted from v44 trot.jsonl (979 steps, ground locomotion)
+│       ├── walk_dataset.json         # Converted from v44 walk.jsonl (863 steps, ground locomotion)
+│       └── README.md                 # Dataset description and training instructions
 ├── papers/
 │   ├── Visual CPG-RL.pdf            # PMTG architecture reference
 │   ├── SYNLOCO.pdf                  # CPG + RL hybrid locomotion baseline
@@ -229,7 +235,8 @@ rospug_ws/
 │   │   │   ├── driver.launch        # Minimal hardware stack (servos + IMU + camera)
 │   │   │   └── base.launch          # Full stack (includes lidar, oled, joystick)
 │   │   └── scripts/
-│   │       └── pug_rl_node.py       # RL deployment node (hardware + sim modes)
+│   │       ├── pug_rl_node.py           # RL deployment node (hardware + sim modes) — FROZEN
+│   │       └── collect_actuator_data.py # Actuator characterisation + JSONL dataset converter
 │   └── pug_driver/
 │       └── ros_robot_controller/    # Hiwonder hardware SDK + ROS bridge
 └── pug_rl/                          # RL sub-project (see pug_rl/README.md)
@@ -578,8 +585,12 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **Sim-to-Real Bug Fix: Front Leg Chassis Stall** — double offset removed | ✅ Done |
 | **Sim-to-Real Bug Fix: Alpha Blending** — `[-1, 1]` mapped to `[0, 1]` | ✅ Done |
 | **Sim-to-Real Bug Fix: Calf Linkage Boost** — 2.0x PWM scaling multiplier applied | ✅ Done |
-| Re-run Actuator Data Collection with fixed kinematics mapping | 🔲 Next |
-| Retrain Actuator-Net and RL Policy with safe HW CPG amplitudes (`THIGH_AMP=0.125`) | 🔲 Next |
+| Re-run Actuator Data Collection with fixed kinematics mapping | ✅ Done |
+| **`collect_actuator_data.py` kinematics fixed** — cubic polynomials match `_action_to_pwm` exactly | ✅ Done |
+| **`collect_actuator_data.py --convert-jsonl`** — converts hardware JSONL logs to ActuatorNet dataset | ✅ Done |
+| **Actuator dataset collected** — 9,042 steps (7,200 active sweeps + 979 trot + 863 walk) in `actuator_data/final_dataset/` | ✅ Done |
+| Retrain Actuator-Net on final dataset (all 3 combined files) | 🔲 Next |
+| Retrain RL Policy (Stage 0) in Isaac Lab with corrected CALF_AMP=0.90 + ActuatorNet | 🔲 Next |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
 | Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | ✅ Done |
@@ -890,6 +901,18 @@ During run v42, the robot successfully bypassed the desync loop but falsely ente
 * **Root Cause 2 (Node Crash):** During the v41 bugfix, the variable `base_offset` was accidentally deleted from the desync logic but remained in a `rospy.logwarn` statement. When recovery mode engaged, this triggered a `NameError`, crashing the ROS node, terminating the serial stream, and forcing the servos to release all torque.
 * **Fix:** Restored `base_offset` to fix the `NameError`, and explicitly raised `recovery_gyro_thresh` to `200.0` to properly ignore bus vibration chatter.
 
+### v43: Rear Knee Ground Contact Discovery
+During `v43_cpg_only`, it was visually confirmed that the rear legs were dragging and the rear **knees were striking the ground** during the stance phase.
+* **Root Cause:** The rear calf amplitude was scaled to 1.65 rad for swing clearance, but this high amplitude was directly coupled to the stance depth formula. The leg consequently drove too deep during stance, forcing the rear knees into the floor.
+* **Fix:** The stance depth limit for rear legs was decoupled from the swing amplitude. The rear stance depth is now capped at `CALF_AMP` (0.90 rad, the front-leg equivalent), preventing ground contact during stance while preserving the high-clearance swing. This fix was applied to both `pug_rl_node.py` (hardware) and `rospug_env.py` (simulation).
+
+### v44: Stable Open-Loop Trot & Walk Logs
+`v44_cpg_only` contains the first clean, stable open-loop runs of both trot and walk gaits using all validated hardware fixes:
+* **Trot (`trot.jsonl`):** 1,158 steps, 48 seconds of stable trotting.
+* **Walk (`walk.jsonl`):** 1,044 steps, 43 seconds of stable walking.
+* **Observed Behaviour:** A consistent **left drift** was observed during both gaits. This is an expected open-loop artefact caused by physical hardware asymmetries (linkage tolerances, mass distribution). This drift is explicitly the problem the RL closed-loop policy is designed to correct via learned asymmetric `delta_hip` / `delta_thigh` actions.
+* **Data Reuse:** Both logs were converted via `collect_actuator_data.py --convert-jsonl` and added to `actuator_data/final_dataset/` as ground-locomotion data for Actuator-Net training.
+
 ## Key References
 
 | Resource | Purpose |
@@ -901,4 +924,3 @@ During run v42, the robot successfully bypassed the desync loop but falsely ente
 | **Gait characterisation and classification in horses** (`papers/`) | Biomechanical ground truth: duty factor decays dynamically with speed |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |
 | Bellegarda & Ijspeert 2022 — *IROS* | PMTG: RL modulating CPG oscillator setpoints directly |
-| [Hiwonder ROSpug Wiki](https://wiki.hiwonder.com/projects/ROSPug/en/latest/) | Physical robot documentation |

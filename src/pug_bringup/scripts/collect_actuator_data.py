@@ -28,8 +28,8 @@ import threading
 import time
 
 import numpy as np
-import rospy
-from ros_robot_controller.ros_robot_controller_sdk import Board
+# rospy and Board are imported lazily inside collect_joint() — not required
+# for --merge or --convert-jsonl modes.
 
 # ── Joint → servo ID mapping ───────────────────────────────────────────────────
 # servo IDs confirmed from SDK set_joint_angle docstring layout:
@@ -64,7 +64,7 @@ JOINT_LIMITS = {
 EXCITATION_AMP = {
     "hip":   0.35,   # ±0.35 rad (hip limit is ±0.6 rad)
     "thigh": 0.50,   # ±0.50 rad
-    "calf":  0.50,   # ±0.50 rad
+    "calf":  0.90,   # ±0.90 rad (increased from 0.50 to match sim CALF_AMP=0.90)
 }
 
 HZ = 30
@@ -75,44 +75,75 @@ RAD_TO_PWM = 1000.0 / 4.1887902047863905  # 240° in rad
 
 # ── Per-joint kinematics — must exactly mirror pug_rl_node._action_to_pwm ─────
 
+# Forward polynomials (PWM → degrees) — from README Test 13
+def pwm_to_deg_fl(p): return (7.368486e-07)*p**3 + (-1.127833e-03)*p**2 + (3.029763e-01)*p + 118.9957
+def pwm_to_deg_fr(p): return (-5.544683e-07)*p**3 + (9.050995e-04)*p**2 + (-2.057977e-01)*p + 26.58375
+def pwm_to_deg_bl(p): return (-2.402947e-06)*p**3 + (3.438906e-03)*p**2 + (-1.882959e+00)*p + 464.5145
+def pwm_to_deg_br(p): return (5.895320e-07)*p**3 + (-9.701379e-04)*p**2 + (7.876609e-01)*p - 143.3346
+
+# Inverse polynomials (Angle (deg) → PWM)
+def deg_to_pwm_fl(deg): return (-1.692589e-04)*deg**3 + (3.957528e-02)*deg**2 + (-6.740575e+00)*deg + 874.9579
+def deg_to_pwm_fr(deg): return (1.072350e-04)*deg**3 + (-3.004986e-02)*deg**2 + (6.277253e+00)*deg + 133.0520
+def deg_to_pwm_bl(deg): return (4.259231e-04)*deg**3 + (-1.121981e-01)*deg**2 + (5.751157e+00)*deg + 549.7928
+def deg_to_pwm_br(deg): return (-1.361909e-04)*deg**3 + (3.621880e-02)*deg**2 + (6.956334e-01)*deg + 276.7853
+
+# Neutral angles at PWM=500 (rad)
+CN_FL = math.radians(80.63)
+CN_FR = math.radians(80.65)
+CN_BL = math.radians(82.39)
+CN_BR = math.radians(81.65)
+
 def rad_to_raw(joint: str, rad: float) -> int:
     """Convert RL joint angle (rad) → servo PWM (0-1000).
     Mirrors pug_rl_node.py _action_to_pwm exactly.
     """
     sid = JOINT_TO_SERVO[joint]
-    if sid in (1, 7):     # FR_hip, BR_hip  — center 600
-        raw = rad * RAD_TO_PWM + 600
-    elif sid in (4, 10):  # FL_hip, BL_hip  — center 400
-        raw = rad * RAD_TO_PWM + 400
-    elif sid in (2, 8):   # FR_thigh, BR_thigh — offset -45°
-        raw = (rad - 0.78539816) * RAD_TO_PWM + 500
-    elif sid in (5, 11):  # FL_thigh, BL_thigh — offset +45°
-        raw = (rad + 0.78539816) * RAD_TO_PWM + 500
-    elif sid in (6, 9):   # FL_calf, BR_calf   — positive
-        raw = rad * RAD_TO_PWM + 500
-    elif sid in (3, 12):  # FR_calf, BL_calf   — negated
-        raw = -rad * RAD_TO_PWM + 500
-    else:
-        raw = 500
+    
+    # Hips
+    if sid == 1:   raw = -(rad) * RAD_TO_PWM + 500  # FR_hip (was 600)
+    elif sid == 4: raw = -(rad) * RAD_TO_PWM + 500  # FL_hip (was 400)
+    elif sid == 7: raw = +(rad) * RAD_TO_PWM + 500  # BR_hip
+    elif sid == 10:raw = +(rad) * RAD_TO_PWM + 500  # BL_hip
+    
+    # Thighs
+    elif sid == 2: raw = +(rad) * RAD_TO_PWM + 300  # FR_thigh
+    elif sid == 5: raw = +(rad) * RAD_TO_PWM + 700  # FL_thigh
+    elif sid == 8: raw = +(rad) * RAD_TO_PWM + 300  # BR_thigh
+    elif sid == 11:raw = +(rad) * RAD_TO_PWM + 700  # BL_thigh
+    
+    # Calves
+    elif sid == 3: raw = deg_to_pwm_fr(math.degrees(CN_FR - rad))  # FR_calf
+    elif sid == 6: raw = deg_to_pwm_fl(math.degrees(CN_FL + rad))  # FL_calf
+    elif sid == 9: raw = deg_to_pwm_br(math.degrees(CN_BR - rad))  # BR_calf
+    elif sid == 12:raw = deg_to_pwm_bl(math.degrees(CN_BL + rad))  # BL_calf
+    else: raw = 500
+    
     return int(max(0, min(1000, raw)))
 
 
 def raw_to_rad(joint: str, raw: int) -> float:
     """Convert servo PWM (0-1000) → RL joint angle (rad). Inverse of rad_to_raw."""
     sid = JOINT_TO_SERVO[joint]
-    PWM_TO_RAD = 4.1887902047863905 / 1000.0
-    if sid in (1, 7):
-        return (raw - 600) * PWM_TO_RAD
-    elif sid in (4, 10):
-        return (raw - 400) * PWM_TO_RAD
-    elif sid in (2, 8):
-        return (raw - 500) * PWM_TO_RAD + 0.78539816
-    elif sid in (5, 11):
-        return (raw - 500) * PWM_TO_RAD - 0.78539816
-    elif sid in (6, 9):
-        return (raw - 500) * PWM_TO_RAD
-    elif sid in (3, 12):
-        return -(raw - 500) * PWM_TO_RAD
+    PWM_TO_RAD = 1.0 / RAD_TO_PWM
+    
+    # Hips
+    if sid == 1:   return -(raw - 500) * PWM_TO_RAD  # FR_hip
+    elif sid == 4: return -(raw - 500) * PWM_TO_RAD  # FL_hip
+    elif sid == 7: return +(raw - 500) * PWM_TO_RAD  # BR_hip
+    elif sid == 10:return +(raw - 500) * PWM_TO_RAD  # BL_hip
+    
+    # Thighs
+    elif sid == 2: return +(raw - 300) * PWM_TO_RAD  # FR_thigh
+    elif sid == 5: return +(raw - 700) * PWM_TO_RAD  # FL_thigh
+    elif sid == 8: return +(raw - 300) * PWM_TO_RAD  # BR_thigh
+    elif sid == 11:return +(raw - 700) * PWM_TO_RAD  # BL_thigh
+    
+    # Calves
+    elif sid == 3: return CN_FR - math.radians(pwm_to_deg_fr(raw))  # FR_calf
+    elif sid == 6: return math.radians(pwm_to_deg_fl(raw)) - CN_FL  # FL_calf
+    elif sid == 9: return CN_BR - math.radians(pwm_to_deg_br(raw))  # BR_calf
+    elif sid == 12:return math.radians(pwm_to_deg_bl(raw)) - CN_BL  # BL_calf
+    
     return 0.0
 
 
@@ -163,7 +194,7 @@ class ServoReader:
     Prevents serial bus collisions that cause STALE READs.
     """
 
-    def __init__(self, board: Board, joints: list):
+    def __init__(self, board, joints: list):
         self._board = board
         self._joints = joints
         self._sids = [JOINT_TO_SERVO[j] for j in joints]
@@ -199,6 +230,9 @@ class ServoReader:
 # ── Single-joint collection ────────────────────────────────────────────────────
 
 def collect_joint(joint: str):
+    import rospy
+    from ros_robot_controller.ros_robot_controller_sdk import Board
+
     if joint not in JOINT_TO_SERVO:
         print(f"ERROR: Unknown joint '{joint}'. Valid: {list(JOINT_TO_SERVO.keys())}")
         return
@@ -439,6 +473,115 @@ def merge_datasets():
     print(f"\nGlobal MAE (post-correction): {mae_total:.4f} rad ({math.degrees(mae_total):.2f}°)")
     print(f"Saved → actuator_dataset_merged_corrected.json")
 
+    # Clean up the individual files
+    import os
+    print("\nCleaning up individual joint files...")
+    for joint in ALL_JOINTS:
+        fname = f"actuator_dataset_{joint}.json"
+        try:
+            os.remove(fname)
+            print(f"  Deleted {fname}")
+        except OSError:
+            pass
+
+
+# ── Convert JSONL (Hardware run) to Actuator Dataset ──────────────────────────
+
+def convert_jsonl_to_dataset(log_path: str):
+    """
+    Parses an open_loop pug_rl hardware JSONL log (e.g. v43 run) and converts it 
+    into an actuator_dataset.json format suitable for training the ActuatorNet.
+    Extracts cpg_raw (q_des), reads actual PWM -> radians (q_act), and computes dq.
+    """
+    import os
+    if not os.path.exists(log_path):
+        print(f"ERROR: Log file not found: {log_path}")
+        return
+
+    print(f"Reading {log_path}...")
+    dataset = {
+        "joints": ALL_JOINTS,
+        "time": [],
+        "q_des": [],
+        "q_act": [],
+        "dq_act": [],
+        "voltage": []
+    }
+
+    # Map ISAAC env joint order to ALL_JOINTS order
+    # ALL_JOINTS = [FR_hip, FR_thigh, FR_calf, FL_hip, FL_thigh, FL_calf, BR_hip, BR_thigh, BR_calf, BL_hip, BL_thigh, BL_calf]
+    # ISAAC order in JSONL 'joints' dict: lf, lb, rf, rb -> hip, thigh, calf
+    # We map ISAAC keys directly to ALL_JOINTS index
+    j_map = {
+        "rf_joint": 0, "rf_thigh": 1, "rf_calf": 2,
+        "lf_joint": 3, "lf_thigh": 4, "lf_calf": 5,
+        "rb_joint": 6, "rb_thigh": 7, "rb_calf": 8,
+        "lb_joint": 9, "lb_thigh": 10, "lb_calf": 11,
+    }
+
+    steps = 0
+    with open(log_path, "r") as f:
+        # skip header
+        header = json.loads(f.readline())
+        
+        prev_q = None
+        prev_t = None
+        
+        for line in f:
+            d = json.loads(line)
+            if "pwm_actual" not in d or "joints" not in d:
+                continue
+            
+            t = d["ros_time"]
+            v = -1.0 # Voltage not typically in this log format, use -1.0 fallback
+            
+            q_des = [0.0] * 12
+            q_act = [0.0] * 12
+            
+            # Populate q_des and q_act
+            for j_isaac, j_data in d["joints"].items():
+                idx = j_map.get(j_isaac)
+                if idx is not None:
+                    # q_des is the raw CPG command sent from policy
+                    q_des[idx] = j_data.get("cmd_cpg_raw", 0.0)
+            
+            for sid_str, raw_pwm in d["pwm_actual"].items():
+                sid = int(sid_str)
+                # Find which joint this is
+                for j_name, j_sid in JOINT_TO_SERVO.items():
+                    if j_sid == sid:
+                        idx = ALL_JOINTS.index(j_name)
+                        q_act[idx] = raw_to_rad(j_name, raw_pwm)
+                        break
+
+            # Compute dq
+            dq_act = [0.0] * 12
+            if prev_q is not None and prev_t is not None:
+                dt = max(t - prev_t, 1e-4)
+                for i in range(12):
+                    dq_act[i] = (q_act[i] - prev_q[i]) / dt
+            
+            # Only append if we have valid dq (skip first frame)
+            if prev_q is not None:
+                # We normalize time to start at 0
+                if len(dataset["time"]) == 0:
+                    t_zero = t
+                dataset["time"].append(t - t_zero)
+                dataset["q_des"].append(q_des)
+                dataset["q_act"].append(q_act)
+                dataset["dq_act"].append(dq_act)
+                dataset["voltage"].append(v)
+                steps += 1
+            
+            prev_q = q_act
+            prev_t = t
+
+    out_file = log_path.replace(".jsonl", "_dataset.json")
+    with open(out_file, "w") as f:
+        json.dump(dataset, f)
+
+    print(f"Converted {steps} steps.")
+    print(f"Saved dataset to: {out_file}")
 
 # ── Entry point ───────────────────────────────────────────────────────────────
 
@@ -449,9 +592,13 @@ if __name__ == "__main__":
                        help=f"Joint to collect. One of: {', '.join(ALL_JOINTS)}")
     group.add_argument("--merge", action="store_true",
                        help="Merge all 12 per-joint JSON files into merged_corrected.json")
+    group.add_argument("--convert-jsonl", type=str, metavar="LOG_PATH",
+                       help="Convert an open_loop JSONL log from a hardware run into an actuator dataset")
     args = parser.parse_args()
 
     if args.merge:
         merge_datasets()
+    elif args.convert_jsonl:
+        convert_jsonl_to_dataset(args.convert_jsonl)
     else:
         collect_joint(args.joint)
