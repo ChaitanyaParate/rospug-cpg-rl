@@ -1121,9 +1121,12 @@ class PugRLNode:
             # Base offsets computed dynamically from forward velocity (Robilliard 2007)
             v = abs(self.cmd_vx)
             if gait_id == 1:
-                dynamic_duty_factor = max(0.40, min(0.50, 0.50 - 0.25 * v))
+                # Sync with rospug_env.py training (0.60-0.65) and visualize_gaits.py (0.65).
+                # Previous 0.40-0.50 created a 15% flight phase per cycle — physically
+                # filtered by servo lag on HW but causes sim collapse at 7cm free-fall.
+                dynamic_duty_factor = max(0.60, min(0.65, 0.65 - 0.10 * v))
             else:
-                dynamic_duty_factor = max(0.60, min(0.75, 0.75 - 0.375 * v))
+                dynamic_duty_factor = max(0.70, min(0.75, 0.75 - 0.10 * v))
 
             c_amp = CALF_AMP if leg in ["lf", "rf"] else BACK_CALF_AMP
             if gait_id == 1 and leg in ["lb", "rb"]:
