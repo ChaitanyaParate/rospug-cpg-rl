@@ -3,7 +3,7 @@
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
 Trains a residual PPO policy on top of a Hopf-oscillator CPG prior in MuJoCo, then transfers to hardware.  
-The policy uses a **9-dim action space** that continuously blends Trot and Walk gaits via a learned mixing weight α.
+The policy initially used a 9-dim action space that continuously blended Trot and Walk gaits, but has since been simplified to an **8-dim action space** (pure Trot) during the Isaac Lab migration to improve convergence.
 
 Two policy architectures are supported:
 - **MLP (feedforward)** — `train_ppo.py` — fast to train, robust to latency variance, current deployment baseline.
@@ -219,7 +219,7 @@ rospug_ws/
 ├── hardware_run_log/                # Telemetry from physical hardware runs (JSONL)
 ├── actuator_data/
 │   └── final_dataset/               # Combined actuator identification dataset (9,042 steps)
-│       ├── actuator_dataset_merged_corrected.json  # Active sweeps — isolated per-joint excitation
+│       ├── actuator_dataset_merged.json              # Active sweeps — isolated per-joint excitation
 │       ├── trot_dataset.json         # Converted from v44 trot.jsonl (979 steps, ground locomotion)
 │       ├── walk_dataset.json         # Converted from v44 walk.jsonl (863 steps, ground locomotion)
 │       └── README.md                 # Dataset description and training instructions
@@ -316,7 +316,7 @@ rospug_ws/
 | Step rise time (large signal) | 120.3 ms | 78.4 ms | 100.7 ms |
 | Step settling time (2%) | 237.3 ms | 231.9 ms | 221.6 ms |
 | Backlash | 0.00021 rad | 0.00021 rad | **0.00168 rad** |
-| Global MAE (Actuator-Net training data) | — | — | **0.1837 rad (10.52°)** |
+| Global MAE (Cubic Polynomial Fits) | **0.0157 rad (0.90°)** | **0.0157 rad (0.90°)** | **0.0157 rad (0.90°)** |
 
 > CPG commands above **1.5 Hz** accumulate >40° phase lag on the thigh. Calf has 8× more backlash than hip/thigh due to the four-bar linkage.
 
@@ -584,13 +584,16 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **Sim-to-Real Bug Fix: Rear Leg Mirror Fix** — 180° back leg signs corrected | ✅ Done |
 | **Sim-to-Real Bug Fix: Front Leg Chassis Stall** — double offset removed | ✅ Done |
 | **Sim-to-Real Bug Fix: Alpha Blending** — `[-1, 1]` mapped to `[0, 1]` | ✅ Done |
+| **Sim-to-Real Bug Fix: Removed 9-dim Alpha Blend** — Synced node with Isaac Lab 8-dim Pure Trot architecture | ✅ Done |
 | **Sim-to-Real Bug Fix: Calf Linkage Boost** — 2.0x PWM scaling multiplier applied | ✅ Done |
+| **Sim-to-Real Bug Fix: Rear Stance Depth (v43)** — decoupled rear stance depth from swing amplitude | ✅ Done |
+| **Sim-to-Real Bug Fix: Duty Factor Alignment (v45)** — eliminated flight phase by raising trot duty factor | ✅ Done |
 | Re-run Actuator Data Collection with fixed kinematics mapping | ✅ Done |
 | **`collect_actuator_data.py` kinematics fixed** — cubic polynomials match `_action_to_pwm` exactly | ✅ Done |
 | **`collect_actuator_data.py --convert-jsonl`** — converts hardware JSONL logs to ActuatorNet dataset | ✅ Done |
 | **Actuator dataset collected** — 9,042 steps (7,200 active sweeps + 979 trot + 863 walk) in `actuator_data/final_dataset/` | ✅ Done |
-| Retrain Actuator-Net on final dataset (all 3 combined files) | 🔲 Next |
-| Retrain RL Policy (Stage 0) in Isaac Lab with corrected CALF_AMP=0.90 + ActuatorNet | 🔲 Next |
+| Retrain Actuator-Net on final dataset (all 3 combined files) | ✅ Done |
+| Retrain RL Policy (Stage 2) in Isaac Lab with corrected CALF_AMP=0.90 + ActuatorNet | ✅ Done |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
 | Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | ✅ Done |
@@ -654,18 +657,20 @@ The MS200 LiDAR on the ROSpug is the primary exteroceptive sensor for obstacle a
 #### 6. Actuator Dynamics — First-Order Filter Native Support
 Isaac Lab's `ActuatorNet` / `DCMotorActuator` model natively applies the first-order low-pass filter required to replicate the HTS-30HS servo latency (τ = 0.029 s, derived from the 5.5 Hz Bode bandwidth). In MuJoCo, this was approximated via a manual `timeconst` attribute. In Isaac Lab, this is a first-class simulation feature with direct hardware-specification config.
 
-### What Is NOT Changing
+### What Changed During Isaac Lab Migration
+
+While the core CPG and RL algorithms remain, several key architectural simplifications were made during the migration to improve sim-to-real transfer:
 
 | Component | Status |
 |---|---|
 | **CPG-RL Policy Architecture** | ✅ Unchanged — Coupled Hopf 12-oscillator CPG network |
-| **LSTM Policy** | ✅ Unchanged — `LSTM(512) → FC(256) → FC(128)` brain |
-| **9-Dim Action Space** | ✅ Unchanged — 8× joint amplitude deltas + mixing weight α |
-| **Multi-Gait Blending (α)** | ✅ Unchanged — Trot/Walk parallel CPG with shared clock |
+| **LSTM Policy** | ✅ Unchanged — `LSTM(512) → FC(256) → FC(128)` brain (though MLP is the current focus) |
+| **Action Space** | 🔄 **Changed (9D → 8D)** — Gait blending weight $\alpha$ removed. Uses 8× joint amplitude deltas. |
+| **Gait Configuration** | 🔄 **Changed** — Walk oscillator removed. Trains exclusively on pure **Trot** to eliminate blend-state instability. |
+| **Actuator Model** | 🔄 **Changed** — Replaced naive first-order filter with **ActuatorNetMLP** trained on Jetson telemetry. |
+| **Observation Space** | 🔄 **Changed (53D → 52D)** — `prev_action` is now 8-dim due to the removal of gait blending. |
 | **Hardware Deployment** | ✅ Unchanged — Jetson Nano, `pug_rl_node.py`, 50 Hz |
-| **VecNormalize / Obs Stats** | ✅ Migrated — Isaac Lab env wrapper replicates normalisation |
-| **Reward Function Structure** | ✅ Migrated — same terms, recalibrated weights |
-| **MuJoCo as Reference Baseline** | ✅ Kept — `pug_scene.xml` and `pug_env.py` remain in the repo |
+| **Reward Function Structure** | ✅ Migrated — same core terms, recalibrated weights for Isaac Lab (added GPO bounding). |
 
 ### Isaac Sim Import Quick Reference
 
@@ -728,7 +733,7 @@ python3 scripts/xacro_to_urdf.py --output isaac_sim_assets/pug.urdf --strip-gaze
 
 | Paper Finding | How We Applied It |
 |---|---|
-| **PMTG architecture**: RL policy modulates CPG setpoints rather than raw joint angles | 9-dim action space modulates `Δthigh_amp`, `Δhip_amp`, and mixing weight α on top of the Hopf CPG prior |
+| **PMTG architecture**: RL policy modulates CPG setpoints rather than raw joint angles | 8-dim action space modulates `Δthigh_amp` and `Δhip_amp` on top of the Hopf CPG prior (originally 9-dim with blending) |
 | **Residual action formulation**: policy outputs *deltas* on CPG parameters | `curr_thigh_amp = base_amp + action[i]`, clamped to safe range |
 | **MLP policy is competitive and latency-robust** for flat-terrain locomotion | `MlpPolicy` in `train_ppo.py` — MLP baseline phases 2–8 |
 | **LSTM policy has better energy efficiency and velocity tracking** | `MlpLstmPolicy` in `train_lstm.py` — LSTM(512)→FC(256)→FC(128), `DummyVecEnv` |
@@ -862,7 +867,7 @@ During open-loop CPG visualization (`visualize_gaits.py`), several profound kine
 
 2. **Rear Linkage Discrepancy (`BACK_CALF_AMP`):** 
    Physical testing in MuJoCo revealed that the rear four-bar linkages have roughly **half the vertical lift efficiency** of the front legs per degree of servo rotation. To achieve a symmetrical gait, the rear calves require significantly higher amplitude than the front. 
-   *Fix:* Decoupled the calf amplitudes. Trot now uses `CALF_AMP = 0.80` and `BACK_CALF_AMP = 1.20`. 
+   *Fix:* Decoupled the calf amplitudes. Trot now uses `CALF_AMP = 0.90` and `BACK_CALF_AMP = 1.65`. 
    *RL Implication:* The RL action scale for the rear calves must be allowed to go higher, or the reward kernel for rear foot clearance must be relaxed compared to the front.
 
 3. **Walk Gait Phase Alignment (The "Limping" Bug):** 
@@ -870,7 +875,7 @@ During open-loop CPG visualization (`visualize_gaits.py`), several profound kine
    *Fix:* Transitioned to a true lateral sequence: `RF=0, LB=\pi/2, LF=\pi, RB=3\pi/2`.
 
 4. **Duty Factor Variations & Startup Jolt:** 
-   Walk and Trot require different parameters. Trot (2 swinging legs) operates best at `duty_factor=0.65`, while Walk (1 swinging leg) requires `duty_factor=0.75` for stability. Walk also required dropping `BACK_CALF_AMP` to `0.90` to prevent excessive pitch/roll. Additionally, a 1.5-second cubic smooth-step ramp-up was added to prevent aggressive destabilizing jolts at startup.
+   Walk and Trot require different parameters. Trot (2 swinging legs) operates best at `duty_factor=0.65`, while Walk (1 swinging leg) requires `duty_factor=0.75` for stability (these were later finalised in v45 as 0.60-0.65 for trot and 0.70-0.75 for walk). Walk also required dropping `BACK_CALF_AMP` to `0.90` to prevent excessive pitch/roll. Additionally, a 1.5-second cubic smooth-step ramp-up was added to prevent aggressive destabilizing jolts at startup.
 
 5. **Base Mass Correction:**
    The `base_link` mass in `pug_scene.xml` was corrected to `0.965 kg` to accurately bring the total robot mass to `1.637 kg`, perfectly matching the physical hardware's weighed mass.
@@ -912,6 +917,11 @@ During `v43_cpg_only`, it was visually confirmed that the rear legs were draggin
 * **Walk (`walk.jsonl`):** 1,044 steps, 43 seconds of stable walking.
 * **Observed Behaviour:** A consistent **left drift** was observed during both gaits. This is an expected open-loop artefact caused by physical hardware asymmetries (linkage tolerances, mass distribution). This drift is explicitly the problem the RL closed-loop policy is designed to correct via learned asymmetric `delta_hip` / `delta_thigh` actions.
 * **Data Reuse:** Both logs were converted via `collect_actuator_data.py --convert-jsonl` and added to `actuator_data/final_dataset/` as ground-locomotion data for Actuator-Net training.
+
+### v45: Sim-to-Real Duty Factor Alignment (Flight Phase Removal)
+`v45_cpg_only` contains open-loop logs (Trot: 27s, Walk: 33s) verifying the critical `dynamic_duty_factor` alignment fix.
+* **Root Cause:** In earlier versions, trot duty factor was set to `0.40–0.50`, mathematically commanding a 10–20% flight phase. Physical servos low-pass filter this out, but Isaac Lab executes it flawlessly, causing the 1.6kg robot to drop 7cm out of the air mid-stride and collapse.
+* **Fix:** `pug_rl_node.py` duty factors were raised to `0.60–0.65` (trot) and `0.70–0.75` (walk) to match `rospug_env.py`, ensuring ≥2 feet are grounded at all times. These logs confirm the physical robot still trots smoothly under the grounded parameters, guaranteeing 1:1 kinematic alignment.
 
 ## Key References
 

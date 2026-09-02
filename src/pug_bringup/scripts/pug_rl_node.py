@@ -17,20 +17,19 @@ Hardware path (default):
 Sim path (_sim:=true):
   1. Subscribing to /pug/joint_states  (sensor_msgs/JointState @ 100 Hz)
   2. Subscribing to /pug/imu/data      (sensor_msgs/Imu @ 200 Hz)
-  3. Running the CPG (Trot + Walk blended) and building the 53-dim obs vector
+  3. Running the CPG (Pure Trot) and building the 52-dim obs vector
   4. Calling ONNX policy at CTRL_HZ (30 Hz)
   5. Publishing Float64 to each /pug/<joint>_position_controller/command
 
-Observation vector layout (must exactly match rospug_env.py OBS_DIM=53):
+Observation vector layout (must exactly match rospug_env.py OBS_DIM=52):
   [0:3]   velocity command  (vx, vy, yaw_rate)
-  [3:6]   linear velocity   (IMU integration or VE estimate)
-  [6:9]   angular velocity  (gyro xyz, clamped ±15 rad/s to reject servo vibration)
+  [3:6]   base linear velocity (vx, vy, vz)
+  [6:9]   base angular velocity (roll, pitch, yaw rates)
   [9:12]  projected gravity in body frame (from quaternion)
-  [12:24] joint positions   (relative to default_joint_pos, Isaac Lab order)
-  [24:36] joint velocities  (Isaac Lab order)
-  [36:45] previous action   (9-dim)
-  [45:49] CPG phase sin ×4 thighs
-  [49:53] CPG phase cos ×4 thighs
+  [12:24] joint positions   (relative to default_joint_pos)
+  [24:36] joint velocities
+  [36:44] previous action   (8-dim)
+  [44:52] CPG phase sin/cos × 4 thighs
 
 Velocity estimation — SYNLOCO-VE Neural Estimator:
   A 3-layer MLP (512→256→128, ELU) trained on 500k steps of simulation data
@@ -519,32 +518,16 @@ class PugRLNode:
         self._ang_vel = np.zeros(3)  # gyro xyz
         self._lin_vel = np.zeros(3)  # velocity estimate (VE or IMU fallback)
         self._accel_body = np.zeros(3)  # raw IMU linear_acceleration (for fallback)
-        self._prev_action = np.zeros(9)
+        self._prev_action = np.zeros(8)
         self._last_cmd_ctrl = np.zeros(12)  # stores last computed joint angles
         self._imu_recv = False
         self._js_recv = False
         self._imu_stamp = 0.0  # ROS time of last IMU message
         self._js_stamp = 0.0  # ROS time of last JointState message
 
-        # ── Alpha EMA (prevents gait mode thrashing at 50 Hz) ─────────────────
-        # Without smoothing, alpha can swing -1→+1 every step, switching CPG
-        # gaits at the full control frequency which causes chaotic leg movement.
-        # EMA coefficient: 0.85 gives ~3 step time constant (0.06s at 50 Hz).
-        self._alpha_ema = 0.5  # initialised to mid-blend
-        self._alpha_ema_tau = float(rospy.get_param("~alpha_ema_tau", 0.85))
-
         # ── Action EMA (smooths aggressive RL policy output at 30 Hz) ─────────
         # tau = 0.60 gives a decent smoothing without excessive phase delay.
         self._action_ema_tau = float(rospy.get_param("~action_ema_tau", 0.60))
-
-        if self.open_loop:
-            # Pre-seed EMA buffers to completely bypass the ramp-up phase
-            if self.open_loop_gait.lower() == "walk":
-                self._alpha_ema = 0.0
-                self._prev_action[8] = -1.0
-            else:
-                self._alpha_ema = 1.0
-                self._prev_action[8] = 1.0
 
         # ── Startup pre-positioning phase ─────────────────────────────────────
         # Before the amplitude ramp begins, spend N steps commanding all joints
@@ -591,7 +574,7 @@ class PugRLNode:
 
             # Warm-up: pre-compile ONNX JIT kernels so Step 1 latency is normal
             rospy.loginfo("[pug_rl] Running ONNX warm-up pass ...")
-            _dummy = np.zeros((1, 53), dtype=np.float32)
+            _dummy = np.zeros((1, 52), dtype=np.float32)
             for _ in range(3):
                 self._sess.run([self._output_name], {self._input_name: _dummy})
             del _dummy
@@ -615,8 +598,8 @@ class PugRLNode:
         # ── Load obs normalisation stats (from play.py exported obs_stats.npz) ──
         # Isaac Lab EmpiricalNormalization stats; exported automatically by play.py.
         # Place obs_stats.npz alongside policy.onnx on the Jetson before deployment.
-        self._obs_mean = None  # (53,) float32
-        self._obs_var = None  # (53,) float32
+        self._obs_mean = None  # (52,) float32
+        self._obs_var = None  # (52,) float32
         self._obs_clip = 10.0
         self._obs_eps = 1e-8
 
@@ -627,7 +610,7 @@ class PugRLNode:
             self._obs_clip = float(data.get("clip_obs", 10.0))
             self._obs_eps = float(data.get("epsilon", 1e-8))
             rospy.loginfo(
-                f"[pug_rl] Obs stats loaded ✔ (53-dim, clip={self._obs_clip})"
+                f"[pug_rl] Obs stats loaded ✔ (52-dim, clip={self._obs_clip})"
             )
         else:
             rospy.logwarn(
@@ -1299,7 +1282,7 @@ class PugRLNode:
 
     def _build_obs(self, cpg_thigh_phases: np.ndarray) -> np.ndarray:
         """
-        Build the 53-dim observation vector matching Isaac Lab rospug_env.py.
+        Build the 52-dim observation vector matching Isaac Lab rospug_env.py.
 
         Layout (must exactly match _get_observations() in rospug_env.py):
           [0:3]   velocity command  (vx, vy, yaw_rate)
@@ -1308,11 +1291,11 @@ class PugRLNode:
           [9:12]  projected gravity in body frame (from quaternion)
           [12:24] joint positions   (relative to default_joint_pos, Isaac Lab order)
           [24:36] joint velocities  (Isaac Lab order)
-          [36:45] previous action   (9-dim)
-          [45:49] CPG phase sin ×4 thighs
-          [49:53] CPG phase cos ×4 thighs
+          [36:44] previous action   (8-dim)
+          [44:52] CPG phase sin/cos × 4 thighs
         """
-        obs = np.zeros(53, dtype=np.float32)
+        # 52-dim observation vector (hardware available only)
+        obs = np.zeros(52, dtype=np.float32)
 
         # [0:3] velocity command
         obs[0] = self.cmd_vx
@@ -1348,12 +1331,12 @@ class PugRLNode:
         # [24:36] joint velocities
         obs[24:36] = self._joint_vel
 
-        # [36:45] previous action
-        obs[36:45] = self._prev_action
+        # [36:44] previous action (8-dim)
+        obs[36:44] = self._prev_action
 
-        # [45:53] CPG phase sin/cos × 4 thighs (sin4, cos4 interleaved as sin block + cos block)
+        # [44:52] CPG phase sin/cos × 4 thighs (sin4, cos4 interleaved as sin block + cos block)
         # cpg_thigh_phases: [sin_LF, sin_LB, sin_RF, sin_RB, cos_LF, cos_LB, cos_RF, cos_RB]
-        obs[45:53] = cpg_thigh_phases
+        obs[44:52] = cpg_thigh_phases
 
         return obs
 
@@ -1783,30 +1766,21 @@ class PugRLNode:
                 self.target_yaw, self.cmd_yaw - max_delta, self.cmd_yaw + max_delta
             )
 
-            # Decode previous action for gait mixing
-            alpha = (self._prev_action[8] + 1.0) / 2.0
+            # Decode previous action for CPG deltas
             delta_thigh = self._prev_action[:4] * THIGH_DELTA_SCALE
             delta_hip = self._prev_action[4:8] * HIP_DELTA_SCALE
 
             # Advance CPG (SUBSTEPS × DT_PHYS = DT_CTRL seconds of physics)
-            omega_blend = (
-                alpha * self._cpg_trot_native_omega
-                + (1.0 - alpha) * self._cpg_walk_native_omega
-            )
+            omega_blend = self._cpg_trot_native_omega
             self._cpg_trot.omega[:] = omega_blend
-            self._cpg_walk.omega[:] = omega_blend
 
             for _ in range(SUBSTEPS):
                 theta_trot = self._cpg_trot.step(DT_PHYS)
-                theta_walk = self._cpg_walk.step(DT_PHYS)
 
             ctrl_trot = self._cpg_to_joints(
                 theta_trot, delta_thigh, delta_hip, gait_id=1
             )
-            ctrl_walk = self._cpg_to_joints(
-                theta_walk, delta_thigh, delta_hip, gait_id=3
-            )
-            ctrl = alpha * ctrl_trot + (1.0 - alpha) * ctrl_walk
+            ctrl = ctrl_trot
 
             # Update velocity estimate
             self._update_velocity()
@@ -1843,12 +1817,7 @@ class PugRLNode:
 
             if self.open_loop:
                 inference_ms = 0.0
-                action = np.zeros(9, dtype=np.float32)
-                # alpha maps from action[-1, 1] to [0, 1]. Trot = 1.0 (action[8]=1.0), Walk = 0.0 (action[8]=-1.0)
-                if self.open_loop_gait.lower() == "walk":
-                    action[8] = -1.0
-                else:
-                    action[8] = 1.0
+                action = np.zeros(8, dtype=np.float32)
                 raw_action = action
             else:
                 # Policy inference — ONNX (Isaac Lab rsl_rl export)
@@ -1869,25 +1838,11 @@ class PugRLNode:
             # Apply policy deltas on top of CPG
             delta_thigh_new = action[:4] * THIGH_DELTA_SCALE
             delta_hip_new = action[4:8] * HIP_DELTA_SCALE
-            # Isaac Lab maps the raw alpha action [-1, 1] to [0, 1] for blending.
-            alpha_raw = (action[8] + 1.0) / 2.0
-
-            # Alpha EMA low-pass filter — prevents gait-mode thrashing.
-            # Raw alpha can flip sign every step; EMA smooths this into a
-            # gradual gait transition over ~3 steps (~0.06s at 50 Hz).
-            self._alpha_ema = (
-                self._alpha_ema_tau * self._alpha_ema
-                + (1.0 - self._alpha_ema_tau) * alpha_raw
-            )
-            alpha_new = self._alpha_ema
 
             ctrl_trot_p = self._cpg_to_joints(
                 theta_trot, delta_thigh_new, delta_hip_new, gait_id=1
             )
-            ctrl_walk_p = self._cpg_to_joints(
-                theta_walk, delta_thigh_new, delta_hip_new, gait_id=3
-            )
-            ctrl_policy = alpha_new * ctrl_trot_p + (1.0 - alpha_new) * ctrl_walk_p
+            ctrl_policy = ctrl_trot_p
 
             # Save the raw CPG command before startup ramp/pre-pos overrides
             ctrl_cpg_raw = ctrl_policy.copy()
@@ -2045,11 +2000,10 @@ class PugRLNode:
                     "raw": [round(float(v), 4) for v in action],
                     "delta_thigh": [round(float(v), 4) for v in action[:4]],
                     "delta_hip": [round(float(v), 4) for v in action[4:8]],
-                    "alpha_raw": round(float(action[8]), 4),
                     "saturation_frac": round(action_sat_frac, 3),
                 },
                 "cpg": {
-                    "gait_alpha_blended": round(float(alpha_new), 4),
+                    "gait": "TROT",
                     "omega_rad_s": round(float(omega_blend), 4),
                     "freq_hz": round(float(omega_blend) / (2 * math.pi), 3),
                     "theta_per_leg": {
@@ -2088,7 +2042,7 @@ class PugRLNode:
                 pitch_d = math.degrees(self._rpy[1])
                 yaw_d = math.degrees(self._rpy[2])
                 gyro_mag = math.sqrt(sum(v**2 for v in self._ang_vel))
-                gait_name = "TROT" if alpha_new > 0.5 else "WALK"
+                gait_name = "TROT"
                 leg_states = "".join(
                     "S" if theta_trot[IDX[leg][2]] > 0.0 else "W" for leg in LEG_ORDER
                 )  # S=stance W=swing for [lf,lb,rf,rb]
@@ -2097,7 +2051,7 @@ class PugRLNode:
                 rospy.loginfo(f"[pug_rl] {sep}")
                 rospy.loginfo(
                     f"[pug_rl] T={step/CTRL_HZ:.0f}s  step={step}  "
-                    f"GAIT={gait_name}(α={alpha_new:.2f})  "
+                    f"GAIT={gait_name}  "
                     f"ω={omega_blend/(2*math.pi):.2f}Hz  inf={inference_ms:.1f}ms"
                 )
                 rospy.loginfo(
@@ -2119,8 +2073,7 @@ class PugRLNode:
                 )
                 rospy.loginfo(
                     f"[pug_rl] ACTION delta_thigh={[round(float(v),2) for v in action[:4]]}  "
-                    f"delta_hip={[round(float(v),2) for v in action[4:8]]}  "
-                    f"alpha_raw={float(action[8]):+.2f}"
+                    f"delta_hip={[round(float(v),2) for v in action[4:8]]}"
                 )
                 if not self.sim:
                     # Per-servo table: ID | Name | Cmd PWM | Actual PWM | Delta | Range
