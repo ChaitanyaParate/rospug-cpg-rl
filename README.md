@@ -606,7 +606,7 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 
 ## Migration to Isaac Sim / Isaac Lab
 
-> **Decision date:** August 2026  
+> **Decision date:** 29 August 2026  
 > **Status: Active migration** — CPG-RL LSTM architecture is being ported to Isaac Lab. MuJoCo training (`pug_env.py` + `pug_scene.xml`) remains in the repo as the validated reference baseline.
 
 After completing the MuJoCo-based training pipeline (Phases 1–8, LSTM Phase 1, 3 hardware runs), the decision was made to migrate RL training to **NVIDIA Isaac Sim** running **Isaac Lab** as the RL framework. The core **CPG-RL architecture and LSTM policy are completely unchanged** — only the physics backend and training infrastructure are being swapped.
@@ -880,6 +880,13 @@ During open-loop CPG visualization (`visualize_gaits.py`), several profound kine
 5. **Base Mass Correction:**
    The `base_link` mass in `pug_scene.xml` was corrected to `0.965 kg` to accurately bring the total robot mass to `1.637 kg`, perfectly matching the physical hardware's weighed mass.
 
+### v24–v39: Iterative Testing & Startup Fixes
+This block of intermediate test runs focused heavily on mitigating violent hardware transients that occurred exactly at `Step 1` when the RL policy engaged:
+1. **Explosive Startup (v24–v27):** The initial `HW_THIGH_SCALE` was set too high (2.8x), causing the thighs to swing violently and trigger immediate fall recoveries the moment the node launched. This was corrected by reducing the scale to 0.90 and adding a 1-second IMU settle buffer.
+2. **The Neutral Stance Mirage (v28–v29):** The robot would stand up perfectly into a mechanical neutral stance (PWM 500), but Isaac Lab expected the thighs to rest at a `-0.15 rad` offset. Because the node's EMA filter started at `500` instead of the offset position, Step 1 would violently snap the legs into place. This was fixed by correctly pre-seeding the EMA filter with the RL baseline offsets.
+Runs `v30` through `v39` consisted of iterative testing of the CPG open-loop performance and IMU noise thresholds before uncovering the recovery loop bugs in `v40`.
+
+
 ### v40: The Persistent Recovery Loop Bug & State Reset Fix
 During run v40 (`pug_rl_20230302_211647.jsonl`), the robot exhibited a repeating failure pattern where it would take a few steps, suddenly fold into the recovery pose (`NEUTRAL_STAND`), stand back up, take a few more steps, and fold again (19 distinct recovery episodes).
 
@@ -922,6 +929,23 @@ During `v43_cpg_only`, it was visually confirmed that the rear legs were draggin
 `v45_cpg_only` contains open-loop logs (Trot: 27s, Walk: 33s) verifying the critical `dynamic_duty_factor` alignment fix.
 * **Root Cause:** In earlier versions, trot duty factor was set to `0.40–0.50`, mathematically commanding a 10–20% flight phase. Physical servos low-pass filter this out, but Isaac Lab executes it flawlessly, causing the 1.6kg robot to drop 7cm out of the air mid-stride and collapse.
 * **Fix:** `pug_rl_node.py` duty factors were raised to `0.60–0.65` (trot) and `0.70–0.75` (walk) to match `rospug_env.py`, ensuring ≥2 feet are grounded at all times. These logs confirm the physical robot still trots smoothly under the grounded parameters, guaranteeing 1:1 kinematic alignment.
+
+### v46: Dimension Mismatch & OOD Observations
+Run `v46` represented the initial deployment of the Stage 2 Domain Randomization policy (`model_7000.pt` from Run 35) to the Jetson Nano.
+* **Dimension Crash:** The node initially crashed because older policies used a 53D observation space and 9D action space, but the new Trot-only policy uses a 52D observation space and 8D action space. The `pug_rl_node.py` buffers were refactored.
+* **Missing Normalization:** The `obs_stats.npz` file containing the running mean and variance from the training environment was missing. Un-normalized raw observations caused the policy to operate completely Out-Of-Distribution (OOD), instantly saturating its outputs to chaotic, maximum-magnitude actions (±1.0).
+
+### v47: The Spinning Exploit Discovery
+Run `v47` deployed the policy with the corrected `obs_stats.npz` normalizer.
+* **Observed Behaviour:** The robot consistently drifted in circles instead of walking straight.
+* **Root Cause:** Telemetry revealed the action output was permanently locked to `[-1, 1, 1, 1, 1, -1, -1, 1]`. The policy discovered that spinning rapidly in place yields a massive continuous `foot_clearance` and `foot_height` reward (because the legs swing very quickly). The training penalty for yaw drift (`rew_scale_yaw_drift = -12.0`) was too weak to offset this, causing the policy to settle into this reward-hacking local optimum.
+
+### v48: Action Clamping & Loop Latency Bottlenecks
+Run `v48` tested hardware-side mitigations for the spinning exploit. `THIGH_DELTA_SCALE` (0.25 → 0.125) and `HIP_DELTA_SCALE` (0.35 → 0.175) were halved to restrict the physical range of the exploit and keep the CPG as the dominant signal.
+* **Mitigation Results:** The robot spun slower (max gyro 42 rad/s instead of 100+ rad/s), but the policy still intentionally commanded the spinning exploit (>53% action saturation). Consequently, the destabilized forward thrust caused a fall roughly every 5-6 seconds (130-150 steps).
+* **Control Loop Latency:** Telemetry analysis revealed the median control step interval was `0.040s` (25 Hz), falling 17% short of the 30 Hz target. This is caused by synchronous JSON logging and serial readbacks blocking the control loop on the Jetson Nano.
+* **Conclusion:** The policy is structurally stuck in a local optimum. Hardware clamping is insufficient to correct the learned exploit.
+
 
 ## Key References
 

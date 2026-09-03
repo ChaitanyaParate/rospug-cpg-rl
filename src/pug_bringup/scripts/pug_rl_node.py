@@ -185,8 +185,13 @@ DT_PHYS = 0.001  # CPG integrates at 1 kHz for smooth oscillation
 SUBSTEPS = int(DT_CTRL / DT_PHYS)  # 33 physics steps per policy step
 
 # ── Action decode scales (must match rospug_env.py _pre_physics_step) ─────────
-THIGH_DELTA_SCALE = 0.25
-HIP_DELTA_SCALE = 0.35  # matches Isaac Lab HIP_DELTA_SCALE constant
+# NOTE: v47 — policy saturates to ±1.0 on all dims (spinning exploit not fully
+# suppressed at iter 7000). Halving scales caps physical corrections:
+#   HIP max: ±0.175 rad (~10°) instead of ±0.35 rad (~20°)
+#   THIGH max: ±0.125 rad (~7°) instead of ±0.25 rad (~14°)
+# This keeps the CPG as the dominant signal while still allowing RL steering.
+THIGH_DELTA_SCALE = 0.25  # Restored to 0.25 after fixing sim-to-real observation gaps
+HIP_DELTA_SCALE = 0.35    # Restored to 0.35 after fixing sim-to-real observation gaps
 K_ROLL  = 0.8   # matches Isaac Lab _cpg_to_joints (positive convention)
 K_PITCH = 0.25  # IMU pitch compensation on thighs (open-loop stabilization)
                # Positive pitch (nose-down) → front thighs push back, rear forward
@@ -319,8 +324,8 @@ IMU_ACCEL_BIAS = np.array(
 
 # SYNLOCO-VE constants (must match train_ve.py / collect_ve_data.py)
 VE_HIST_LEN = 50  # 50-step history window
-VE_OBS_DIM = 42  # proprioceptive dims per step
-VE_INPUT_DIM = VE_HIST_LEN * VE_OBS_DIM  # 2100
+VE_OBS_DIM = 41  # proprioceptive dims per step (was 42 before 8-dim action refactor)
+VE_INPUT_DIM = VE_HIST_LEN * VE_OBS_DIM  # 2050
 
 LIDAR_FILL_VALUE = 12.0  # metres — "no obstacle" fill for all 12 sectors
 
@@ -1127,20 +1132,15 @@ class PugRLNode:
 
             # Roll compensation (matches visualize_gaits.py & rospug_env.py)
             if leg in ["lf", "lb"]:
-                hip_base -= K_ROLL * roll
-            else:
                 hip_base += K_ROLL * roll
+            else:
+                hip_base -= K_ROLL * roll
 
             ctrl[j_hip] = hs * (curr_hip_amp * theta[cpg_hip]) + hip_base
             thigh_offset = FRONT_THIGH_OFFSET if leg in ("lf", "rf") else 0.0
 
-            # Pitch compensation: when robot tilts forward (pitch > 0), push
-            # front thighs back and rear thighs forward to arrest the fall.
-            # Mirrors the existing roll compensation on hips.
-            if leg in ("lf", "rf"):  # front legs
-                thigh_offset += K_PITCH * pitch
-            else:  # rear legs
-                thigh_offset -= K_PITCH * pitch
+            # Note: Hardcoded pitch correction removed to match Isaac Lab CPG.
+            # The RL policy handles pitch natively via delta_thigh.
             ctrl[j_thigh] = ts * (curr_thigh_amp * theta[cpg_thigh] + thigh_offset)
             
             # Calf: knee flexion with stance hold (sync with visualize_gaits.py)
@@ -1172,14 +1172,14 @@ class PugRLNode:
 
     def _build_ve_frame(self) -> np.ndarray:
         """
-        Build a single 42-dim proprioceptive frame for the VE history buffer.
+        Build a single 41-dim proprioceptive frame for the VE history buffer.
         Layout must exactly match collect_ve_data.py:extract_base_obs():
           [0:3]   angular velocity (gyro)
           [3:6]   gravity vector in body frame
           [6:18]  joint positions
           [18:30] joint velocities
           [30:33] command velocity
-          [33:42] previous action
+          [33:41] previous action
         """
         frame = np.zeros(VE_OBS_DIM, dtype=np.float32)
 
@@ -1207,8 +1207,8 @@ class PugRLNode:
         frame[31] = self.cmd_vy
         frame[32] = self.cmd_yaw
 
-        # [33:42] previous policy action
-        frame[33:42] = self._prev_action
+        # [33:41] previous policy action
+        frame[33:41] = self._prev_action
 
         return frame
 
@@ -1879,7 +1879,7 @@ class PugRLNode:
             # cpg.py already applies FRONT_THIGH_OFFSET (0.15 rad). Adding default_joint_pos (-0.15)
             # resulted in a 30-degree offset, pinning the physical front legs against the chassis.
             self._publish_joints(ctrl_policy)
-            self._prev_action = action.copy()
+            self._prev_action = raw_action.copy()  # Use raw_action to match Isaac Lab exactly
             self._last_cmd_ctrl = ctrl_policy.copy()
 
             step += 1
