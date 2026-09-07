@@ -185,13 +185,11 @@ DT_PHYS = 0.001  # CPG integrates at 1 kHz for smooth oscillation
 SUBSTEPS = int(DT_CTRL / DT_PHYS)  # 33 physics steps per policy step
 
 # ── Action decode scales (must match rospug_env.py _pre_physics_step) ─────────
-# NOTE: v47 — policy saturates to ±1.0 on all dims (spinning exploit not fully
-# suppressed at iter 7000). Halving scales caps physical corrections:
-#   HIP max: ±0.175 rad (~10°) instead of ±0.35 rad (~20°)
-#   THIGH max: ±0.125 rad (~7°) instead of ±0.25 rad (~14°)
-# This keeps the CPG as the dominant signal while still allowing RL steering.
-THIGH_DELTA_SCALE = 0.25  # Restored to 0.25 after fixing sim-to-real observation gaps
-HIP_DELTA_SCALE = 0.35    # Restored to 0.35 after fixing sim-to-real observation gaps
+# v50 analysis: lf delta saturating at -1.0 for 58% of steps, causing FL leg
+# to "open too much" during swing. Reduced from 0.20 to 0.15 to constrain max
+# thigh correction to ±8.6°. Restore when Run 36 converges.
+THIGH_DELTA_SCALE = 0.15  # v51 fix: reduced from 0.20
+HIP_DELTA_SCALE   = 0.28  # v49 fix: reduced from 0.35 — restore when Run 36 converges
 K_ROLL  = 0.8   # matches Isaac Lab _cpg_to_joints (positive convention)
 K_PITCH = 0.25  # IMU pitch compensation on thighs (open-loop stabilization)
                # Positive pitch (nose-down) → front thighs push back, rear forward
@@ -212,16 +210,16 @@ HW_THIGH_SCALE = 0.90  # BASE THIGH_AMP (from visualize_gaits.py) = 0.28 rad.
 # Prevents violent over-amplitude leg swings (Bug 23).
 
 # Physical limit: FL_thi allows +44° forward, so 20° uses 45% of range (safe).
-HW_CALF_SCALE = (
-    1.0  # 1.0 = full amplitude, cubic polynomials handle the non-linear math
-)
+# v50 fix: 0.85 was insufficient (BR_cal stall still occurred). Reducing to 0.70
+# drops max per-step calf sweep to ~19°, fitting within the 40ms servo response window.
+HW_CALF_SCALE = 0.70  # v51 fix: was 0.85 — cuts BACK_CALF_AMP 0.90→0.630 rad
 
 # Apply hardware amplitude overrides — must be AFTER HW_*_SCALE definitions
 # (overrides the values imported from visualize_gaits.py above)
 # BASE values (visualize_gaits.py): THIGH_AMP=0.125, CALF_AMP=0.90
-THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.125 * 2.8 = 0.35 rad
-CALF_AMP = CALF_AMP * HW_CALF_SCALE  # 0.90  * 1.0 = 0.90 rad
-BACK_CALF_AMP = BACK_CALF_AMP * HW_CALF_SCALE
+THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.28 * 0.90 = 0.252 rad (~14.4°)
+CALF_AMP = CALF_AMP * HW_CALF_SCALE      # 0.80 * 0.70 = 0.560 rad (~32.1°)
+BACK_CALF_AMP = BACK_CALF_AMP * HW_CALF_SCALE  # 0.90 * 0.70 = 0.630 rad (~36.1°)
 
 # Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
 # τ=1s (reduced from 2s) flushes gravity-leak drift faster during tilt events
@@ -1481,10 +1479,15 @@ class PugRLNode:
             # This is the most effective smoothing because it works in the actual
             # output space (PWM counts) that the servo motor sees.
             pwm_arr = np.array([p for _, p in cmd_list_raw], dtype=np.float64)
-            pwm_arr = (
-                self._pwm_smooth_alpha * pwm_arr
-                + (1.0 - self._pwm_smooth_alpha) * self._pwm_cmd_prev
-            )
+            # Per-servo EMA: rear calves get heavier smoothing to prevent stall.
+            # SERVO_ID_ORDER = [3,6,9,12, 2,5,8,11, 1,4,7,10]
+            #   idx 2 = ID 9  = BR_cal — 20 stall events / 44.3% lag in v50
+            #   idx 3 = ID 12 = BL_cal — 6 stall events / 28.6% lag in v50
+            # v51 fix: lowered alpha further for rear calves.
+            alpha_arr = np.full(len(pwm_arr), self._pwm_smooth_alpha)
+            alpha_arr[2] = 0.38  # BR_cal (ID 9)  — stall fix (v51: 0.45 -> 0.38)
+            alpha_arr[3] = 0.40  # BL_cal (ID 12) — stall fix (v51: 0.45 -> 0.40)
+            pwm_arr = alpha_arr * pwm_arr + (1.0 - alpha_arr) * self._pwm_cmd_prev
             self._pwm_cmd_prev = pwm_arr.copy()
             cmd_list = [
                 [sid, int(round(pwm))] for sid, pwm in zip(SERVO_ID_ORDER, pwm_arr)

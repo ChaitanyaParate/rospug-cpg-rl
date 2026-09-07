@@ -425,6 +425,14 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v40_cpg_only/` | 100+ | — | 30 | **Recovery Loop & Desync Bug Fixed:** Root-caused infinite recovery loops caused by physically snagged legs. Added state-machine resets and smoothed EMA transitions. |
 | `hardware_run_log/v41_cpg_only/` | 1300+ | — | 30 | **The 500 Delta Bug:** Found catastrophic math error in desync check triggering false-positive recoveries. |
 | `hardware_run_log/v42_cpg_only/` | 740+ | — | 30 | **Gyro Threshold & Node Crash:** Fixed gyro thresholds causing false recoveries, and patched NameError causing torque loss. |
+| `hardware_run_log/v43_cpg_only/` | — | — | 30 | **Rear Knee Contact Discovery:** Rear knees striking ground during stance; decoupled `BACK_CALF_AMP` from swing amplitude. |
+| `hardware_run_log/v44_cpg_only/` | — | — | 30 | **Stable Open-Loop Trot & Walk:** First clean open-loop runs of both gaits using all validated hardware fixes. |
+| `hardware_run_log/v45_cpg_only/` | — | — | 30 | **Duty Factor Alignment:** Eliminated flight phase by raising trot duty factor to 0.65; verified in open-loop. |
+| `hardware_run_log/v46/` | 648 | 32.2s | 30 | **First RL Run (Run 35 policy):** VE frame dim mismatch fixed, obs_stats.npz extracted. OOD gyro (mean 30.7 rad/s) drove hip saturation at 49.5%/50.5%. No recovery gate events. |
+| `hardware_run_log/v47/` | 768 | ~37s | 30 | **Spinning Exploit Detected:** Policy locked to `(1,-1,-1,1)` hip pattern >54% of steps. Robot circled continuously. Traced to weak `rew_scale_yaw_drift=-12.0`. |
+| `hardware_run_log/v48/` | 753 | 36.1s | 30 | **Scale Clamping Test:** Halved THIGH/HIP_DELTA_SCALE. Spinning slowed but exploit persisted (53.1% sat). 5 recovery events. Hardware-side fix insufficient. |
+| `hardware_run_log/v49/` | 1150 | **55.1s** | 30 | **✅ First Clean RL Run:** Run 36 anti-spin policy. Zero recovery gate activations. vx_est=0.166 m/s (83% tracking). BR_cal/BL_cal stall events remain as next bottleneck. |
+| `hardware_run_log/v50/` | 994 | 47.4s | 30 | **Hardware Mitigation Test:** Run 36 policy. Zero recovery gate activations. Reduced THIGH_DELTA_SCALE (0.20) and HW_CALF_SCALE (0.85). Visual issues: FL opening too much (saturation) and BR bending too much (stall). Fixes queued for v51 and retraining. |
 
 ### v3 Run Root Cause Analysis (`pug_rl_20230302_215941.jsonl`)
 
@@ -945,6 +953,27 @@ Run `v48` tested hardware-side mitigations for the spinning exploit. `THIGH_DELT
 * **Mitigation Results:** The robot spun slower (max gyro 42 rad/s instead of 100+ rad/s), but the policy still intentionally commanded the spinning exploit (>53% action saturation). Consequently, the destabilized forward thrust caused a fall roughly every 5-6 seconds (130-150 steps).
 * **Control Loop Latency:** Telemetry analysis revealed the median control step interval was `0.040s` (25 Hz), falling 17% short of the 30 Hz target. This is caused by synchronous JSON logging and serial readbacks blocking the control loop on the Jetson Nano.
 * **Conclusion:** The policy is structurally stuck in a local optimum. Hardware clamping is insufficient to correct the learned exploit.
+
+### v49: First Clean RL Run — Anti-Spin Retrain (Run 36, Stage 0)
+Run `v49` deployed the **Run 36** policy (`2026-09-03_15-24-57/model_3500.pt`), trained from scratch with `rew_scale_yaw_drift = -30.0` (up from -12.0) and `DR_STAGE = 0`.
+* **Key Outcome:** ✅ **Zero recovery gate activations over 55.1 seconds** — the first RL run in the entire deployment history to complete without triggering the recovery gate. The spinning exploit was fully eliminated.
+* **Velocity Tracking:** `vel_est_x` mean = **+0.166 m/s** against a target of 0.20 m/s (83% efficiency). No lateral drift.
+* **Action Pattern:** The constant `(1, -1, -1, 1)` hip pattern (dominant >54% in v47/v48) dropped to 3.7% of steps. The policy learned a near-symmetric gait, with mean delta_hip `[+0.57, -0.55, -0.62, +0.69]`.
+* **Saturation:** 63.8% of steps had saturation ≥ 0.5 (policy near the edge of its action range), but full saturation across all 8 dims was only 0.3%.
+* **⚠️ Rear Calf Servo Stall:** ID 9 (BR_cal) and ID 12 (BL_cal) show serious tracking failures. BR_cal had 24 stall events (max 12 consecutive), with 42.3% of steps lagging >5°. BL_cal had 11 stall events and 32.1% lag. All other servos are acceptable. Likely caused by large `BACK_CALF_AMP` combined with the 25 Hz bus ceiling.
+* **Control Loop:** Achieved ~20.9 Hz (median 40ms step gap), consistent with the bus throughput ceiling documented since v45.
+
+Hardware run log: [`hardware_run_log/v49/README.md`](hardware_run_log/v49/README.md)
+
+### v50: Hardware Mitigation Test (Run 36 Policy)
+Run `v50` tested physical mitigations for the v49 calf stalls: `HW_CALF_SCALE = 0.85`, `THIGH_DELTA_SCALE = 0.20`, and heavier EMA smoothing on the rear calves.
+* **Key Outcome:** ✅ **Zero recovery gate activations** over 47.4 seconds. Stability remained solid.
+* **Action Saturation:** Increased slightly to 65.9% of steps. The policy lazily pegs the hip and thigh actions at the extreme boundaries (`-1.0` or `+1.0`).
+* **Visual Issue 1 (FL "Opening"):** `lf delta_thigh` saturated at `-1.0` (max retraction) 58.4% of the time, fighting the forward CPG swing and visually overextending the leg. 
+* **Visual Issue 2 (BR "Bending" / Stall):** `rb delta_thigh` saturated at `-1.0` 91% of the time. The calf servo (BR_cal) experienced 20 stall events. At peak stance, it failed to track the 25.7° command jump at the 25 Hz bus rate, causing a tracking error of >140 PWM and making the leg appear to bend deeply.
+* **Next Steps:** Hardware limits reduced further for `v51` (`THIGH_DELTA_SCALE=0.15`, `HW_CALF_SCALE=0.70`). Training environment simulation bounds patched to match, and an L2 action penalty proposed for the next retraining run to prevent saturation.
+
+Hardware run log: [`hardware_run_log/v50/README.md`](hardware_run_log/v50/README.md)
 
 
 ## Key References
