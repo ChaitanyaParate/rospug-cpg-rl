@@ -2,12 +2,12 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-Trains a residual PPO policy on top of a Hopf-oscillator CPG prior in MuJoCo, then transfers to hardware.  
-The policy initially used a 9-dim action space that continuously blended Trot and Walk gaits, but has since been simplified to an **8-dim action space** (pure Trot) during the Isaac Lab migration to improve convergence.
+> **Current stack (v46+):** Trains a residual PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. Training uses the `rospug` Isaac Lab extension at `/home/chaitanya/rospug`.
+>
+> **(Legacy, archived):** An earlier version used MuJoCo + Stable-Baselines3. All MuJoCo scripts (`pug_rl/train_ppo.py`, `pug_rl/train_lstm.py`, `pug_rl/pug_env.py`) and runs (`pug_rl/runs/`) are kept for reference but are **no longer the active training path.**
 
-Two policy architectures are supported:
-- **MLP (feedforward)** — `train_ppo.py` — fast to train, robust to latency variance, current deployment baseline.
-- **LSTM (memory-enabled)** — `train_lstm.py` — matches the Visual CPG-RL paper's `LSTM(512)→FC(256)→FC(128)` brain; better energy efficiency and velocity tracking at the cost of stricter latency calibration.
+The policy uses an **8-dim action space** — 4× delta_thigh + 4× delta_hip — as residual corrections on top of the CPG prior. The CPG drives the calf joints directly. One policy architecture is supported in the current stack:
+- **MLP (feedforward)** — RSL-RL PPO — fast inference at 30 Hz on Jetson Nano, current deployment baseline.
 
 ---
 
@@ -15,73 +15,106 @@ Two policy architectures are supported:
 
 ![Coupled Hopf CPG Equation](pug_rl/12-Oscillator_Coupled_Hopf_CPG_Network.png)
 
-Two separate Docker containers keep the RL training stack and the ROS deployment stack independent:
+Two separate environments keep the RL training stack and the ROS deployment stack independent:
 
-| Container | Image | Base | Purpose |
+| Environment | Location | Base | Purpose |
 |---|---|---|---|
-| `rospug_train` | `rospug-train:latest` | Ubuntu 24.04 + CUDA 12.6 | PPO training, MuJoCo simulation, TensorBoard |
-| `rospug_deploy` | `rospug-deploy:latest` | Ubuntu 18.04 + ROS Melodic | ROS middleware, Gazebo, Jetson deployment |
+| **Isaac Lab training** | `~/rospug` (Isaac Lab extension) | Ubuntu 24.04, Python 3.10, CUDA | RSL-RL PPO training, Isaac Sim physics, TensorBoard |
+| **ROS deployment** | `~/rospug-cpg-rl` (this repo) | Ubuntu 18.04 + ROS Melodic (Jetson Nano) | Hardware inference, servo control, IMU, telemetry |
 
----
+> **Docker containers** (`Dockerfile` / `Dockerfile.train`) exist and are kept for reference, but active development uses the native Isaac Lab venv (`~/isaacsim-env`) for training and the Jetson's native ROS Melodic for deployment.
 
-## Quick Start — Training Container
+## Quick Start — Training (Isaac Lab / rospug)
+
+> **This is the active training path.** Legacy MuJoCo scripts (`pug_rl/train_ppo.py`, `pug_rl/train_lstm.py`) are kept in `pug_rl/` for reference but are no longer used.
 
 ```bash
-# Build the training image (first time: ~15 min, downloads ~5 GB of CUDA layers)
+# Activate Isaac Lab venv
+source ~/isaacsim-env/bin/activate
+cd ~/rospug
+
+# Train from scratch (Run 36+ style)
+python scripts/rsl_rl/train.py --task RosPug-Direct-v0 --headless
+
+# Resume from a specific checkpoint
+python scripts/rsl_rl/train.py --task RosPug-Direct-v0 --headless \
+    --load_run 2026-09-08_10-50-53 --checkpoint model_4000.pt
+
+# Play / visualise a checkpoint
+python scripts/rsl_rl/play.py --task RosPug-Direct-v0 \
+    --load_run 2026-09-08_10-50-53 --checkpoint model_4000.pt
+
+# Export policy to ONNX (done automatically by play.py → logs/.../exported/)
+# Then copy to the robot deployment folder:
+cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.onnx \
+   ~/rospug-cpg-rl/src/pug_bringup/scripts/exported/
+cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.onnx.data \
+   ~/rospug-cpg-rl/src/pug_bringup/scripts/exported/
+cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.pt \
+   ~/rospug-cpg-rl/src/pug_bringup/scripts/exported/
+
+# obs_stats.npz is NOT auto-exported by play.py — extract manually:
+python3 << 'EOF'
+import torch, numpy as np
+CKPT = "logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/model_4000.pt"
+ckpt = torch.load(CKPT, map_location='cpu', weights_only=False)
+actor = ckpt['actor_state_dict']
+np.savez(
+    "../rospug-cpg-rl/src/pug_bringup/scripts/exported/obs_stats.npz",
+    mean=actor['obs_normalizer._mean'].numpy().astype('float32').squeeze(),
+    var=actor['obs_normalizer._var'].numpy().astype('float32').squeeze(),
+)
+EOF
+
+# Launch TensorBoard
+tensorboard --logdir logs/rsl_rl --host 0.0.0.0 --port 6006
+```
+
+**Training key config files:**
+
+| File | Purpose |
+|---|---|
+| `source/rospug/rospug/tasks/direct/rospug/rospug_env.py` | Environment, CPG, rewards, observations |
+| `source/rospug/rospug/robots/cpg.py` | CPG amplitudes, signs, scales |
+| `source/rospug/rospug/tasks/direct/rospug/agents/rsl_rl_ppo_cfg.py` | PPO hyperparameters |
+
+<details>
+<summary>▶ Legacy: Docker-based MuJoCo/SB3 training (archived)</summary>
+
+```bash
+# Build the training image (first time: ~15 min)
 docker compose build rospug_train
 
 # Start an interactive session
 docker compose run --rm -w /root/pug_ws rospug_train bash
 
 # Inside the container — headless MuJoCo gait visualiser
-cd ~/pug_ws
 python3 pug_rl/visualize_gaits.py --gait trot
-
-# Or with turning
 python3 pug_rl/visualize_gaits.py --gait trot --turn-strategy tank --turn-rate 1.0
 
-# ── MLP Policy (fast, latency-robust) ─────────────────────
-# Train from scratch
+# Train MLP from scratch (Stable-Baselines3)
 python3 pug_rl/train_ppo.py --run-name my_run --timesteps 1000000
 
 # Resume MLP from checkpoint
 python3 pug_rl/train_ppo.py \
     --resume pug_rl/runs/mixed_phase8_gentle_highspeed/best_model \
-    --timesteps 1000000 \
-    --run-name mixed_phase9 \
-    --lr 1e-5
+    --timesteps 1000000 --run-name mixed_phase9 --lr 1e-5
 
-# ── LSTM Policy (memory-enabled, energy-efficient) ──────────
-# Train LSTM from scratch (3M steps recommended)
+# Train LSTM from scratch (sb3-contrib RecurrentPPO, 3M steps recommended)
 python3 pug_rl/train_lstm.py \
-    --run-name lstm_phase1_foundation \
-    --timesteps 3000000 \
-    --lr 2e-4
+    --run-name lstm_phase1_foundation --timesteps 3000000 --lr 2e-4
 
-# Resume LSTM from checkpoint
-python3 pug_rl/train_lstm.py \
-    --resume pug_rl/runs/lstm_phase1_foundation/best_model \
-    --timesteps 2500000 \
-    --run-name lstm_phase2 \
-    --lr 5e-5
-
-# ── Evaluate ────────────────────────────────────────────────
-# Evaluate MLP policy
+# Evaluate MLP
 python3 pug_rl/eval_policy.py \
     --run pug_rl/runs/mixed_phase8_gentle_highspeed \
     --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0
 
-# Evaluate LSTM policy (--recurrent flag required)
+# Evaluate LSTM (--recurrent required)
 python3 pug_rl/eval_policy.py \
     --run pug_rl/runs/lstm_phase1_foundation \
     --episodes 3 --vx 0.3 --vy 0.0 --yaw 0.0 --recurrent
 
-# Live 3D viewer with LSTM
-python3 pug_rl/eval_policy.py \
-    --run pug_rl/runs/lstm_phase1_foundation \
-    --episodes 1 --vx 0.3 --recurrent --live
-
-# Launch TensorBoard (accessible at http://localhost:6006)
+# TensorBoard
 tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
 ```
 
@@ -93,17 +126,29 @@ tensorboard --logdir pug_rl/runs --host 0.0.0.0 --port 6006
 | `--vy` (lateral) | −0.1 m/s | +0.1 m/s | |
 | `--yaw` (turn rate) | −0.4 rad/s | +0.4 rad/s | |
 
-> **Note:** `eval_policy.py` uses `--run <run_dir>` (the folder) and automatically loads
-> `best_model.zip` and `vecnormalize.pkl` from that directory. Do **not** append `.zip` to the path.  
-> Add `--recurrent` when evaluating any LSTM (`train_lstm.py`) checkpoint — omitting it will silently ignore the LSTM hidden state and produce garbage actions.
+> `eval_policy.py` uses `--run <run_dir>` and auto-loads `best_model.zip` + `vecnormalize.pkl`. Add `--recurrent` for any LSTM checkpoint.
 
-Available `--gait` options: `trot`, `amble`, `walk`, `all`  
-Available `--turn-strategy` options: `none`, `aa`, `asl`, `tank`  
-`--turn-rate`: `-1.0` (right) → `0.0` (straight) → `+1.0` (left)
+Available `--gait`: `trot`, `amble`, `walk`, `all` | `--turn-strategy`: `none`, `aa`, `asl`, `tank`
+</details>
 
----
+## Quick Start — Deployment / ROS (Gazebo Simulation)
 
-## Quick Start — Deployment / ROS Container (Gazebo Simulation)
+> **Note:** Active deployment no longer uses Docker. The ROS node runs natively on the Jetson Nano under ROS Melodic. Gazebo simulation is available for local testing.
+
+```bash
+# (On development machine with ROS Melodic + catkin workspace built)
+cd ~/rospug-cpg-rl
+source devel/setup.bash
+
+# Run the RL policy in Gazebo simulation (open-loop CPG test)
+roslaunch pug_bringup pug_rl_hw.launch open_loop:=true sim:=true
+
+# Run RL closed-loop in simulation
+roslaunch pug_bringup pug_rl_hw.launch sim:=true
+```
+
+<details>
+<summary>▶ Legacy: Docker-based Gazebo simulation (MuJoCo/SB3 era)</summary>
 
 ```bash
 # Allow Docker to use the host X11 display (for Gazebo GUI)
@@ -118,10 +163,11 @@ cd ~/pug_ws
 catkin_make -DCATKIN_BLACKLIST_PACKAGES="pug_peripherals"
 source devel/setup.bash
 
-# Run the RL policy in Gazebo simulation
+# Run the RL policy in Gazebo simulation (old SB3 .zip model)
 ~/rl_venv/bin/python src/pug_bringup/scripts/pug_rl_node.py \
     _model_path:=best_model.zip _recurrent:=true _sim:=true
 ```
+</details>
 
 ---
 
@@ -153,42 +199,87 @@ Connect to the robot over WiFi (`HW*`, pw: `hiwonder`) and SSH in.
 ```bash
 # ── On the Jetson Nano ─────────────────────────────────────────
 
-# 1. Install Python 3.8 venv dependencies (one-time setup, may need --trusted-host flags on campus network)
-~/rl_venv/bin/pip install --trusted-host pypi.org --trusted-host pypi.python.org \
-    --trusted-host files.pythonhosted.org netifaces numpy scipy stable-baselines3 sb3-contrib
-
-# 2. Stop the background auto-start service (locks the serial port otherwise)
+# 1. Stop the background auto-start service (locks the serial port otherwise)
 sudo systemctl stop pug_bringup.service
 sudo systemctl disable pug_bringup.service    # prevent it restarting on reboot
 
-# 3. Kill any stale ROS processes
+# 2. Kill any stale ROS processes
 sudo killall -9 rosmaster roslaunch python python3
 
-# 4. Start ROS master (in a separate terminal or screen session)
+# 3. Start ROS master (in a separate terminal or screen session)
 roscore &
 
-# 5. Start the minimal hardware drivers (servos + IMU filter only — no camera, lidar)
+# 4. Launch the RL node (recommended — uses the launch file with all correct params)
+roslaunch pug_bringup pug_rl_hw.launch
+
+# ── Common overrides ─────────────────────────────────────────
+# Open-loop CPG only (no RL, safe for testing servo motion):
+roslaunch pug_bringup pug_rl_hw.launch open_loop:=true
+
+# Custom forward velocity (default 0.2 m/s):
+roslaunch pug_bringup pug_rl_hw.launch cmd_vx:=0.15
+
+# Custom policy path:
+roslaunch pug_bringup pug_rl_hw.launch model_path:=/abs/path/to/policy.onnx
+
+# ── Telemetry logs are saved to: ───────────────────────────────
+ls ~/pug_rl_logs/*.jsonl
+```
+
+<details>
+<summary>▶ Legacy: Direct Python invocation (before pug_rl_hw.launch existed)</summary>
+
+```bash
+# Install Python 3.8 venv dependencies (one-time setup)
+~/rl_venv/bin/pip install --trusted-host pypi.org --trusted-host pypi.python.org \
+    --trusted-host files.pythonhosted.org netifaces numpy scipy stable-baselines3 sb3-contrib
+
+# Start the minimal hardware drivers separately (old flow required this)
 roslaunch pug_bringup driver.launch
 
-# 6. In a new terminal — run the RL node
+# Direct node invocation (old SB3 .zip model, 50 Hz, recurrent LSTM)
 cd ~/pug/src/pug_bringup/scripts
 ~/rl_venv/bin/python pug_rl_node.py \
     _model_path:=best_model.zip \
     _recurrent:=true \
     _ctrl_hz:=50
 
-# ── To switch between hardware and Gazebo: ─────────────────────
-# Hardware mode (default, _sim omitted or false):
+# Hardware mode (non-recurrent MLP, old style):
 ~/rl_venv/bin/python pug_rl_node.py _model_path:=best_model.zip _recurrent:=true
 
-# Gazebo simulation mode:
+# Gazebo simulation mode (old style):
 ~/rl_venv/bin/python pug_rl_node.py _model_path:=best_model.zip _recurrent:=true _sim:=true
-
-# ── Telemetry logs are saved to: ───────────────────────────────
-ls ~/pug_rl_logs/*.jsonl
 ```
+</details>
 
 > **Warning:** When starting the RL node on hardware, the robot will attempt to stand and walk immediately. Hold it suspended by the chassis when first testing, and lower it to the ground only after verifying the leg motions look correct.
+
+### Observation Normaliser (`obs_stats.npz`)
+
+The policy was trained with an `EmpiricalNormalization` wrapper that records the running mean and variance of every observation dimension. The hardware node applies the same normalisation at inference time:
+```
+obs_normalized = clip((obs - mean) / sqrt(var + 1e-8), -10.0, +10.0)
+```
+The file **must** be placed alongside `policy.onnx` in `src/pug_bringup/scripts/exported/` before each hardware run. Without it, the node will warn and run un-normalised (strongly discouraged — the policy will receive completely OOD inputs and output erratic actions).
+
+**Regenerating after a new training run:**
+```bash
+# Extract the normaliser from the model checkpoint
+source ~/isaacsim-env/bin/activate
+python3 << 'EOF'
+import torch, numpy as np
+CKPT = "/path/to/logs/.../model_XXXX.pt"   # ← update to your checkpoint
+OUT  = "src/pug_bringup/scripts/exported/obs_stats.npz"
+ckpt = torch.load(CKPT, map_location='cpu', weights_only=False)
+actor = ckpt['actor_state_dict']
+mean = actor['obs_normalizer._mean'].numpy().astype(np.float32).squeeze()
+var  = actor['obs_normalizer._var'].numpy().astype(np.float32).squeeze()
+np.savez(OUT, mean=mean, var=var)
+print(f"Saved {mean.shape[0]}-dim obs_stats to {OUT}")
+EOF
+```
+
+> ⚠️ **Zero-variance dims (dims 1 & 2 — `vy` and `yaw_rate`):** These commands were always `0` during training (`DR_STAGE=0`, straight-line only), so their variance is `0.0`. The normaliser produces `(0−0)/√(0+1e-8) = 0.0` — safe when the command is zero. However, **if you ever command non-zero `vy` or `yaw_rate`, those observation dimensions will be heavily out-of-distribution** and the policy may behave erratically. A new training run with mixed heading/lateral commands is needed before non-zero `vy`/`yaw` can be safely used.
 
 ---
 
@@ -210,65 +301,51 @@ HW_CALF_OFFSET_BACK   = 0.00
 ## Repository Structure
 
 ```
-rospug_ws/
-├── Dockerfile                       # Deployment image (ROS Melodic, Ubuntu 18.04)
-├── Dockerfile.train                 # Training image  (CUDA 12.6, Ubuntu 24.04)
-├── docker-compose.yml               # Both services: rospug_train + rospug_deploy
-├── docker-entrypoint.sh             # Deployment entrypoint (sources ROS + workspace)
-├── docker-entrypoint-train.sh       # Training entrypoint  (GPU check, no ROS)
-├── hardware_run_log/                # Telemetry from physical hardware runs (JSONL)
-├── actuator_data/
-│   └── final_dataset/               # Combined actuator identification dataset (9,042 steps)
-│       ├── actuator_dataset_merged.json              # Active sweeps — isolated per-joint excitation
-│       ├── trot_dataset.json         # Converted from v44 trot.jsonl (979 steps, ground locomotion)
-│       ├── walk_dataset.json         # Converted from v44 walk.jsonl (863 steps, ground locomotion)
-│       └── README.md                 # Dataset description and training instructions
-├── papers/
-│   ├── Visual CPG-RL.pdf            # PMTG architecture reference
-│   ├── SYNLOCO.pdf                  # CPG + RL hybrid locomotion baseline
-│   └── SYNLOCO-VE_*.pdf             # Neural velocity estimator architecture (Section 4.2)
-├── src/
-│   ├── pug_description/             # Official Hiwonder URDF, meshes, xacro
-│   │   └── meshes/                  # 14× .STL files
-│   ├── pug_bringup/
-│   │   ├── launch/
-│   │   │   ├── driver.launch        # Minimal hardware stack (servos + IMU + camera)
-│   │   │   └── base.launch          # Full stack (includes lidar, oled, joystick)
-│   │   └── scripts/
-│   │       ├── pug_rl_node.py           # RL deployment node (hardware + sim modes) — FROZEN
-│   │       └── collect_actuator_data.py # Actuator characterisation + JSONL dataset converter
-│   └── pug_driver/
-│       └── ros_robot_controller/    # Hiwonder hardware SDK + ROS bridge
-└── pug_rl/                          # RL sub-project (see pug_rl/README.md)
-    ├── models/
-    │   └── pug_scene.xml            # MuJoCo scene — warehouse with obstacles
-    ├── visualize_gaits.py           # Hopf CPG visualiser + closed-loop IMU stabilisation
-    ├── pug_env.py                   # Gymnasium environment (PugEnv) — 9-dim action space
-    ├── train_ppo.py                 # MLP-PPO training script (Stable-Baselines3)
-    ├── train_lstm.py                # RecurrentPPO LSTM training script (sb3-contrib)
-    ├── eval_policy.py               # Headless / live / video policy evaluator
-    ├── collect_ve_data.py           # SYNLOCO-VE: collects 50-step proprioception history dataset
-    ├── train_ve.py                  # SYNLOCO-VE: trains MLP velocity estimator (512→256→128, ELU)
-    ├── ve_dataset/
-    │   ├── X_train.npy              # (500000, 2100) — 50 steps × 42 proprioceptive dims
-    │   ├── Y_train.npy              # (500000, 3)    — ground-truth [vx, vy, vz]
-    │   └── collect_log.txt          # Data collection run log
-    ├── runs/
-    │   ├── mixed_phase5_cpg_v2/     # ← CURRENT BEST MLP (4,059 ± 95 @ step 2.48M)
-    │   │   ├── best_model.zip
-    │   │   └── vecnormalize.pkl
-    │   ├── mixed_phase8_gentle_highspeed/  # ← HW-SYNCED MLP (0.40 m/s cap)
-    │   │   ├── best_model.zip
-    │   │   └── vecnormalize.pkl
-    │   ├── lstm_phase1_foundation/   # ← CURRENT LSTM BEST (deployed on hardware)
-    │   │   ├── best_model.zip       ← DEPLOYED ON JETSON NANO
-    │   │   └── vecnormalize.pkl
-    │   └── ve_estimator/            # SYNLOCO-VE velocity estimator
-    │       ├── ve_best.pt           ← BEST VE CHECKPOINT (epoch 197, val_loss=0.001048)
-    │       ├── ve_best_scripted.pt  ← TorchScript export (for ROS deployment)
-    │       └── train_log.txt        # Training log (200 epochs)
-    └── README.md                    # Detailed technical documentation
+rospug-cpg-rl/                           # ← This repo (ROS deployment)
+├── Dockerfile                           # Legacy deployment image (ROS Melodic, Ubuntu 18.04)
+├── Dockerfile.train                     # Legacy training image (CUDA 12.6, Ubuntu 24.04)
+├── docker-compose.yml                   # Legacy: rospug_train + rospug_deploy services
+├── README.md                            # This file
+├── COMMANDS.md                          # Quick reference command cheatsheet
+├── actuator_data/                       # Servo characterisation dataset
+│   └── final_dataset/actuator_dataset.json  # Neutral PWM offsets for all 12 joints
+├── isaac_sim_assets/                    # Isaac Sim-ready URDF + meshes
+│   └── pug.urdf
+├── hardware_run_log/                    # Per-run telemetry logs and analysis (JSONL)
+│   ├── v49/  ← First clean RL run (zero recovery gate activations)
+│   │   ├── README.md
+│   │   └── pug_rl_*.jsonl
+│   └── v50/  ← Latest run (hardware mitigation test)
+│       ├── README.md
+│       └── pug_rl_*.jsonl
+├── pug_rl/                              # ⚠️ LEGACY MuJoCo/SB3 RL stack — ARCHIVED, not active
+│   ├── models/pug_scene.xml            # MuJoCo scene (legacy)
+│   ├── visualize_gaits.py              # Hopf CPG visualiser (shared with deployment node)
+│   ├── pug_env.py                      # Legacy Gymnasium env (9-dim action, MuJoCo)
+│   ├── train_ppo.py                    # Legacy MLP-PPO (Stable-Baselines3) — ARCHIVED
+│   ├── train_lstm.py                   # Legacy RecurrentPPO LSTM (sb3-contrib) — ARCHIVED
+│   ├── eval_policy.py                  # Legacy policy evaluator — ARCHIVED
+│   └── runs/                           # Legacy SB3 checkpoints (.zip + vecnormalize.pkl)
+└── src/                                # ROS Melodic catkin workspace
+    ├── pug_bringup/
+    │   ├── launch/
+    │   │   ├── pug_rl_hw.launch        # ← PRIMARY LAUNCH FILE for hardware RL runs
+    │   │   └── driver.launch           # Hardware driver (servos + IMU only)
+    │   └── scripts/
+    │       ├── pug_rl_node.py          # ← MAIN DEPLOYMENT NODE (Isaac Lab ONNX policy)
+    │       └── exported/               # Deployed model artefacts (copy from ~/rospug/logs/.../exported/)
+    │           ├── policy.onnx         # ONNX policy (exported by play.py)
+    │           ├── policy.onnx.data    # ONNX external data
+    │           ├── policy.pt           # TorchScript policy (JIT export)
+    │           └── obs_stats.npz       # Observation normaliser (mean + var, 52-dim, extracted manually)
+    ├── pug_description/                # URDF + meshes
+    └── pug_driver/
+        └── ros_robot_controller/       # Hiwonder hardware SDK + ROS bridge
 ```
+
+> **Active training repo:** `~/rospug` (Isaac Lab extension, separate from this repo).  
+> See the [Quick Start — Training](#quick-start--training-isaac-lab--rospug) section above for the current workflow.
+
 
 ---
 
@@ -974,6 +1051,8 @@ Run `v50` tested physical mitigations for the v49 calf stalls: `HW_CALF_SCALE = 
 * **Next Steps:** Hardware limits reduced further for `v51` (`THIGH_DELTA_SCALE=0.15`, `HW_CALF_SCALE=0.70`). Training environment simulation bounds patched to match, and an L2 action penalty proposed for the next retraining run to prevent saturation.
 
 Hardware run log: [`hardware_run_log/v50/README.md`](hardware_run_log/v50/README.md)
+
+> ⚠️ **obs_stats.npz note:** The `obs_stats.npz` for the model_4000 checkpoint was manually extracted from the `.pt` checkpoint after the run, as `play.py` does not automatically export it. See the [Observation Normaliser](#observation-normaliser-obs_statsnpz) section above for the regeneration procedure. Dims 1 and 2 (`vy`, `yaw_rate`) have zero variance — safe for straight-line walking but OOD if non-zero lateral/heading commands are used.
 
 
 ## Key References
