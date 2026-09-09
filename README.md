@@ -358,7 +358,7 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 | Power | 11.1V 3S LiPo (9.6V min – 12.6V max); measured sag ~50–170 mV under 12-servo hold |
 | Onboard compute | Jetson Nano, Ubuntu 18.04, ROS Melodic |
 | Perception | MS200 pulsed TOF Lidar (13.4m max range, 0.1m min, 7–15 Hz) |
-| Dev machine | Acer Predator PT315-52, GTX 1650 Ti (4 GB VRAM), CUDA 12.6 |
+| Dev machine | Lenovo LOQ, RTX 5050 (8 GB VRAM), CUDA 12.6 |
 
 ---
 
@@ -376,7 +376,7 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 | RTT p5–p95 | **17–31 ms** | `DR_LATENCY_RANGE` (calibrated in `pug_env.py`) |
 | Effective observation rate | **46.9 Hz** | Cannot poll servos faster than this |
 | Command write rate (100 Hz, 12 servos) | ✅ **100.0 Hz** achieved | Policy can command at 100 Hz |
-| **Actual Jetson inference rate** | **~49–51 Hz** | LSTM takes ~14 ms; effective rate is half the configured 100 Hz |
+| **Actual Closed-Loop Rate** | **~20–25 Hz** | MLP + telemetry drops rate to ~40–50ms step gaps |
 | Max RTT spike | 111.4 ms | Include in latency buffer; not a typical value |
 
 > ⚠️ **SDK Timing Bug (Fixed):** The Hiwonder SDK's `bus_servo_set_position` expects duration in **seconds** (it multiplies by 1000 internally). Passing millisecond values (e.g. 33) caused the STM32 to block the serial bus for 33 seconds, leading to immediate `STALE READ!` timeouts when trying to query servo positions. This was corrected in both `collect_actuator_data.py` and `pug_rl_node.py`.
@@ -392,10 +392,11 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 | **-3 dB bandwidth (Bode)** | **5.5 Hz** | **5.5 Hz** | **5.5 Hz** |
 | Step rise time (large signal) | 120.3 ms | 78.4 ms | 100.7 ms |
 | Step settling time (2%) | 237.3 ms | 231.9 ms | 221.6 ms |
-| Backlash | 0.00021 rad | 0.00021 rad | **0.00168 rad** |
-| Global MAE (Cubic Polynomial Fits) | **0.0157 rad (0.90°)** | **0.0157 rad (0.90°)** | **0.0157 rad (0.90°)** |
+| Internal Servo Backlash | 0.00021 rad | 0.00021 rad | 0.00168 rad |
+| External Output Play | N/A | N/A | **0.052–0.087 rad (3–5°)** |
+| Global MAE (Cubic Fits) | N/A (Linear) | N/A (Linear) | **0.0157 rad (0.90°)** |
 
-> CPG commands above **1.5 Hz** accumulate >40° phase lag on the thigh. Calf has 8× more backlash than hip/thigh due to the four-bar linkage.
+> CPG commands above **1.5 Hz** accumulate >40° phase lag on the thigh. The calf has ~250× more external backlash than the hip/thigh internal backlash due to the four-bar linkage.
 
 ### Joint Configuration — Validated Hardware Reference
 
@@ -508,8 +509,8 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v46/` | 648 | 32.2s | 30 | **First RL Run (Run 35 policy):** VE frame dim mismatch fixed, obs_stats.npz extracted. OOD gyro (mean 30.7 rad/s) drove hip saturation at 49.5%/50.5%. No recovery gate events. |
 | `hardware_run_log/v47/` | 768 | ~37s | 30 | **Spinning Exploit Detected:** Policy locked to `(1,-1,-1,1)` hip pattern >54% of steps. Robot circled continuously. Traced to weak `rew_scale_yaw_drift=-12.0`. |
 | `hardware_run_log/v48/` | 753 | 36.1s | 30 | **Scale Clamping Test:** Halved THIGH/HIP_DELTA_SCALE. Spinning slowed but exploit persisted (53.1% sat). 5 recovery events. Hardware-side fix insufficient. |
-| `hardware_run_log/v49/` | 1150 | **55.1s** | 30 | **✅ First Clean RL Run:** Run 36 anti-spin policy. Zero recovery gate activations. vx_est=0.166 m/s (83% tracking). BR_cal/BL_cal stall events remain as next bottleneck. |
-| `hardware_run_log/v50/` | 994 | 47.4s | 30 | **Hardware Mitigation Test:** Run 36 policy. Zero recovery gate activations. Reduced THIGH_DELTA_SCALE (0.20) and HW_CALF_SCALE (0.85). Visual issues: FL opening too much (saturation) and BR bending too much (stall). Fixes queued for v51 and retraining. |
+| `hardware_run_log/v49/` | 1150 | **55.1s** | 30 | **First Real RL Walk:** Run 36 anti-spin policy. Recovery gate fired **10 episodes / 193 steps (14.4%)** — triggered by bus-chatter gyro saturation (±128 rad/s), not real falls (chassis upright throughout). vx_est=0.166 m/s (83% tracking). BR_cal/BL_cal stall events remain as next bottleneck. |
+| `hardware_run_log/v50/` | 994 | 47.4s | 30 | **Hardware Mitigation Test:** Run 36 policy. Recovery gate fired **8 episodes / 148 steps (13.0%)** — same bus-chatter gyro artifact as v49, no real falls. Reduced THIGH_DELTA_SCALE (0.20) and HW_CALF_SCALE (0.85). Visual issues: FL opening too much (saturation) and BR bending too much (stall). Fixes queued for v51 and retraining. |
 
 ### v3 Run Root Cause Analysis (`pug_rl_20230302_215941.jsonl`)
 
@@ -754,7 +755,7 @@ While the core CPG and RL algorithms remain, several key architectural simplific
 | **Gait Configuration** | 🔄 **Changed** — Walk oscillator removed. Trains exclusively on pure **Trot** to eliminate blend-state instability. |
 | **Actuator Model** | 🔄 **Changed** — Replaced naive first-order filter with **ActuatorNetMLP** trained on Jetson telemetry. |
 | **Observation Space** | 🔄 **Changed (53D → 52D)** — `prev_action` is now 8-dim due to the removal of gait blending. |
-| **Hardware Deployment** | ✅ Unchanged — Jetson Nano, `pug_rl_node.py`, 50 Hz |
+| **Hardware Deployment** | ✅ Unchanged — Jetson Nano, `pug_rl_node.py`, ~20-25 Hz |
 | **Reward Function Structure** | ✅ Migrated — same core terms, recalibrated weights for Isaac Lab (added GPO bounding). |
 
 ### Isaac Sim Import Quick Reference
@@ -1033,7 +1034,7 @@ Run `v48` tested hardware-side mitigations for the spinning exploit. `THIGH_DELT
 
 ### v49: First Clean RL Run — Anti-Spin Retrain (Run 36, Stage 0)
 Run `v49` deployed the **Run 36** policy (`2026-09-03_15-24-57/model_3500.pt`), trained from scratch with `rew_scale_yaw_drift = -30.0` (up from -12.0) and `DR_STAGE = 0`.
-* **Key Outcome:** ✅ **Zero recovery gate activations over 55.1 seconds** — the first RL run in the entire deployment history to complete without triggering the recovery gate. The spinning exploit was fully eliminated.
+* **Key Outcome:** ⚠️ **Recovery gate fired 10 times (193 steps, 14.4% of run)** — each episode triggered by STM32 bus-chatter saturating the raw gyro to ±128 rad/s, not a real fall. The chassis remained upright throughout (roll/pitch returned to ~1° within 2 steps after every episode). **No real falls** over 55.1 seconds. The spinning exploit was fully eliminated.
 * **Velocity Tracking:** `vel_est_x` mean = **+0.166 m/s** against a target of 0.20 m/s (83% efficiency). No lateral drift.
 * **Action Pattern:** The constant `(1, -1, -1, 1)` hip pattern (dominant >54% in v47/v48) dropped to 3.7% of steps. The policy learned a near-symmetric gait, with mean delta_hip `[+0.57, -0.55, -0.62, +0.69]`.
 * **Saturation:** 63.8% of steps had saturation ≥ 0.5 (policy near the edge of its action range), but full saturation across all 8 dims was only 0.3%.
@@ -1044,7 +1045,7 @@ Hardware run log: [`hardware_run_log/v49/README.md`](hardware_run_log/v49/README
 
 ### v50: Hardware Mitigation Test (Run 36 Policy)
 Run `v50` tested physical mitigations for the v49 calf stalls: `HW_CALF_SCALE = 0.85`, `THIGH_DELTA_SCALE = 0.20`, and heavier EMA smoothing on the rear calves.
-* **Key Outcome:** ✅ **Zero recovery gate activations** over 47.4 seconds. Stability remained solid.
+* **Key Outcome:** ⚠️ **Recovery gate fired 8 times (148 steps, 13.0% of run)** — same bus-chatter gyro artifact as v49. No real falls over 47.4 seconds.
 * **Action Saturation:** Increased slightly to 65.9% of steps. The policy lazily pegs the hip and thigh actions at the extreme boundaries (`-1.0` or `+1.0`).
 * **Visual Issue 1 (FL "Opening"):** `lf delta_thigh` saturated at `-1.0` (max retraction) 58.4% of the time, fighting the forward CPG swing and visually overextending the leg. 
 * **Visual Issue 2 (BR "Bending" / Stall):** `rb delta_thigh` saturated at `-1.0` 91% of the time. The calf servo (BR_cal) experienced 20 stall events. At peak stance, it failed to track the 25.7° command jump at the 25 Hz bus rate, causing a tracking error of >140 PWM and making the leg appear to bend deeply.
@@ -1065,4 +1066,4 @@ Hardware run log: [`hardware_run_log/v50/README.md`](hardware_run_log/v50/README
 | Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept adapted for 12-oscillator quadruped leg-phase network |
 | **Gait characterisation and classification in horses** (`papers/`) | Biomechanical ground truth: duty factor decays dynamically with speed |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |
-| Bellegarda & Ijspeert 2022 — *IROS* | PMTG: RL modulating CPG oscillator setpoints directly |
+| Bellegarda & Ijspeert 2022 — *IEEE RA-L* | PMTG: RL modulating CPG oscillator setpoints directly |

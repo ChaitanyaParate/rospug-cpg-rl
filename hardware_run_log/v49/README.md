@@ -17,12 +17,12 @@
 | Wall duration | 55.1 s |
 | Commanded ctrl_hz | 30 Hz |
 | Achieved ctrl rate | **~20.9 Hz** (median step gap: 40ms) |
-| Recovery gate events | **0** ✅ |
-| Falls | 0 |
-| Max \|roll\| | 49.4° (brief tilt, robot recovered autonomously) |
-| Max \|pitch\| | 39.3° |
+| Recovery gate activations | **193 steps / 10 episodes** ⚠️ |
+| Falls | 0 (robot upright throughout) |
+| Max \|roll\| | 49.4° (IMU spike during bus chatter, not a real tilt) |
+| Max \|pitch\| | 50.5° (same) |
 
-> ✅ **First RL run with zero recovery gate activations.** The robot walked continuously for 55 seconds without the recovery gate triggering once.
+> ⚠️ **Recovery gate fired 10 times (193 steps, 14.4% of run).** Each episode was triggered by gyro saturation from STM32 bus-chatter vibration (peak gyro: ±128 rad/s), **not a real fall** — immediately after each episode the robot's roll/pitch returned to ~1° confirming the chassis remained upright throughout. This is the known bus-vibration-induced gyro spike artifact first documented in v28.
 
 ---
 
@@ -96,9 +96,9 @@ Mean delta_hip `[lf, lb, rf, rb]`: `[+0.572, -0.546, -0.623, +0.685]` — near-s
 | Mid 383 steps | -0.6° | 48.2° | -1.7° | 39.2° |
 | Last 383 steps | -0.9° | 49.4° | -2.2° | 37.1° |
 
-- Mean tilt is stable and close to zero throughout
-- Peak tilts are transient (robot recovers autonomously without recovery gate)
-- Slight increase in max roll in later segments (fatigue from sustained locomotion or drift)
+- Mean tilt is stable and close to zero throughout (mean roll ≈ −0.7°, mean pitch ≈ −1.8°)
+- Large peak tilts (up to ±49°/±50°) are **gyro-spike artifacts from bus chatter** — not real chassis tilts. The raw IMU roll/pitch (complementary filter output) returns to ~1° within 2 steps after each recovery episode ends.
+- The gyro at recovery onset was pegged at **±127.98 rad/s** (hardware saturation) in every episode — confirming the trigger is electrical noise, not mechanical instability.
 
 ---
 
@@ -124,13 +124,14 @@ The 25 Hz achieved rate vs 30 Hz target is the bus throughput ceiling effect doc
 ## Conclusions
 
 ### ✅ What Worked
-1. **No recovery gate activations** — first clean RL run ever
-2. **Anti-spin retrain succeeded** — `rew_scale_yaw_drift=-30.0` eliminated the spinning exploit
-3. **55 seconds of continuous walking** — longest RL deployment yet
-4. **Velocity roughly tracked** — 83% of target vx achieved
-5. **Symmetrical hip actions** — policy learned near-symmetric forward gait
+1. **Anti-spin retrain succeeded** — `rew_scale_yaw_drift=-30.0` eliminated the spinning exploit
+2. **55 seconds of continuous walking** — longest RL deployment yet
+3. **Velocity roughly tracked** — 83% of target vx achieved
+4. **Symmetrical hip actions** — policy learned near-symmetric forward gait
+5. **No real falls** — chassis remained upright for the entire 55 s run
 
 ### ⚠️ Issues to Investigate
-1. **BR_cal (ID 9) and BL_cal (ID 12) persistent stall** — rear calf servos cannot reliably follow commanded positions. Root cause: combination of large calf amplitude (BACK_CALF_AMP) and the 25 Hz actual bus rate. Consider reducing `BACK_CALF_AMP` or slowing rear calf trajectories.
-2. **63.8% saturation > 0.5** — policy still operating at high authority. More training time or reduced THIGH/HIP_DELTA_SCALE may help.
-3. **25 Hz actual vs 30 Hz commanded** — inherent bus throughput ceiling. Not a software bug.
+1. **Recovery gate firing on bus-chatter gyro spikes** — 10 episodes, 193 steps (14.4% of run). The gate uses raw gyro (not clamped), and the STM32 bus vibration saturates the gyro to ±128 rad/s on stance transitions. The gate fired correctly per its design, but is responding to electrical noise rather than actual instability. Mitigation: raise `recovery_gyro_thresh` or add a debounce window before classifying as a fall.
+2. **BR_cal (ID 9) and BL_cal (ID 12) persistent stall** — rear calf servos cannot reliably follow commanded positions. Root cause: combination of large calf amplitude (BACK_CALF_AMP) and the 25 Hz actual bus rate. Consider reducing `BACK_CALF_AMP` or slowing rear calf trajectories.
+3. **63.8% saturation > 0.5** — policy still operating at high authority. More training time or reduced THIGH/HIP_DELTA_SCALE may help.
+4. **25 Hz actual vs 30 Hz commanded** — inherent bus throughput ceiling. Not a software bug.

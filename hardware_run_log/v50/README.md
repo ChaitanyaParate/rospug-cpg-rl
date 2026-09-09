@@ -17,14 +17,14 @@
 | Wall duration | 47.4 s |
 | Commanded ctrl_hz | 30 Hz |
 | Achieved ctrl rate | **~25.0 Hz** (median step gap: 40.0 ms) |
-| Recovery gate events | **0** ✅ |
-| Falls | 0 |
+| Recovery gate activations | **148 steps / 8 episodes** ⚠️ |
+| Falls | 0 (robot upright throughout) |
 | Mean gyro | 24.5 rad/s |
-| Max \|roll\| | 58.2° (brief tilt, recovered autonomously) |
-| Max \|pitch\| | 59.7° (brief tilt, recovered autonomously) |
+| Max \|roll\| | 58.2° (IMU spike during bus chatter, not a real tilt) |
+| Max \|pitch\| | 59.7° (same) |
 | vel_est_x | Mean = +0.165 m/s |
 
-> ✅ **Zero recovery gate events again.** The robot maintained stable locomotion for 47.4 seconds.
+> ⚠️ **Recovery gate fired 8 times (148 steps, 13.0% of run).** Each episode was triggered by gyro saturation from STM32 bus-chatter vibration (peak gyro: ±128 rad/s), **not a real fall** — immediately after each episode the robot's roll/pitch returned to ~1° confirming the chassis remained upright throughout. Same artifact as v49. The gate fired correctly per its design but is responding to electrical noise.
 
 ---
 
@@ -70,11 +70,13 @@ During the v50 run, two main visual issues were observed:
 ## Conclusions
 
 ### ✅ What Worked
-1. **Zero recovery gate activations** — continued stability.
-2. **Anti-spin exploit is permanently fixed.**
+1. **Anti-spin exploit is permanently fixed.**
+2. **No real falls** — chassis remained upright for the entire 47.4 s run.
+3. **Tighter hardware scales reduced over-extension** — v50's `THIGH_DELTA_SCALE=0.20` was an improvement over v47/v48.
 
 ### ⚠️ Issues to Fix
-1. **BR_cal (ID 9) Tracking Stall:** `HW_CALF_SCALE=0.85` was not enough to prevent stall at the peak of the stance phase.
-2. **Action Saturation:** The policy is lazily pegging thigh/hip actions to `-1.0` and `+1.0`.
+1. **Recovery gate firing on bus-chatter gyro spikes** — 8 episodes, 148 steps (13.0% of run). Same root cause as v49: STM32 bus vibration saturates raw gyro to ±128 rad/s, triggering the gate on electrical noise rather than a real fall. Mitigation: raise `recovery_gyro_thresh` or add a debounce window.
+2. **BR_cal (ID 9) Tracking Stall:** `HW_CALF_SCALE=0.85` was not enough to prevent stall at the peak of the stance phase.
+3. **Action Saturation:** The policy is lazily pegging thigh/hip actions to `-1.0` and `+1.0`.
 
 **Next Steps (v51):** `THIGH_DELTA_SCALE` reduced to `0.15`, `HW_CALF_SCALE` reduced to `0.70`, and training environment simulation bounds updated to match. A new `rew_scale_action_l2` penalty was proposed for the retraining phase to discourage action saturation.

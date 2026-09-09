@@ -1,0 +1,6 @@
+Repo: /home/chaitanya/rospug (training)
+Training run dir: /home/chaitanya/rospug/logs/rsl_rl/rospug_cpg_rl/2026-09-03_15-24-57
+Deploy checkpoint: model_3500.pt
+b8d0033 docs,chore(rospug): document Run 42.2 completion and add model_4000 recording
+Hardware node commit at time of v49 run:
+dbabc6d docs,deploy: update Isaac Lab README and deploy model_4000

@@ -85,3 +85,12 @@ kaggle_training_setup
 kaggle_training_setup_backup/
 
 *venv*
+
+*.docx
+# ── DATA/ directory — only track index + small JSON files, not large JSONL/npz/pt ──
+DATA/03_hardware_runs/**/*.jsonl
+DATA/04_open_loop_runs/**/*.jsonl
+DATA/01_actuator_characterisation/actuator_dataset_final_9042steps.json
+DATA/08_legacy_sb3_evals/*.npz
+DATA/06_obs_normaliser/*.npz
+# Keep: README.md, MISSING_DATA.md, hw_characterisation*.json, fourbar*.json, *.csv, *.yaml, *.txt, *.docx
