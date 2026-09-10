@@ -511,6 +511,12 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v48/` | 753 | 36.1s | 30 | **Scale Clamping Test:** Halved THIGH/HIP_DELTA_SCALE. Spinning slowed but exploit persisted (53.1% sat). 5 recovery events. Hardware-side fix insufficient. |
 | `hardware_run_log/v49/` | 1150 | **55.1s** | 30 | **First Real RL Walk:** Run 36 anti-spin policy. Recovery gate fired **10 episodes / 193 steps (14.4%)** — triggered by bus-chatter gyro saturation (±128 rad/s), not real falls (chassis upright throughout). vx_est=0.166 m/s (83% tracking). BR_cal/BL_cal stall events remain as next bottleneck. |
 | `hardware_run_log/v50/` | 994 | 47.4s | 30 | **Hardware Mitigation Test:** Run 36 policy. Recovery gate fired **8 episodes / 148 steps (13.0%)** — same bus-chatter gyro artifact as v49, no real falls. Reduced THIGH_DELTA_SCALE (0.20) and HW_CALF_SCALE (0.85). Visual issues: FL opening too much (saturation) and BR bending too much (stall). Fixes queued for v51 and retraining. |
+| `hardware_run_log/v51/` | — | — | 24 | **model_4000 First Deploy:** New retrained policy (Run 42.2). Robot still circled — lb/rb hip mean = −0.74/−0.90, rear hips stuck at −1.0. L/R asymmetry exploit survived retraining. |
+| `hardware_run_log/v52/` | — | — | 24 | **Scale Clamping:** Lowered HIP/THIGH_DELTA_SCALE. Still circled; rear-right knee drag detected (`rb_calf` maxed at +0.634 rad). |
+| `hardware_run_log/v53/` | — | — | 24 | **Runtime Hip Cap + Knee Fix:** ±0.65 rear-hip cap and rear calf boost reduced 1.65→1.30. Cap hit 0% saturation but mean stayed −0.74. Circling unchanged. Retraining required → `rew_yaw_drift=-30`, `rew_hip_asym=-1.0` added. |
+| `hardware_run_log/v54/` | 1628 | 68s | 24 | **Bus Chatter Root-Caused:** 9 recovery events all triggered by `gyro_mag>80` from STM32 serial IMU crosstalk. Chassis physically stable throughout. Fix: 3-sample per-axis median filter (`_ingest_gyro()`) added to `pug_rl_node.py`. |
+| `hardware_run_log/v55/` | 1213 | 50s | 24 | **Gyro Filter Working, New Root Cause:** 7 recovery events; `gyro_mag>200` = 0 occurrences. Recoveries triggered by servo desync gate: oscillatory hip saturation pattern (`lf=+1, rf=+1, lb=−0.79, rb=−0.79`). Hip cap extended to all 4 hips; rate-limiter added; desync threshold raised 120→150. |
+| `hardware_run_log/v56/` | 1021 | 43s | 24 | **Hip Cap + Rate-Limiter Insufficient:** 6 recovery events, `pwm_delta>100` in 6.9% of steps. Policy has learned the oscillatory hip pattern as a stable attractor. **Retraining queued (Run 43):** hip-weighted L2 (`W=−0.25`) and hip action rate penalty (`W=−0.50`) added to `rospug_env.py`. |
 
 ### v3 Run Root Cause Analysis (`pug_rl_20230302_215941.jsonl`)
 
@@ -1076,6 +1082,37 @@ Run `v53` applied two runtime software fixes on top of the model_4000 run:
 Hardware run log: [`DATA/03_hardware_runs/v53_model4000_run5/README.md`](DATA/03_hardware_runs/v53_model4000_run5/README.md)
 
 > ⚠️ **obs_stats.npz note:** The `obs_stats.npz` for the model_4000 checkpoint was manually extracted from the `.pt` checkpoint after the run, as `play.py` does not automatically export it. See the [Observation Normaliser](#observation-normaliser-obs_statsnpz) section above for the regeneration procedure. Dims 1 and 2 (`vy`, `yaw_rate`) have zero variance — safe for straight-line walking but OOD if non-zero lateral/heading commands are used.
+
+### v54: STM32 Serial Bus Chatter Confirmed as Root Cause of Degradation
+Run `v54` deployed the model_4000 policy (with v53 hip cap and knee fixes). Duration: 68s, 9 recovery events.
+* **Root cause isolated — bus chatter:** Deep JSONL analysis confirmed gyro spikes to ±128 rad/s are caused by **IMU crosstalk on the shared STM32 serial bus** as servo current draw ramps up. The gyro data in the policy observation was being clamped by `GYRO_CLIP=5.0`, but the raw spikes still reached the recovery gate's `gyro_mag` check and the VE history.
+* **Recovery pattern:** Every recovery triggered exactly when `gyro_mag` crossed the 80 rad/s threshold — not from a real fall. The chassis was stable throughout (|pitch|<2°, |roll|<2°).
+* **Fix queued:** Add a 3-sample per-axis **median filter** (`_ingest_gyro()`) in `pug_rl_node.py` to kill single-step impulse spikes at the ingestion point, before either the policy obs or recovery gate sees the value.
+
+Hardware run log: [`hardware_run_log/v54/README.md`](hardware_run_log/v54/README.md)
+
+### v55: Gyro Median Filter Applied — New Root Cause Found (Servo Desync)
+Run `v55` added the `_ingest_gyro()` 3-sample per-axis median filter and raised the recovery gyro threshold from 80→200 rad/s. Duration: 50s, 7 recovery events.
+* **Gyro filter working:** `gyro_mag > 200` = 0 occurrences. The filter cleanly eliminated the previous trigger path.
+* **New root cause — servo desync gate:** Pre-recovery window analysis showed `gyro_mag = 1.0` at every recovery trigger. The culprit is the `_PWM_DESYNC_THRESH` check: the policy enters an **oscillatory saturated hip pattern** (`lf=+1, rf=+1, lb=−0.79, rb=−0.79`) which drives large rapid CPG swing commands that physical servos cannot track at 24 Hz, pushing `pwm_delta` above the 120-count threshold for 2+ steps.
+* **Fixes applied:**
+  1. Raised `_PWM_DESYNC_THRESH` from 120→150 counts and required 3 consecutive violations (was 2).
+  2. Extended the `±0.65` hip action cap from rear hips only → **all 4 hips**.
+  3. Added a per-step **hip action rate-limiter** (`MAX_HIP_DELTA=0.25/step`) to prevent step-to-step CPG jumps.
+* **Conclusion:** Deployment-side mitigations are insufficient. The policy must be retrained with stronger hip regularization.
+
+Hardware run log: [`hardware_run_log/v55/README.md`](hardware_run_log/v55/README.md)
+
+### v56: Hip Cap + Rate-Limiter — Still Degrading (Requires Retraining)
+Run `v56` deployed the v55 fixes. Duration: 43s, 6 recovery events (similar rate).
+* **Caps are applied but degradation persists:** The hip cap and rate-limiter reduce peak tracking errors but cannot fully suppress the oscillatory pattern because the policy has learned it as a stable attractor. `pwm_delta > 100` still occurs in 6.9% of steps (max=140).
+* **Isaac Lab fix (Run 43):** Two new reward terms added to `rospug_env.py`:
+  - `rew_scale_action_l2_hip = -0.25` — penalizes hip action *magnitude* 5× harder than thigh dims
+  - `rew_scale_action_rate_hip = -0.50` — penalizes step-to-step hip action *rate-of-change* directly
+  - These are logged to TensorBoard as `rew/action_l2_hip` and `rew/action_rate_hip` for monitoring.
+* **Retraining required.** Next hardware run will use the retrained policy.
+
+Hardware run log: [`hardware_run_log/v56/README.md`](hardware_run_log/v56/README.md)
 
 
 ## Key References

@@ -467,15 +467,23 @@ class PugRLNode:
         )
         # Stuck-servo recovery: count of consecutive steps where a servo's
         # actual PWM deviates from commanded by more than PWM_DESYNC_THRESH.
-        # Trigger recovery if any servo is desynchronised for 2+ consecutive polls.
-        # PWM_DESYNC_THRESH = 120 counts ≈ 28.8° — large enough to ignore minor lag,
-        # small enough to catch a stalled or desynced servo before the IMU notices.
+        # THRESHOLD HISTORY:
+        #   v1-v54: 120 counts ≈ 28.8°, 2 consecutive steps.
+        #   v55 analysis: All 7 recovery events traced to desync check, NOT gyro.
+        #     Pre-recovery windows show deltas of 85-105 counts building up as the policy
+        #     enters a saturated oscillatory hip pattern ([+1, -0.79, +1, -0.79]).
+        #     The EMA smoothing of cmd + 30Hz/200Hz poll rate mismatch inflates the
+        #     apparent delta, causing false triggers at the 120-count threshold.
+        #     Genuine servo stalls reach 200+ counts and hold for 5+ steps — well above
+        #     the new threshold. Transient backlash lag peaks at ~105 counts for 1-2 steps.
+        #   Fix (v56): Raise to 150 counts (≈36°), require 3 consecutive violations.
         self._servo_actual_pwm = {}
         self._encoder_offsets = {}  # static magnetic encoder assembly offsets per servo
         self._servo_desync_count = {sid: 0 for sid in range(1, 13)}
         self._PWM_DESYNC_THRESH = (
-            120  # PWM error > 120 for 2+ steps triggers recovery
+            150  # PWM error > 150 for 3+ consecutive steps triggers recovery
         )
+        self._PWM_DESYNC_CONSEC = 3  # consecutive violations required to trigger
         self._recovery_cooldown_until = (
             0.0  # wall-clock time before which re-entry is blocked
         )
@@ -518,7 +526,15 @@ class PugRLNode:
             0.0  # physical IMU mounting offset (calibrated at startup)
         )
         self._quat = np.array([1.0, 0.0, 0.0, 0.0])  # w, x, y, z
-        self._ang_vel = np.zeros(3)  # gyro xyz
+        self._ang_vel = np.zeros(3)  # gyro xyz — median-filtered (see _ingest_gyro)
+        # 3-sample ring buffer for per-axis gyro median filter.
+        # Bus-chatter spikes on the STM32 serial line regularly hit 40–130 rad/s
+        # (confirmed v49–v54 logs). A 3-sample per-axis median eliminates single-step
+        # impulse spikes with only ~5ms (1 poll period at 200Hz) of extra lag.
+        # Initialized to zeros; primed after 3 IMU samples (≈15ms at 200Hz).
+        self._gyro_buf = collections.deque(
+            [np.zeros(3), np.zeros(3), np.zeros(3)], maxlen=3
+        )
         self._lin_vel = np.zeros(3)  # velocity estimate (VE or IMU fallback)
         self._accel_body = np.zeros(3)  # raw IMU linear_acceleration (for fallback)
         self._prev_action = np.zeros(8)
@@ -998,7 +1014,36 @@ class PugRLNode:
         self._js_stamp = msg.header.stamp.to_sec()
         self._js_recv = True
 
+    def _ingest_gyro(self, raw: np.ndarray) -> None:
+        """
+        Apply a 3-sample per-axis median filter to the raw gyro reading and
+        store the result in self._ang_vel.
+
+        Why median instead of mean or EMA?
+        - **Median** is an optimal impulse-noise filter: a single corrupted
+          sample (e.g. bus chatter at ±128 rad/s) is completely outvoted by
+          two clean neighbours. Mean / EMA would spread the spike across 2–3
+          steps and still contaminate the observation and recovery gate.
+        - **Window=3** keeps lag to 1 IMU sample (~5ms at 200Hz poll) — small
+          enough that the policy doesn't notice the delay, large enough to catch
+          all single-step spikes we see in v49–v54 logs.
+        - The existing ±5 rad/s hard-clip in _build_obs is kept as a
+          belt-and-suspenders: it handles the unlikely case where 2 out of 3
+          consecutive samples are corrupted (which would make the median wrong).
+
+        Recovery gate impact:
+          gyro_mag is computed from self._ang_vel in _check_recovery_state().
+          Before this filter, a single 127 rad/s spike pushed gyro_mag above the
+          200 rad/s threshold and triggered a spurious recovery (confirmed v54:
+          9 events in 68s, one every ~7s). After filtering, single-step spikes
+          are suppressed to the median of (0, 0, 127) = 0 rad/s per axis.
+        """
+        self._gyro_buf.append(raw.copy())
+        buf = np.array(self._gyro_buf)  # shape (3, 3): 3 samples × 3 axes
+        self._ang_vel[:] = np.median(buf, axis=0)
+
     def _cb_imu(self, msg: Imu):
+
         q = msg.orientation
         la = msg.linear_acceleration
         # Subtract measured sensor bias before any use
@@ -1034,12 +1079,13 @@ class PugRLNode:
         self._rpy[:] = [roll, pitch, yaw]
 
         av = msg.angular_velocity
-        # Subtract measured gyro bias
-        self._ang_vel[:] = [
+        # Subtract measured gyro bias and apply 3-sample per-axis median filter.
+        raw_gyro = np.array([
             av.x - IMU_GYRO_BIAS[0],
             av.y - IMU_GYRO_BIAS[1],
             av.z - IMU_GYRO_BIAS[2],
-        ]
+        ])
+        self._ingest_gyro(raw_gyro)
 
         self._imu_stamp = msg.header.stamp.to_sec()
         self._imu_recv = True
@@ -1068,7 +1114,8 @@ class PugRLNode:
                 gy -= IMU_GYRO_BIAS[1]
                 gz -= IMU_GYRO_BIAS[2]
                 self._accel_body[:] = [ax, ay, az]
-                self._ang_vel[:] = [gx, gy, gz]
+                # Apply 3-sample per-axis median filter before storing.
+                self._ingest_gyro(np.array([gx, gy, gz]))
 
                 # Estimate roll/pitch from gravity vector and subtract calibrated IMU bias
                 roll = math.atan2(ay, az) - self._imu_roll_bias
@@ -1333,14 +1380,14 @@ class PugRLNode:
         obs[3:6] = self._lin_vel
 
         # [6:9] angular velocity — clamp to ±5 rad/s to match Isaac Lab training distribution.
+        # self._ang_vel is already 3-sample per-axis median filtered (see _ingest_gyro).
+        # The clip is a second safety net: real body rotation during 1.75Hz trot on
+        # a 1.65kg chassis is <3 rad/s. Any residual spikes above 5 rad/s after
+        # the median filter (requires 2+ consecutive corrupted samples) are clamped here.
         # CLIP HISTORY:
         #   v3/v4 analysis: gyro_mag mean=42 rad/s (servo bus vibration). Set to 15 rad/s.
-        #   v6 analysis: GYRO_CLIP=15 still passes 5× the Isaac Lab training max (policy
-        #                trained with ang_vel σ=0.01, typical values 1–3 rad/s). At step 12,
-        #                the clipped obs was (−15, 10, 15) rad/s → policy panicked and saturated
-        #                44% of outputs in one step → violent servo command → physical fall.
-        #   Fix: Lower to 5 rad/s. Real body rotation during 1.75Hz trot on a 1.65kg chassis
-        #        is <3 rad/s. Servo vibration spikes to 40–130 rad/s and must be rejected.
+        #   v6 analysis: GYRO_CLIP=15 still passes 5× the Isaac Lab training max. Fixed to 5.
+        #   v54 analysis: Added upstream median filter. Clip kept as belt-and-suspenders.
         GYRO_CLIP = 5.0
         obs[6] = max(-GYRO_CLIP, min(GYRO_CLIP, self._ang_vel[0]))
         obs[7] = max(-GYRO_CLIP, min(GYRO_CLIP, self._ang_vel[1]))
@@ -1616,10 +1663,11 @@ class PugRLNode:
                         self._servo_desync_count[sid] += 1
                     else:
                         self._servo_desync_count[sid] = 0
-                    if self._servo_desync_count[sid] >= 2:
+                    if self._servo_desync_count[sid] >= self._PWM_DESYNC_CONSEC:
                         rospy.logwarn(
                             f"[pug_rl] ⚠ Servo {sid} DESYNC: cmd={cmd_pwm} actual={actual} "
-                            f"offset={base_offset} delta={delta} (>{self._PWM_DESYNC_THRESH} for 2+ polls)"
+                            f"offset={base_offset} delta={delta} "
+                            f"(>{self._PWM_DESYNC_THRESH} for {self._PWM_DESYNC_CONSEC}+ polls)"
                         )
                         servo_desync_triggered = True
 
@@ -1877,9 +1925,32 @@ class PugRLNode:
             # Apply policy deltas on top of CPG
             delta_thigh_new = action[:4] * THIGH_DELTA_SCALE
             raw_hip_new = action[4:8].copy()
-            # v52 fix: same rear-hip cap applied to the newly decoded action
-            raw_hip_new[1] = float(np.clip(raw_hip_new[1], -0.65, 0.65))
-            raw_hip_new[3] = float(np.clip(raw_hip_new[3], -0.65, 0.65))
+
+            # ── Hip saturation cap (all 4 hips) ──────────────────────────────
+            # v52: rear hips capped at ±0.65 (lb=idx1, rb=idx3) to stop circling.
+            # v56: extended cap to front hips (lf=idx0, rf=idx2).
+            #   v55 analysis showed the oscillatory trigger pattern was lf=+1.00,
+            #   rf=+1.00, lb=-0.79, rb=-0.79. The existing rear cap caught lb/rb
+            #   but lf and rf were uncapped and drove the CPG to maximum swing,
+            #   exceeding servo tracking bandwidth and triggering the desync gate.
+            HIP_CAP = 0.65
+            raw_hip_new = np.clip(raw_hip_new, -HIP_CAP, HIP_CAP)
+
+            # ── Per-step hip action rate-limiter ──────────────────────────────
+            # Cap how much any single hip action can change between consecutive
+            # policy steps. This prevents step-to-step CPG jumps that generate
+            # servo tracking errors above the desync threshold even when the
+            # magnitude cap alone is not sufficient.
+            # At 24Hz, MAX_HIP_DELTA=0.25 allows full range in ~5 steps ≈ 200ms,
+            # which is within the CPG period (800ms at 1.25Hz). Real trot hip
+            # transitions are smooth over 300-400ms — this rate is not limiting
+            # for legitimate gait changes.
+            MAX_HIP_DELTA = 0.25  # max change per step in normalised action units
+            prev_hip = self._prev_action[4:8]
+            hip_delta = raw_hip_new - prev_hip
+            hip_delta_clipped = np.clip(hip_delta, -MAX_HIP_DELTA, MAX_HIP_DELTA)
+            raw_hip_new = prev_hip + hip_delta_clipped
+
             delta_hip_new = raw_hip_new * HIP_DELTA_SCALE
 
             ctrl_trot_p = self._cpg_to_joints(
