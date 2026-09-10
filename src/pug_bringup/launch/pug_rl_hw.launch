@@ -3,6 +3,14 @@
   <!-- RL Hardware Launch - Isaac Lab ONNX Policy -->
   <!-- pug_rl_node owns the /dev/rrc serial port via Board() SDK directly. -->
   <!-- It polls board.get_imu() internally - no ros_robot_controller_node needed. -->
+  <!-- IMPORTANT: Because no ros_robot_controller_node is launched, the topic
+       /ros_robot_controller/battery is never published. Battery voltage is read
+       directly via board.get_battery() inside pug_rl_node.py. -->
+  <!-- NOTE on neutral_offsets: offsets_path is loaded but intentionally ignored
+       in hardware mode. The exact servo calibration (300/700 thigh centres, 500
+       everywhere else) is mathematically baked into _action_to_pwm(). Adding
+       JSON offsets on top would double-apply the calibration and break the gait.
+       The offsets_path param is kept for future soft-correction use. -->
   <!-- Usage:
        roslaunch pug_bringup pug_rl_hw.launch
        roslaunch pug_bringup pug_rl_hw.launch open_loop:=true
@@ -11,7 +19,8 @@
 
   <arg name="model_path"    default="$(find pug_bringup)/scripts/exported/policy.onnx"/>
   <arg name="vecnorm_path"  default="$(find pug_bringup)/scripts/exported/obs_stats.npz"/>
-  <!-- neutral_offsets JSON from final actuator dataset -->
+  <!-- offsets_path: intentionally unused on HW (calibration baked into _action_to_pwm).
+       Kept as a parameter for traceability and potential future soft-correction. -->
   <arg name="offsets_path"  default="$(find pug_bringup)/../../actuator_data/final_dataset/actuator_dataset.json"/>
   <!-- Isaac Lab policy: decimation=4 at 120Hz physics = 30 Hz control -->
   <arg name="ctrl_hz"       default="30"/>
@@ -51,6 +60,9 @@
     <param name="prepos_imu_pitch_deg" value="4.0"/>
     <param name="recovery_pitch_thresh" value="35.0"/>
     <param name="recovery_roll_thresh"  value="40.0"/>
+    <!-- recovery_gyro_thresh: set high (200 rad/s) because bus chatter causes IMU spikes
+         up to ~140 rad/s without any physical fall. Setting below 150 would false-trigger
+         on every bus-contention event. Real fall gyro is typically <30 rad/s sustained. -->
     <param name="recovery_gyro_thresh"  value="200.0"/>
     <param name="sim"           value="false"/>
   </node>

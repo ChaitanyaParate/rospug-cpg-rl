@@ -1053,6 +1053,28 @@ Run `v50` tested physical mitigations for the v49 calf stalls: `HW_CALF_SCALE = 
 
 Hardware run log: [`hardware_run_log/v50/README.md`](hardware_run_log/v50/README.md)
 
+### v51: Control Loop Stability & Four-bar Linkage Backlash
+Run `v51` continued testing on the Run 37 / model 4000 policy. The velocity command was ramped from 0.005 to 0.2 m/s.
+* **Key Outcome:** ⚠️ **Recovery gate fired 3 times** triggered by STM32 bus-chatter (IMU spikes up to 140 rad/s), not physical falls. Run lasted 33.5 s (791 steps) at 23.6 Hz.
+* **Tracking Error:** The average absolute PWM tracking error was 22 counts (~5.3°). Max tracking error hit 119 counts. This is consistent with the `DATA/02_fourbar_linkage/` measured physical backlash limits on the real linkage.
+
+Hardware run log: [`hardware_run_log/v51/README.md`](hardware_run_log/v51/README.md)
+
+### v52: Spinning Exploits & Rear Knee Ground Contact
+Run `v52` deployed modified scales to fix the previous saturation issues: `HIP_DELTA_SCALE` lowered to `0.20`, `THIGH_DELTA_SCALE` to `0.12`. `HW_CALF_SCALE` was raised to `0.78`.
+* **Issue 1: Still Circles (Unresolved):** Even with clamped scale, the rear left/right hips saturated at −1.0 in >80% of steps. The policy effectively steered continuously to one side.
+* **Issue 2: Rear-Right Knee Drag:** `rb_calf cmd_hw` maxed out at +0.634 rad during swing phase, causing the back-right knee to strike the ground. Root cause isolated to a positive `CALF_SIGN['rb']` interacting with an oversized 1.65× boost to the rear trot calf amplitude.
+
+Hardware run log: [`DATA/03_hardware_runs/v52_model4000_run4/README.md`](DATA/03_hardware_runs/v52_model4000_run4/README.md)
+
+### v53: Software Fixes for Circling and Knee Drag (Requires Retraining)
+Run `v53` applied two runtime software fixes on top of the model_4000 run:
+* **Hip Action Cap:** Applied a hard ±0.65 limit to rear hips before scaling to prevent ±1.0 saturation locking. The saturation hit 0%, but the policy *mean* remained deeply biased (-0.737). Result: robot still circled right at ~179°/s (completing a circle in ~2s).
+* **Knee Drag Fix:** Reduced the rear trot calf boost from `1.65` to `1.30`. Knee pressing decreased from 39% of steps to 9.8%. Visually acceptable.
+* **Conclusion & Isaac Lab Fix:** The circular spinning exploit cannot be solved in deployment code alone. The Isaac Lab training environment (`rospug_env.py`) has been updated with two new rewards (`W_YAW_RATE = -3.0` and `W_HIP_ASYM = -0.5`) to strictly penalize continuous non-commanded yaw rate (which wasn't being penalized enough by heading drift alone) and left-vs-right hip asymmetry. Retraining is now required.
+
+Hardware run log: [`DATA/03_hardware_runs/v53_model4000_run5/README.md`](DATA/03_hardware_runs/v53_model4000_run5/README.md)
+
 > ⚠️ **obs_stats.npz note:** The `obs_stats.npz` for the model_4000 checkpoint was manually extracted from the `.pt` checkpoint after the run, as `play.py` does not automatically export it. See the [Observation Normaliser](#observation-normaliser-obs_statsnpz) section above for the regeneration procedure. Dims 1 and 2 (`vy`, `yaw_rate`) have zero variance — safe for straight-line walking but OOD if non-zero lateral/heading commands are used.
 
 

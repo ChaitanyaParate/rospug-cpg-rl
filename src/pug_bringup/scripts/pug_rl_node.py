@@ -101,7 +101,7 @@ import numpy as np
 
 # ── ROS imports (must come before SB3 to avoid OpenCV conflicts) ──────────────
 import rospy
-from std_msgs.msg import Float64
+from std_msgs.msg import Float64, UInt16
 from sensor_msgs.msg import JointState, Imu
 
 # Locate the ros_robot_controller SDK by searching upward from the script
@@ -185,11 +185,12 @@ DT_PHYS = 0.001  # CPG integrates at 1 kHz for smooth oscillation
 SUBSTEPS = int(DT_CTRL / DT_PHYS)  # 33 physics steps per policy step
 
 # ── Action decode scales (must match rospug_env.py _pre_physics_step) ─────────
-# v50 analysis: lf delta saturating at -1.0 for 58% of steps, causing FL leg
-# to "open too much" during swing. Reduced from 0.20 to 0.15 to constrain max
-# thigh correction to ±8.6°. Restore when Run 36 converges.
-THIGH_DELTA_SCALE = 0.15  # v51 fix: reduced from 0.20
-HIP_DELTA_SCALE   = 0.28  # v49 fix: reduced from 0.35 — restore when Run 36 converges
+# v51 analysis: rear hip actions saturating at -1.0 for lb/rb (mean=-0.94/-0.92),
+# causing both rear legs to swing left → robot circles right. Reducing
+# HIP_DELTA_SCALE from 0.28→0.20 prevents saturation; the policy can still
+# express full yaw correction at lower gain.
+THIGH_DELTA_SCALE = 0.12  # v52 fix: reduced from 0.15 (sat_frac was 0.71)
+HIP_DELTA_SCALE   = 0.20  # v52 fix: reduced from 0.28 (lb/rb mean action=-0.94/-0.92)
 K_ROLL  = 0.8   # matches Isaac Lab _cpg_to_joints (positive convention)
 K_PITCH = 0.25  # IMU pitch compensation on thighs (open-loop stabilization)
                # Positive pitch (nose-down) → front thighs push back, rear forward
@@ -205,21 +206,20 @@ HW_CALF_OFFSET_BACK = 0.00
 # Real servos cannot track the full simulation CPG amplitude (THIGH_AMP=0.25,
 # CALF_AMP=0.90). At 30Hz control with 40ms lag the joints overshoot badly,
 # causing violent ±50° pitch oscillations. Scale down to safe range.
-HW_THIGH_SCALE = 0.90  # BASE THIGH_AMP (from visualize_gaits.py) = 0.28 rad.
-# 0.28 * 0.90 = 0.252 rad max swing (~14.4°).
+HW_THIGH_SCALE = 0.95  # v52: increased from 0.90 (user req: more thigh amp)
+# 0.28 * 0.95 = 0.266 rad max swing (~15.2°).
 # Prevents violent over-amplitude leg swings (Bug 23).
 
-# Physical limit: FL_thi allows +44° forward, so 20° uses 45% of range (safe).
-# v50 fix: 0.85 was insufficient (BR_cal stall still occurred). Reducing to 0.70
-# drops max per-step calf sweep to ~19°, fitting within the 40ms servo response window.
-HW_CALF_SCALE = 0.70  # v51 fix: was 0.85 — cuts BACK_CALF_AMP 0.90→0.630 rad
+# Physical limit: FL_thi allows +44° forward, so 15° uses 34% of range (safe).
+# v52: Increasing from 0.70 to 0.78 gives more ground clearance (user request).
+HW_CALF_SCALE = 0.78  # v52: increased from 0.70 (user req: more calf amp)
 
 # Apply hardware amplitude overrides — must be AFTER HW_*_SCALE definitions
 # (overrides the values imported from visualize_gaits.py above)
 # BASE values (visualize_gaits.py): THIGH_AMP=0.125, CALF_AMP=0.90
-THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.28 * 0.90 = 0.252 rad (~14.4°)
-CALF_AMP = CALF_AMP * HW_CALF_SCALE      # 0.80 * 0.70 = 0.560 rad (~32.1°)
-BACK_CALF_AMP = BACK_CALF_AMP * HW_CALF_SCALE  # 0.90 * 0.70 = 0.630 rad (~36.1°)
+THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.28 * 0.95 = 0.266 rad (~15.2°)
+CALF_AMP = CALF_AMP * HW_CALF_SCALE      # 0.80 * 0.78 = 0.624 rad (~35.7°)
+BACK_CALF_AMP = BACK_CALF_AMP * HW_CALF_SCALE  # 0.90 * 0.78 = 0.702 rad (~40.2°)
 
 # Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
 # τ=1s (reduced from 2s) flushes gravity-leak drift faster during tilt events
@@ -722,10 +722,38 @@ class PugRLNode:
         log_path = os.path.join(log_dir, f"pug_rl_{run_ts}.jsonl")
         self._log_file = open(log_path, "w")
 
+        # ── Battery voltage at run start ──────────────────────────────────────
+        # In hardware mode, board.get_battery() reads directly from the STM32
+        # over the same /dev/rrc serial port (Board already open above).
+        # The /ros_robot_controller/battery topic is never published in HW mode
+        # (no ros_robot_controller_node is launched), so wait_for_message would
+        # always time out with -1.0. Instead poll the SDK directly.
+        battery_mv = -1.0
+        if not self.sim and self.board is not None:
+            # Flush stale queue entries, then poll up to 10 times at 100ms
+            for _ in range(10):
+                v = self.board.get_battery()
+                if v is not None:
+                    battery_mv = float(v)
+                    break
+                time.sleep(0.1)
+            if battery_mv < 0:
+                rospy.logwarn("[pug_rl] Could not read battery voltage from Board SDK")
+            else:
+                rospy.loginfo(f"[pug_rl] Battery voltage at start: {battery_mv/1000:.2f} V")
+        elif self.sim:
+            # In sim, fall back to ROS topic if available
+            try:
+                bat_msg = rospy.wait_for_message("/ros_robot_controller/battery", UInt16, timeout=1.0)
+                battery_mv = float(bat_msg.data)
+            except rospy.ROSException:
+                battery_mv = -1.0
+
         # Write a one-time metadata header as the first line of the JSONL log.
         # This makes every log self-documenting (offsets, model path, ctrl_hz, etc.)
         meta = {
             "_type": "metadata",
+            "battery_voltage_mv_start": battery_mv,
             "model_path": self.model_path,
             "offsets_path": self.offsets_path,
             "neutral_offsets": self._neutral_offsets.tolist(),
@@ -1107,20 +1135,21 @@ class PugRLNode:
             # Base offsets computed dynamically from forward velocity (Robilliard 2007)
             v = abs(self.cmd_vx)
             if gait_id == 1:
-                # Sync with rospug_env.py training (0.60-0.65) and visualize_gaits.py (0.65).
-                # Previous 0.40-0.50 created a 15% flight phase per cycle — physically
-                # filtered by servo lag on HW but causes sim collapse at 7cm free-fall.
-                dynamic_duty_factor = max(0.60, min(0.65, 0.65 - 0.10 * v))
+                # v52: Decreased from 0.60-0.65 to 0.55-0.60 (user req: less duty factor).
+                # Lower duty factor = shorter stance, longer swing → more ground clearance.
+                dynamic_duty_factor = max(0.55, min(0.60, 0.60 - 0.10 * v))
             else:
-                dynamic_duty_factor = max(0.70, min(0.75, 0.75 - 0.10 * v))
+                dynamic_duty_factor = max(0.65, min(0.70, 0.70 - 0.10 * v))
 
             c_amp = CALF_AMP if leg in ["lf", "rf"] else BACK_CALF_AMP
             if gait_id == 1 and leg in ["lb", "rb"]:
-                # v37: 1.3 caused rear foot drag during swing → tripped at step 37.
-                # v36: 1.98 hit 1.5 rad hard clip at step 218 via IMU pitch cascade.
-                # 1.65 restores sufficient swing clearance while staying below the clip
-                # under normal (non-pitch-unstable) operation.
-                c_amp = 1.65 * HW_CALF_SCALE
+                # v52 analysis: 1.65×HW_CALF_SCALE (=1.287 rad) was too large.
+                # For rb (CALF_SIGN=+1), large positive swing_magnitude feeds directly
+                # into _action_to_pwm as ctrl[11]+ → PWM subtracts → knee extends INTO
+                # ground during swing. Also lb calf had drag on hard floor.
+                # Reducing from 1.65 to 1.30 (=1.014 rad max swing) keeps sufficient
+                # clearance without driving the knee into the ground.
+                c_amp = 1.30 * HW_CALF_SCALE
 
             calf_offset = c_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5))
             hip_base = 0.0
@@ -1771,7 +1800,14 @@ class PugRLNode:
 
             # Decode previous action for CPG deltas
             delta_thigh = self._prev_action[:4] * THIGH_DELTA_SCALE
-            delta_hip = self._prev_action[4:8] * HIP_DELTA_SCALE
+            raw_hip = self._prev_action[4:8]
+            # v52 fix: lb (idx1) and rb (idx3) saturate at -1.0 in >80% of steps,
+            # causing persistent yaw torque (robot circles). Hard-cap the magnitude
+            # of rear hip deltas to ±0.65 before scaling so the policy retains
+            # directional authority without committing to a full-scale bias.
+            raw_hip[1] = float(np.clip(raw_hip[1], -0.65, 0.65))
+            raw_hip[3] = float(np.clip(raw_hip[3], -0.65, 0.65))
+            delta_hip = raw_hip * HIP_DELTA_SCALE
 
             # Advance CPG (SUBSTEPS × DT_PHYS = DT_CTRL seconds of physics)
             omega_blend = self._cpg_trot_native_omega
@@ -1840,7 +1876,11 @@ class PugRLNode:
 
             # Apply policy deltas on top of CPG
             delta_thigh_new = action[:4] * THIGH_DELTA_SCALE
-            delta_hip_new = action[4:8] * HIP_DELTA_SCALE
+            raw_hip_new = action[4:8].copy()
+            # v52 fix: same rear-hip cap applied to the newly decoded action
+            raw_hip_new[1] = float(np.clip(raw_hip_new[1], -0.65, 0.65))
+            raw_hip_new[3] = float(np.clip(raw_hip_new[3], -0.65, 0.65))
+            delta_hip_new = raw_hip_new * HIP_DELTA_SCALE
 
             ctrl_trot_p = self._cpg_to_joints(
                 theta_trot, delta_thigh_new, delta_hip_new, gait_id=1
@@ -2100,6 +2140,30 @@ class PugRLNode:
 
             rate.sleep()
 
+        # Log end battery voltage — use board SDK directly (ROS topic not published in HW mode)
+        if self._log_file and not self._log_file.closed:
+            battery_mv_end = -1.0
+            if not self.sim and self.board is not None:
+                for _ in range(10):
+                    v = self.board.get_battery()
+                    if v is not None:
+                        battery_mv_end = float(v)
+                        break
+                    time.sleep(0.05)
+            elif self.sim:
+                try:
+                    bat_msg = rospy.wait_for_message("/ros_robot_controller/battery", UInt16, timeout=1.0)
+                    battery_mv_end = float(bat_msg.data)
+                except (rospy.ROSException, rospy.exceptions.ROSInterruptException):
+                    battery_mv_end = -1.0
+
+            end_meta = {
+                "_type": "metadata_end",
+                "battery_voltage_mv_end": battery_mv_end,
+            }
+            self._log_file.write(json.dumps(end_meta) + "\n")
+            self._log_file.flush()
+            self._log_file.close()
 
 # ── Minimal dummy gym env for VecNormalize.load() ─────────────────────────────
 
@@ -2146,4 +2210,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - Fixed HW_THIGH_SCALE, K_ROLL, and _action_to_pwm kinematics from README.md ground truth.
+# EOF - v52: Fix circles (HIP_DELTA_SCALE 0.28→0.20, THIGH_DELTA_SCALE 0.15→0.12), increase thigh/calf amp, decrease duty factor.

@@ -64,18 +64,10 @@ Then re-run training (or check if current run logs are recoverable).
 
 ---
 
-### M4 — Robot Mass Verification
-**Needed for:** Torque calculations, sim-to-real inertia matching
-**Gap:** The 1.65 kg figure has never been physically verified with a scale.
-The battery weight (mounted under chassis) may not be included.
+### M4 — Robot Mass Verification ✅
+**Status:** User verified mass is exactly 1.65 kg on 2026-09-09.
+**Data location:** `01_actuator_characterisation/mass_verification.json`
 
-**How to collect:**
-1. Weigh robot body (no battery) on kitchen scale — 3 trials
-2. Weigh battery separately — 3 trials
-3. Weigh fully assembled robot — 3 trials
-4. Note scale model and precision (±X grams)
-
-**Files that will go here:** `01_actuator_characterisation/mass_verification.json`
 
 ---
 
@@ -119,16 +111,8 @@ experimental support. Without this, the thesis is an assertion, not a result.
 
 ---
 
-### M7 — Citation Author Names (BibTeX)
-**Needed for:** paper.tex submission
-**Gap:** Two \bibitem entries are missing author names:
-- plos2026lowcost: missing all author names (Wu, Zhang, Wang?)
-- arxiv2607_26434: missing all author names
-
-**How to collect:**
-Visit the DOI/arXiv pages and extract the full author list:
-- https://journals.plos.org/plosone/article?id=10.1371/journal.pone.0356505
-- https://arxiv.org/abs/2607.26434
+### M7 — Citation Author Names (BibTeX) ✅
+**Status:** Authors successfully extracted (Wu et al. for PLOS ONE; Weddington et al. for arXiv) and added to `paper.tex`.
 
 ---
 
@@ -194,15 +178,14 @@ recorded per run for full reproducibility.
 | M1 | Open-loop tracking experiment (linear vs. cubic) | 🔴 CRITICAL | 2–3 hrs hardware |
 | M2 | Bandwidth under 12-servo bus load | 🔴 CRITICAL | 1 hr hardware |
 | M3 | Per-reward-term TensorBoard logging | 🔴 CRITICAL | 30 min code + retrain |
-| M4 | Robot mass on scale | 🔴 CRITICAL | 5 min |
+| M4 | Robot mass on scale | ✅ DONE | |
 | M5 | GPO beta_t values logged | 🔴 CRITICAL | 30 min code |
 | M6 | Full ablation study (backlash/BW/latency arms) | 🔴 CRITICAL | 1–2 weeks |
-| M7 | Missing author names in bibitem | 🔴 CRITICAL | 30 min research |
+| M7 | Missing author names in bibitem | ✅ DONE | |
 | M8 | Recovery gate tilt test | 🟡 IMPORTANT | 15 min hardware |
-| M9 | Battery voltage in JSONL header | 🟡 IMPORTANT | 20 min code |
+| M9 | Battery voltage in JSONL header | ✅ DONE | |
 | M10 | Continuous tracking via encoder/video | 🟡 IMPORTANT | 1 day engineering |
 | M11 | Ambient temperature logging | 🟢 STRETCH | trivial |
 | M12 | Isaac Lab repo commit hash per run | 🟢 STRETCH | 5 min |
 
-**Start here: M4 (weigh robot, 5 min), then M7 (look up authors, 30 min),
-then M1 (open-loop tracking experiment, most important missing experiment).**
+**Start here: M1 (open-loop tracking experiment, most important missing experiment).**
