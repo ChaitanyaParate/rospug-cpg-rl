@@ -1,0 +1,663 @@
+# Mathematics Reference — ROSpug CPG-RL
+
+> **Purpose:** Unified formula reference for the Isaac Lab training pipeline and Jetson Nano
+> deployment node. Intended as a direct companion to a research paper draft.
+> All equations are traceable to exact source locations.
+>
+> **Merged from:**
+> - `rospug-cpg-rl/MATHEMATICS.md` — deployment-node formulas, hardware signal processing, IMU pipeline
+> - `rospug/MATH_REFERENCE.md` — training-env formulas, privileged obs, control delay model
+
+---
+
+## Source File Index
+
+| Formula group | Primary source file |
+|---|---|
+| CPG oscillator dynamics (§1) | [`rospug/source/rospug/rospug/robots/cpg.py`](../rospug/source/rospug/rospug/robots/cpg.py) |
+| CPG→joint mapping (§2) | [`rospug_env.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env.py) · [`pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py) |
+| GPO action bounding (§3) | [`rospug_env.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env.py) `_apply_action()` |
+| Observation normalisation (§4) | [`rsl_rl_ppo_cfg.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/agents/rsl_rl_ppo_cfg.py) · [`rospug_env.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env.py) |
+| Observation vector layout (§5) | [`rospug_env.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env.py) `_get_observations()` · [`pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py) `_build_obs()` |
+| Reward function (§6) | [`rospug_env.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env.py) `compute_rewards()` · [`rospug_env_cfg.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env_cfg.py) |
+| PPO algorithm (§7) | [`rsl_rl_ppo_cfg.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/agents/rsl_rl_ppo_cfg.py) |
+| Termination conditions (§8) | [`rospug_env.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env.py) `_check_termination()` |
+| Domain randomisation (§9) | [`rospug_env_cfg.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env_cfg.py) |
+| Network architecture (§10) | [`rsl_rl_ppo_cfg.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/agents/rsl_rl_ppo_cfg.py) |
+| Calf backlash model (§11) | [`rospug_env.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env.py) `_apply_action()` |
+| Control delay model (§12) | [`rospug_env.py`](../rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env.py) `_apply_action()` |
+| IMU signal processing (§13) | [`pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py) `_cb_imu()` · `_imu_poll_thread()` · `_ingest_gyro()` |
+| Velocity estimation (§14) | [`pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py) `_update_vel_estimate()` |
+| Software actuator model (§15) | [`pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py) `_run_loop()` |
+| PWM EMA smoother (§16) | [`pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py) `_run_loop()` |
+| Calf four-bar kinematics (§17) | [`pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py) `rad_to_calf_pwm()` · `calf_pwm_to_rad()` |
+| Servo desync detection (§18) | [`pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py) `_recovery_gate()` |
+| Hardware calibration (§19) | `hw_characterisation.json` · `actuator_dataset.json` |
+
+---
+
+## 1. CPG Oscillator — Coupled Hopf Network
+
+*Source: [`cpg.py`](../rospug/source/rospug/rospug/robots/cpg.py)*
+
+The Central Pattern Generator uses a **12-oscillator Hopf network** (3 per leg: hip, thigh, calf), adapted from Su et al. 2024 and the SYNLOCO framework. The robot has 4 legs, giving 12 oscillators total.
+
+### 1.1 Hopf Oscillator Dynamics (per oscillator $i$)
+
+Each oscillator maintains a 2D state $(x_i, y_i)$ and evolves as:
+
+$$\dot{x}_i = \alpha\,(A_i^2 - r_i^2)\,x_i - \omega_i\,\hat{y}_i + \sum_{j} \left( K_{ij}^c\, x_j - K_{ij}^s\, \hat{y}_j \right)$$
+
+$$\dot{y}_i = \alpha\,(A_i^2 - r_i^2)\,\hat{y}_i + \omega_i\,x_i + \sum_{j} \left( K_{ij}^s\, x_j + K_{ij}^c\, \hat{y}_j \right)$$
+
+where $\hat{y}_i = y_i - b_i$ (bias-corrected y), $r_i^2 = x_i^2 + \hat{y}_i^2$, and:
+- $A_i = 1.0$ — target limit-cycle amplitude
+- $\alpha = 10.0$ — convergence rate to limit cycle
+- $\omega_i = 2\pi / T$ — angular frequency (rad/s)
+- $b_i$ — bias offset (zero for thighs/calves)
+- $K_{ij}^c = \text{adj}_{ij}\cdot\cos(\phi_{ij})\cdot k$ — real coupling coefficient
+- $K_{ij}^s = \text{adj}_{ij}\cdot\sin(\phi_{ij})\cdot k$ — imaginary coupling coefficient
+- $\phi_{ij}$ — desired phase offset between oscillators $i$ and $j$
+
+**Coupling weights:**
+
+$$k_\text{inter} = 0.15 \quad \text{(thigh–thigh, cross-leg)}, \qquad k_\text{intra} = 0.50 \quad \text{(thigh–calf, within leg)}$$
+
+**Euler integration** (step $\Delta t = 1/f_\text{ctrl}$):
+
+$$x_i \leftarrow x_i + \dot{x}_i\,\Delta t, \qquad y_i \leftarrow y_i + \dot{y}_i\,\Delta t$$
+
+The **output** fed to the joint mapping is $y_i(t)$, which approximates $A_i \sin(\omega_i t + \phi_i^0)$ at steady state.
+
+### 1.2 Gait Phase Offsets
+
+**Trot** ($T = 0.80\,\text{s}$, $\omega = 7.854\,\text{rad/s}$):
+
+| Pair | Phase offset $\phi_{ij}$ |
+|---|---|
+| LF ↔ RB (diagonal) | $0$ |
+| RF ↔ LB (diagonal) | $0$ |
+| LF ↔ RF | $\pi$ |
+| LF ↔ LB | $\pi$ |
+
+**Walk** ($T = 1.10\,\text{s}$, $\omega = 5.712\,\text{rad/s}$):
+
+| Leg | Phase offset from LF |
+|---|---|
+| LF | $0$ |
+| RB | $\pi/2$ |
+| RF | $\pi$ |
+| LB | $3\pi/2$ |
+
+**Thigh→Calf intra-leg:** $\phi_{\text{thigh}\to\text{calf}} = -\pi/2$ (calf lags thigh by 90°).
+
+### 1.3 Angular Frequency from Gait Period
+
+$$\omega = \frac{2\pi}{T}$$
+
+| Gait | $T$ (s) | $\omega$ (rad/s) | Steps/cycle at 30 Hz |
+|---|---|---|---|
+| Trot | 0.80 | 7.854 | 24 |
+| Walk | 1.10 | 5.712 | 33 |
+
+### 1.4 CPG Phase Observation (extracted from oscillator state)
+
+*Source: `cpg.py`, read in `rospug_env.py` `_get_observations()`*
+
+$$\phi_{\text{obs},i} = \text{atan2}(y_i,\, x_i)$$
+
+$$\mathbf{o}_\text{CPG} = \left[\sin\phi_{\text{obs},1},\ldots,\sin\phi_{\text{obs},4},\;\cos\phi_{\text{obs},1},\ldots,\cos\phi_{\text{obs},4}\right] \in \mathbb{R}^8$$
+
+---
+
+## 2. CPG → Joint Command Mapping
+
+*Source: `rospug_env.py` `_cpg_to_joints()` · `pug_rl_node.py` `_cpg_to_joints()`*
+
+### 2.1 Hip Joint (100% RL-driven)
+
+$$q_\text{hip}^{(\ell)} = s_h^{(\ell)}\,\left(\Delta_\text{hip}^{(\ell)} \cdot H_\text{scale}\right)\,\theta_{\text{cpg,hip}}^{(\ell)} + K_\text{roll}\cdot\phi_\text{roll}$$
+
+| Symbol | Value | Description |
+|---|---|---|
+| $s_h^{(\ell)}$ | LF:+1, LB:−1, RF:+1, RB:−1 | `HIP_SIGN` |
+| $H_\text{scale}$ | 0.28 | `HIP_DELTA_SCALE` (rad/unit action) |
+| $\Delta_\text{hip}^{(\ell)} \in [-1,1]$ | RL output | Hip delta action |
+| $K_\text{roll}$ | 0.8 | Roll compensation gain |
+| $\phi_\text{roll}$ | $\arcsin(\hat{g}_y)$ | Roll from projected gravity y-component |
+
+### 2.2 Thigh Joint
+
+$$q_\text{thigh}^{(\ell)} = s_t^{(\ell)}\,\left[(A_T + \Delta_\text{thigh}^{(\ell)} \cdot 0.15)\,\theta_{\text{cpg,thigh}}^{(\ell)} + \delta_T\right]$$
+
+| Symbol | Value | Description |
+|---|---|---|
+| $s_t^{(\ell)}$ | LF:−1, LB:−1, RF:+1, RB:+1 | `THIGH_SIGN` |
+| $A_T$ | 0.125 rad | `THIGH_AMP` (base amplitude) |
+| $\delta_T$ | 0.0 | `FRONT_THIGH_OFFSET` (must stay 0; lean encoded in `init_state`) |
+
+### 2.3 Calf Joint (Swing/Stance Decoupled)
+
+Stance offset (static knee bend):
+
+$$q_{\text{calf,offset}} = A_C\cdot\sin\!\left(\pi(d_f - 0.5)\right)$$
+
+Full calf command:
+
+$$q_\text{calf}^{(\ell)} = s_c^{(\ell)}\cdot\max\!\left(A_C\,\theta_{\text{cpg,calf}}^{(\ell)} - q_{\text{calf,offset}},\;-q_{\text{calf,offset}}\right)$$
+
+| Symbol | Value | Description |
+|---|---|---|
+| $s_c^{(\ell)}$ | LF:−1, LB:−1, RF:+1, RB:+1 | `CALF_SIGN` |
+| $A_C$ | 0.56 rad (front) | `CALF_AMP` |
+| Rear trot boost | $\times 1.30$ | From `BACK_CALF_AMP = 1.30 × HW_CALF_SCALE` (v56: reduced from 1.65) |
+
+### 2.4 Dynamic Duty Factor (Speed-Dependent)
+
+$$d_f^\text{trot}(v) = \text{clamp}(0.60 - 0.10\,v,\; 0.55,\; 0.60)$$
+
+$$d_f^\text{walk}(v) = \text{clamp}(0.70 - 0.10\,v,\; 0.65,\; 0.70)$$
+
+where $v = |v_x^\text{cmd}|$ (m/s). Constraint: $d_f \geq 0.50$ to avoid flight phase.
+
+---
+
+## 3. Action Transformation — Growing Policy Optimization (GPO)
+
+*Source: `rospug_env.py` `_apply_action()` · Liao et al. 2026 (GPO paper)*
+
+### 3.1 GPO Squashed Action
+
+$$\tilde{a}_t = \beta_t \cdot \tanh\!\left(\frac{a_t}{\beta_t}\right), \qquad \hat{a}_t = \text{clamp}(\tilde{a}_t,\,-3.0,\,+3.0)$$
+
+where $a_t \sim \mathcal{N}(\mu_t, \sigma_t^2)$ is the raw network output. As $\beta_t \to \infty$, $\tilde{a}_t \to a_t$ (linear); as $\beta_t \to 0$, $\tilde{a}_t \to \text{sign}(a_t)$ (binary).
+
+### 3.2 Gompertz Growth Schedule
+
+$$\beta_t = \beta_\text{min} + (\beta_\text{max} - \beta_\text{min})\cdot\exp\!\left(-\exp\!\left(-k\,\left(\frac{n_\text{iter}}{T_\text{max}} - t_0\right)\right)\right)$$
+
+| Symbol | Value | Description |
+|---|---|---|
+| $\beta_\text{min}$ | 0.1 | Initial bound (10% authority) |
+| $\beta_\text{max}$ | 1.0 | Full authority |
+| $k$ | 45.0 | Steepness of growth |
+| $T_\text{max}$ | 10,800 iters | Total training budget |
+| $t_0$ | 0.034 | Normalised inflection point |
+
+**Milestones:** $\beta \approx 0.34$ at iter 300, $\approx 0.60$ at iter 500, $\approx 1.00$ at iter ~3,000.
+
+**Play-mode bypass:** if `num_envs < 100`, $\beta_t \equiv 1.0$.
+
+---
+
+## 4. Observation Normalisation
+
+*Source: `rsl_rl_ppo_cfg.py` (`obs_normalization=True`) · `pug_rl_node.py` (`obs_stats.npz`)*
+
+Running mean/variance normalisation applied per dimension:
+
+$$\hat{o}_i = \text{clip}\!\left(\frac{o_i - \bar{\mu}_i}{\sqrt{\bar{\sigma}_i^2 + \epsilon}},\; -c,\; c\right)$$
+
+where $\bar{\mu}_i$ and $\bar{\sigma}_i^2$ are accumulated online during training, $\epsilon = 10^{-8}$, and $c = 10.0$ (`clip_obs`).
+
+These statistics are exported to `obs_stats.npz` and applied identically at deployment.
+
+---
+
+## 5. Observation Vector Layout
+
+*Source: `rospug_env.py` `_get_observations()` · `pug_rl_node.py` `_build_obs()`*
+
+### 5.1 Actor Observation (52-dim, hardware-available)
+
+$$\mathbf{o}_t = \left[\mathbf{v}^\text{cmd},\;\tilde{\mathbf{v}}^\text{lin},\;\tilde{\boldsymbol{\omega}},\;\tilde{\hat{g}},\;\tilde{\mathbf{q}}_\text{err},\;\tilde{\dot{\mathbf{q}}},\;\mathbf{a}_{t-1},\;\sin\boldsymbol{\phi},\;\cos\boldsymbol{\phi}\right]$$
+
+| Index | Dims | Content | Noise $\sigma$ (training) |
+|---|---|---|---|
+| 0–2 | 3 | Velocity command $(v_x^\text{cmd}, v_y^\text{cmd}, \dot{\psi}^\text{cmd})$ | — |
+| 3–5 | 3 | Linear velocity estimate (body frame) | 0.02 m/s |
+| 6–8 | 3 | Angular velocity — $\text{clip}(\boldsymbol{\omega},\pm5\,\text{rad/s})$ | 0.01 rad/s |
+| 9–11 | 3 | Projected gravity $(g_x^\text{proj}, g_y^\text{proj}, g_z^\text{proj})$ | 0.05 |
+| 12–23 | 12 | Joint positions $\mathbf{q} - \mathbf{q}^\text{default}$ | 0.05 rad |
+| 24–35 | 12 | Joint velocities $\dot{\mathbf{q}}$ | 0.10 rad/s |
+| 36–43 | 8 | Previous action $\mathbf{a}_{t-1}$ | — |
+| 44–47 | 4 | CPG thigh phases (sin) $\sin\phi_\text{obs}^{(\ell)}$ | — |
+| 48–51 | 4 | CPG thigh phases (cos) $\cos\phi_\text{obs}^{(\ell)}$ | — |
+
+### 5.2 Privileged Critic Observation (additional 20-dim, sim-only)
+
+| Block | Dims | Notes |
+|---|---|---|
+| True linear velocity (no noise) | 3 | Ground-truth from simulator |
+| True base height $h$ | 1 | Ground-truth from simulator |
+| Applied joint torques $\boldsymbol{\tau}$ | 12 | From articulation drive |
+| Foot contact proxy (calf $|v_z|$, clamped [0,1]) | 4 | No contact sensor needed |
+
+**Critic input:** $[\mathbf{o}_t;\,\mathbf{p}_t] \in \mathbb{R}^{72}$. Privileged data is discarded at deployment.
+
+---
+
+## 6. Reward Function
+
+*Source: `rospug_env.py` `compute_rewards()` · `rospug_env_cfg.py`*
+
+Total timestep reward:
+
+$$R_t = R_\text{alive} + R_\text{vel} + R_\text{ang} + R_\text{yaw} + R_\text{height} + R_\text{orient} + R_\text{joint} + R_\text{torque} + R_\text{calf\_torque} + R_\text{foot} + R_\text{knee} + R_\text{swing} + R_\text{hip} + R_\text{action}$$
+
+### 6.1 Alive and Termination
+
+$$R_\text{alive} = +0.1 \quad\text{(every step)}, \qquad R_\text{term} = -200.0 \quad\text{(on termination)}$$
+
+### 6.2 Linear Velocity Tracking (Exponential Kernel)
+
+$$R_\text{vel} = w_v \cdot \exp\!\left(-\frac{\|\mathbf{v}_{xy}^\text{cmd} - \mathbf{v}_{xy}\|^2}{\sigma_v^2}\right), \quad w_v = +5.0,\quad \sigma_v^2 = 0.05$$
+
+### 6.3 Angular Velocity (Yaw) Tracking
+
+$$R_\text{ang} = w_\omega \cdot \exp\!\left(-\frac{(\dot{\psi}^\text{cmd} - \dot{\psi})^2}{\sigma_\omega^2}\right), \quad w_\omega = +1.5,\quad \sigma_\omega^2 = 0.25$$
+
+### 6.4 Yaw Drift Penalty (Quadratic, Straight-Line Only)
+
+$$R_\text{yaw} = w_d \cdot \dot{\psi}^2 \cdot \mathbb{1}\!\left[|\dot{\psi}^\text{cmd}| < 0.01\right], \quad w_d = -30.0$$
+
+Quadratic (not saturating exponential) — preserves corrective gradient at high $|\dot{\psi}|$.
+
+### 6.5 Base Height Reward (Exponential Kernel)
+
+$$R_\text{height} = w_h \cdot \exp\!\left(-\frac{(h - h^*)^2}{\sigma_h^2}\right), \quad h^* = 0.15\,\text{m},\quad \sigma_h^2 = 0.004,\quad w_h = +4.0$$
+
+At $h = 0.095\,\text{m}$: $R = 0.47\,w_h$. At $h = 0.14\,\text{m}$: $R = 0.975\,w_h$.
+
+### 6.6 Base Orientation Penalty
+
+$$R_\text{orient} = w_\text{ori} \cdot \|\hat{g}_{xy}\|^2 = w_\text{ori}\cdot(g_x^2 + g_y^2), \quad w_\text{ori} = -1.0$$
+
+### 6.7 Joint Deviation Penalty
+
+$$R_\text{joint} = w_j \cdot \sum_{i=1}^{12}(q_i - q_i^\text{default})^2, \quad w_j = -0.5$$
+
+### 6.8 Joint Torque Penalty
+
+$$R_\text{torque} = w_\tau \cdot \sum_{i=1}^{12}\tau_i^2, \quad w_\tau = -0.0005$$
+
+### 6.9 Calf Torque Penalty (Unsaturated PD Demand)
+
+$$R_\text{calf\_torque} = w_\text{ct} \cdot \sum_{c\in\text{calves}}\left[k_p\,(q_c^* - q_c)\right]^2$$
+
+### 6.10 Relative Foot Height (Ground Calibration)
+
+$$h_i^\text{rel} = h_i^\text{world} - \min_j h_j^\text{world}$$
+
+Eliminates the 3–5 cm kinematic offset when all feet are planted on flat ground.
+
+### 6.11 Foot Clearance Reward (sensor-free)
+
+$$R_\text{clearance} = w_c \cdot \sum_{i=1}^{4} v_{xy,i}\cdot\max\!\left(h_i^\text{rel} - h_c^*,\; 0\right), \quad w_c = +0.5,\quad h_c^* = 0.025\,\text{m}$$
+
+Only fires during active swing with positive clearance above target.
+
+### 6.12 Foot Height Reward (Exponential Soft Gate)
+
+$$R_\text{fh} = w_\text{fh} \cdot \sum_{i=1}^{4}\tanh\!\!\left(\frac{v_{xy,i}}{0.05}\right)\cdot\left(1 - \exp\!\left(-\frac{\max(0,\,h_i^\text{rel})}{\sigma_f}\right)\right), \quad w_\text{fh} = +0.5,\quad \sigma_f = 0.03\,\text{m}$$
+
+The $\tanh$ is a soft swing-phase gate. Reaches 63% of maximum at 3 cm foot height.
+
+### 6.13 Foot Drag Penalty
+
+$$R_\text{drag} = w_\text{fd} \cdot \sum_{i=1}^{4}(v_{xy,i} + 0.05)\cdot\max\!\left(h_c^* - h_i^\text{rel},\; 0\right), \quad w_\text{fd} = -6.0$$
+
+The $+0.05$ offset ensures stationary dragging feet also incur a penalty.
+
+### 6.14 Knee Collision Penalty
+
+$$R_\text{knee} = w_k \cdot \sum_{i=1}^{4}\max\!\left(h_k^* - h_{\text{knee},i},\; 0\right), \quad w_k = -20.0,\quad h_k^* = 0.03\,\text{m}$$
+
+### 6.15 Swing Overtime Penalty
+
+$$R_\text{swing} = w_s \cdot \sum_{i=1}^{4}\max\!\left(s_i - S_\text{max},\; 0\right)\cdot h_i^\text{rel}, \quad w_s = -0.5,\quad S_\text{max} = 12\,\text{steps}$$
+
+where $s_i$ = consecutive steps foot $i$ has been airborne ($h_i^\text{rel} > 0.015\,\text{m}$).
+
+### 6.16 Hip Left/Right Asymmetry Penalty
+
+$$R_\text{hip} = w_\text{asym} \cdot \left|\frac{a_\text{lf} + a_\text{lb}}{2} - \frac{a_\text{rf} + a_\text{rb}}{2}\right|, \quad w_\text{asym} = -1.0$$
+
+Penalises persistent rear-hip bias that converts a sim-symmetric gait into a hardware circle.
+
+### 6.17 Action Rate Penalty (All 8 Dims)
+
+$$R_\text{rate} = w_r \cdot \sum_{i=1}^{8}(a_{t,i} - a_{t-1,i})^2, \quad w_r = -0.15$$
+
+### 6.18 Action L2 — Thigh Dims (Light)
+
+$$R_\text{L2,th} = w_\text{th} \cdot \sum_{i=0}^{3}a_{t,i}^2, \quad w_\text{th} = -0.05$$
+
+### 6.19 Action L2 — Hip Dims (5× Stronger, added Run 43)
+
+$$R_\text{L2,hip} = w_\text{hip} \cdot \sum_{i=4}^{7}a_{t,i}^2, \quad w_\text{hip} = -0.25$$
+
+*Motivation (v56 hardware analysis):* hip dims routinely saturate to $|a|=1.0$, causing servo tracking overflow. At $|a|=1.0$: penalty $= -1.0$/step $\approx 20\%$ of velocity budget.
+
+### 6.20 Hip Action Rate Penalty (added Run 43)
+
+$$R_\text{rate,hip} = w_\text{rh} \cdot \sum_{i=4}^{7}(a_{t,i} - a_{t-1,i})^2, \quad w_\text{rh} = -0.50$$
+
+*Motivation:* targets step-to-step hip reversals ($\Delta a \approx 1.5$–$1.8$/step) that push servo tracking error above the desync threshold (150 PWM counts).
+
+---
+
+## 7. PPO Algorithm
+
+*Source: `rsl_rl_ppo_cfg.py` · RSL-RL library*
+
+### 7.1 Policy Objective (Clipped Surrogate)
+
+$$L^\text{CLIP}(\theta) = \mathbb{E}_t\!\left[\min\!\left(r_t(\theta)\,\hat{A}_t,\;\text{clip}(r_t(\theta),\; 1-\varepsilon,\; 1+\varepsilon)\,\hat{A}_t\right)\right]$$
+
+$$r_t(\theta) = \frac{\pi_\theta(a_t|s_t)}{\pi_{\theta_\text{old}}(a_t|s_t)}, \qquad \varepsilon = 0.2 \;\text{(fresh)},\; 0.1 \;\text{(fine-tuning)}$$
+
+### 7.2 Value Function Loss (Clipped)
+
+$$L^\text{VF}(\theta) = \mathbb{E}_t\!\left[\max\!\left((V_\theta(s_t) - V_t^\text{targ})^2,\; (V_\text{clip} - V_t^\text{targ})^2\right)\right]$$
+
+$$V_\text{clip} = V_{\theta_\text{old}} + \text{clip}(V_\theta - V_{\theta_\text{old}},\; -\varepsilon,\; +\varepsilon)$$
+
+### 7.3 Total PPO Loss
+
+$$L(\theta) = -L^\text{CLIP} + c_v\,L^\text{VF} - c_e\,H[\pi_\theta], \quad c_v = 1.0$$
+
+For a diagonal Gaussian policy: $H[\pi_\theta] = \frac{1}{2}\ln(2\pi e\,\sigma_t^2)$.
+
+### 7.4 Generalised Advantage Estimation (GAE)
+
+$$\hat{A}_t = \sum_{l=0}^{T-t}(\gamma\lambda)^l\,\delta_{t+l}, \qquad \delta_t = r_t + \gamma\,V(s_{t+1}) - V(s_t)$$
+
+### 7.5 Adaptive KL Schedule
+
+$$\text{if } D_\text{KL} > 2\,\delta^*:\quad \eta \leftarrow \eta / 1.5 \qquad \text{if } D_\text{KL} < 0.5\,\delta^*:\quad \eta \leftarrow \eta \times 1.5$$
+
+with target KL $\delta^* = 0.01$.
+
+### 7.6 Hyperparameter Table
+
+| Parameter | Fresh Training | Fine-Tuning |
+|---|---|---|
+| Clip $\varepsilon$ | 0.2 | 0.1 |
+| Entropy coef $c_e$ | 0.010 | 0.002 |
+| Learning rate $\eta$ | $3\times10^{-4}$ | $5\times10^{-5}$ |
+| Schedule | Adaptive KL | Adaptive KL |
+| Target KL $\delta^*$ | 0.01 | 0.01 |
+| Discount $\gamma$ | 0.99 | 0.99 |
+| GAE $\lambda$ | 0.95 | 0.95 |
+| Steps/env $N$ | 24 | 24 |
+| Mini-batches | 4 | 4 |
+| Learning epochs | 5 | 5 |
+
+**Total transitions/iter:** $N \times N_\text{envs} = 24 \times 4096 = 98{,}304$
+
+**Policy horizon:** $N \times \Delta t = 24 \times (1/30) = 0.8\,\text{s}$
+
+---
+
+## 8. Termination Conditions
+
+*Source: `rospug_env.py` `_check_termination()`*
+
+| Condition | Threshold | Notes |
+|---|---|---|
+| Base height collapse | $h < 0.07\,\text{m}$ | Robot fell/collapsed |
+| Roll or Pitch tilt | $> 0.523\,\text{rad}$ (30°) | Measured from projected gravity |
+| Yaw rate (spinning) | $|\dot{\psi}| > 1.5\,\text{rad/s}$ | Spinning exploit kill-switch |
+| Knee collision | $h_\text{knee} < 0.02\,\text{m}$ | Knee striking ground |
+
+Termination penalty: $R_\text{term} = -200$.
+
+---
+
+## 9. Domain Randomisation
+
+*Source: `rospug_env_cfg.py`*
+
+| Parameter | Nominal | DR Range | Sim-to-Real Gap Addressed |
+|---|---|---|---|
+| Payload mass | 0 kg | $\pm 0.3$ kg | Body inertia shift |
+| Push force (per-step) | 0 N | 0–100 N | External disturbance |
+| Floor friction $\mu$ | 0.8 | 0.5–1.25 | Foot traction variation |
+| Action delay | 0 ms | 17–31 ms | Servo bus RTT |
+| Calf backlash $\delta_b$ | 0 rad | $\mathcal{U}(0.052, 0.087)$ rad | Four-bar linkage play |
+| Obs velocity noise | — | $\sigma = 0.02$ m/s | Sensor noise |
+| Obs gravity noise | — | $\sigma = 0.05$ | IMU tilt estimation noise |
+| Obs joint pos noise | — | $\sigma = 0.05$ rad | Encoder jitter |
+| Obs joint vel noise | — | $\sigma = 0.10$ rad/s | Velocity estimation noise |
+
+---
+
+## 10. Network Architecture
+
+*Source: `rsl_rl_ppo_cfg.py`*
+
+### 10.1 Actor (Policy) Network
+
+$$\pi_\theta : \mathbb{R}^{52} \to \mathbb{R}^8$$
+
+$$\mathbf{h}_1 = \text{ELU}(\mathbf{W}_1\hat{\mathbf{o}} + \mathbf{b}_1) \in \mathbb{R}^{256}, \quad \mathbf{h}_2 = \text{ELU}(\mathbf{W}_2\mathbf{h}_1 + \mathbf{b}_2) \in \mathbb{R}^{128}, \quad \mathbf{h}_3 = \text{ELU}(\mathbf{W}_3\mathbf{h}_2 + \mathbf{b}_3) \in \mathbb{R}^{64}$$
+
+$$\boldsymbol{\mu}_t = \mathbf{W}_4\mathbf{h}_3 + \mathbf{b}_4 \in \mathbb{R}^8, \qquad a_t \sim \mathcal{N}(\boldsymbol{\mu}_t,\;\sigma_0^2\mathbf{I}),\quad \sigma_0 = 1.0$$
+
+### 10.2 Critic (Value) Network — Asymmetric
+
+$$V_\phi : \mathbb{R}^{72} \to \mathbb{R}$$
+
+Same architecture $[256, 128, 64]$ but 72-dim input: 52-dim actor obs + 20-dim privileged.
+
+### 10.3 Activation Function
+
+$$\text{ELU}(z) = \begin{cases} z & z > 0 \\ e^z - 1 & z \leq 0 \end{cases}$$
+
+---
+
+## 11. Calf Backlash Deadband Model (Simulation)
+
+*Source: `rospug_env.py` `_apply_action()`*
+
+The physical four-bar linkage has 3°–5° of mechanical play. Sampled per environment at reset:
+
+$$\delta_b \sim \mathcal{U}(0.052,\; 0.087)\,\text{rad}$$
+
+At each step with commanded position $q^\text{cmd}$:
+
+$$\Delta = q^\text{cmd} - q^\text{last}, \qquad \text{reversed} = \left(\text{sign}(\Delta)\cdot d^\text{last} < 0\right)$$
+
+$$q^\text{eff} = \begin{cases} q^\text{cmd} & \text{not reversed (continuing direction)} \\ q^\text{cmd} & \text{reversed and } |\Delta| > \delta_b \text{ (backlash cleared)} \\ q^\text{last} & \text{reversed and } |\Delta| \leq \delta_b \text{ (inside deadband)} \end{cases}$$
+
+---
+
+## 12. Control Delay Model (Simulation)
+
+*Source: `rospug_env.py` `_apply_action()` · `hw_characterisation.json` Test 8*
+
+Hardware RTT: mean 21 ms, $\sigma$ 3.1 ms, range ~17–31 ms (measured via round-trip UART timing).
+
+Per-env delay (sampled at reset):
+
+$$d_e = \left\lfloor \frac{\text{RTT}_e}{\Delta t_\text{ctrl}} \right\rceil \quad \text{steps}, \qquad \Delta t_\text{ctrl} = 1/30\,\text{s}$$
+
+Action at step $t$ is applied at step $t + d_e$ via a ring buffer:
+
+$$a^\text{applied}_t = a_{t - d_e}$$
+
+---
+
+## 13. IMU Signal Processing (Hardware Deployment)
+
+*Source: `pug_rl_node.py` `_cb_imu()` · `_imu_poll_thread()` · `_ingest_gyro()`*
+
+### 13.1 Gyro Bias Subtraction
+
+$$\boldsymbol{\omega}_\text{corr} = \boldsymbol{\omega}_\text{raw} - \boldsymbol{\omega}_\text{bias}, \qquad \boldsymbol{\omega}_\text{bias} = [0.0147,\;0.0015,\;-0.0013]^\top\,\text{rad/s}$$
+
+### 13.2 Gyro Median Filter (3-sample per-axis)
+
+$$\boldsymbol{\omega}_\text{filtered}[k] = \mathrm{median}\!\left(\boldsymbol{\omega}_\text{corr}[k],\;\boldsymbol{\omega}_\text{corr}[k-1],\;\boldsymbol{\omega}_\text{corr}[k-2]\right)$$
+
+applied element-wise (independently per axis). Eliminates single-step impulse spikes (STM32 serial bus crosstalk, amplitude up to ±127 rad/s) without introducing phase lag from a running mean filter.
+
+### 13.3 Quaternion → Roll/Pitch/Yaw (ZYX Euler)
+
+Given quaternion $(w, x, y, z)$:
+
+$$\phi = \mathrm{atan2}\!\left(2(wx + yz),\; 1 - 2(x^2 + y^2)\right)$$
+
+$$\theta = \arcsin\!\left(\mathrm{clip}\!\left(2(wy - zx),\; -1,\; 1\right)\right)$$
+
+$$\psi = \mathrm{atan2}\!\left(2(wz + xy),\; 1 - 2(y^2 + z^2)\right)$$
+
+### 13.4 Accelerometer-Only Roll/Pitch Fallback
+
+When no quaternion is available (raw IMU poll mode):
+
+$$\phi = \mathrm{atan2}(a_y,\; a_z) - \phi_\text{bias}$$
+
+$$\theta = \mathrm{atan2}(-a_x,\; \sqrt{a_y^2 + a_z^2}) - \theta_\text{bias}$$
+
+### 13.5 Quaternion Reconstruction from RPY
+
+$$\mathbf{q} = \begin{pmatrix} c_\phi c_\theta c_\psi + s_\phi s_\theta s_\psi \\ s_\phi c_\theta c_\psi - c_\phi s_\theta s_\psi \\ c_\phi s_\theta c_\psi + s_\phi c_\theta s_\psi \\ c_\phi c_\theta s_\psi - s_\phi s_\theta c_\psi \end{pmatrix}, \qquad c_\phi = \cos(\phi/2),\; s_\phi = \sin(\phi/2),\; \text{etc.}$$
+
+### 13.6 Projected Gravity Vector (Observation Dims 9–11)
+
+From quaternion $(w, x, y, z)$, the gravity unit vector in the body frame:
+
+$$g_x^\text{proj} = -2(xz - wy), \qquad g_y^\text{proj} = -2(yz + wx), \qquad g_z^\text{proj} = -(1 - 2(x^2 + y^2))$$
+
+### 13.7 Gravity Subtraction from Linear Acceleration
+
+$$g_x^\text{body} = -g\sin\theta, \quad g_y^\text{body} = g\cos\theta\sin\phi, \quad g_z^\text{body} = g\cos\theta\cos\phi$$
+
+$$\mathbf{a}_\text{corrected} = \mathbf{f}_\text{measured} - \mathbf{g}_\text{body}, \qquad g = 9.81\,\text{m/s}^2$$
+
+---
+
+## 14. Velocity Estimation — IMU Integration (Hardware Fallback)
+
+*Source: `pug_rl_node.py` `_update_vel_estimate()`*
+
+### 14.1 Forward Euler Integration with Exponential Decay
+
+$$\mathbf{v}[k] = \left(\mathbf{v}[k-1] + \mathbf{a}_\text{corrected}[k]\,\Delta t\right) \cdot e^{-\Delta t / \tau}$$
+
+$$\mathbf{v}[k] \leftarrow \mathrm{clip}(\mathbf{v}[k],\; -v_\text{max},\; v_\text{max}), \qquad \tau = 1.0\,\text{s},\quad v_\text{max} = 0.5\,\text{m/s}$$
+
+*Note:* $v_y$ and $v_z$ are zeroed (IMU bias and gravity-leak corruption). $v_x$ is replaced by $v_x^\text{cmd}$ as a proxy to prevent gravity-leak drift.
+
+---
+
+## 15. Software Actuator Model (Joint Position Feedback)
+
+*Source: `pug_rl_node.py` `_run_loop()`*
+
+PWM servos have no encoders; joint position and velocity are synthesised using a first-order LPF mimicking the real servo lag ($\tau_a = 40\,\text{ms}$):
+
+$$\alpha_a = \frac{\Delta t}{\tau_a + \Delta t}, \qquad q[k] = (1 - \alpha_a)\,q[k-1] + \alpha_a\,q^*[k], \qquad \dot{q}[k] = \frac{q[k] - q[k-1]}{\Delta t}$$
+
+---
+
+## 16. PWM EMA Smoothing Filter
+
+*Source: `pug_rl_node.py` `_run_loop()`*
+
+$$\text{PWM}[k] = \alpha_s\,\text{PWM}^*[k] + (1 - \alpha_s)\,\text{PWM}[k-1]$$
+
+Per-servo smoothing factors (heavier for rear calves to prevent stall):
+
+| Servo | $\alpha_s$ | Reason |
+|---|---|---|
+| All others | 0.65 | Standard smoothing |
+| BR calf (ID 9) | 0.38 | Stall prevention (v51) |
+| BL calf (ID 12) | 0.40 | Stall prevention (v51) |
+
+---
+
+## 17. Calf Linkage — Four-Bar Kinematics
+
+*Source: `pug_rl_node.py` `rad_to_calf_pwm()` · `calf_pwm_to_rad()` · `hw_characterisation.json`*
+
+The four-bar calf linkage has a nonlinear angle-to-PWM mapping, compressing motion at its folding limits. While standard servos are linear, a **3rd-degree (cubic) polynomial** mathematically captures this S-curve accurately. 
+
+**The Solver:** The empirical arrays were fed into `numpy.polyfit(pwm, deg, 3)` for the forward model and `numpy.polyfit(deg, pwm, 3)` for the inverse model. 
+**Validation:** The resulting formulas yield a mean error of ~1.0° and an absolute max error of 2.3°. Since the physical linkages themselves have **3° to 5° of mechanical slop (hysteresis)**, this 2.3° algorithmic error is entirely absorbed by the physical mechanics.
+
+### 17.1 Forward Model: PWM → Angle
+
+These continuous cubic formulas ($Angle = a_3\,p^3 + a_2\,p^2 + a_1\,p + a_0$) convert PWM to degrees. They are primarily used to reconstruct joint state observations from hardware feedback:
+
+*   **Front-Left (FL) - Descending:** $\theta = (7.368486\times10^{-7})p^3 + (-1.127833\times10^{-3})p^2 + (3.029763\times10^{-1})p + 118.9957$
+*   **Front-Right (FR) - Ascending:** $\theta = (-5.544683\times10^{-7})p^3 + (9.050995\times10^{-4})p^2 + (-2.057977\times10^{-1})p + 26.58375$
+*   **Back-Left (BL) - Descending:** $\theta = (-2.402947\times10^{-6})p^3 + (3.438906\times10^{-3})p^2 + (-1.882959)p + 464.5145$
+*   **Back-Right (BR) - Ascending:** $\theta = (5.895320\times10^{-7})p^3 + (-9.701379\times10^{-4})p^2 + (7.876609\times10^{-1})p - 143.3346$
+
+### 17.2 Inverse Model: Angle → PWM
+
+By fitting the cubic polynomial inversely (`x=Angle, y=PWM`), we avoid computationally heavy cubic-root algebra (Cardano's method) during real-time deployment. These are used by the hardware driver to translate neural network target angles into servo pulses:
+
+*   **Front-Left (FL) - Descending:** $p = (-1.692589\times10^{-4})\theta^3 + (3.957528\times10^{-2})\theta^2 + (-6.740575)\theta + 874.9579$
+*   **Front-Right (FR) - Ascending:** $p = (1.072350\times10^{-4})\theta^3 + (-3.004986\times10^{-2})\theta^2 + (6.277253)\theta + 133.0520$
+*   **Back-Left (BL) - Descending:** $p = (4.259231\times10^{-4})\theta^3 + (-1.121981\times10^{-1})\theta^2 + (5.751157)\theta + 549.7928$
+*   **Back-Right (BR) - Ascending:** $p = (-1.361909\times10^{-4})\theta^3 + (3.621880\times10^{-2})\theta^2 + (6.956334\times10^{-1})\theta + 276.7853$
+
+### 17.3 Hip/Thigh Linear Conversion
+
+Hip and thigh servos have a linear angle-to-PWM relationship:
+
+$$p = s\cdot q\cdot R + p_0, \qquad R = \frac{1000}{240 \times \pi/180} \approx 238.73\,\text{counts/rad}$$
+
+where $p_0 = 500$ (hip), or $300/700$ (thigh, direction-dependent), and $s \in \{-1,+1\}$ is the per-servo sign.
+
+---
+
+## 18. Servo Desync Detection
+
+*Source: `pug_rl_node.py` `_recovery_gate()`*
+
+$$\delta_\text{servo} = |p^\text{actual} - p^\text{cmd}|$$
+
+$$\text{desync} = \begin{cases} \text{True} & \delta_\text{servo} > \delta^\text{thresh} \text{ for } \geq n_c \text{ consecutive steps} \\ \text{False} & \text{otherwise} \end{cases}$$
+
+| Parameter | History |
+|---|---|
+| $\delta^\text{thresh}$ | 100 (v40–v54) → 120 (v55) → **150 counts (v56)** |
+| $n_c$ | 2 steps (v40–v55) → **3 steps (v56)** |
+
+---
+
+## 19. Hardware Calibration Constants
+
+*Source: `hw_characterisation.json` · `actuator_dataset.json`*
+
+### 19.1 Servo Bandwidth
+
+$$f_{-3\,\text{dB}} \approx 5.5\,\text{Hz}, \qquad \phi_\text{lag}(2\,\text{Hz}) \approx 58°\;(80\,\text{ms})$$
+
+CPG trot: $f_\text{CPG} = 1.25\,\text{Hz}$ — safely within servo bandwidth.
+
+### 19.2 Key Physical Constants
+
+| Constant | Value | Source |
+|---|---|---|
+| Control frequency $f_\text{ctrl}$ | 30 Hz (sim), 24 Hz avg (HW) | Hardware characterisation |
+| Servo bandwidth (−3 dB) | 5.5 Hz | Bode measurement |
+| Actuator phase lag @ 2 Hz | ~80 ms (58°) | Step-response fit |
+| Servo stall torque | 2.94 N·m @ 12 V | Manufacturer spec |
+| PWM neutral | 500 counts | All joints |
+| PWM scale $R$ (hip/thigh) | 238.73 counts/rad | Linear servo model |
+| Chassis mass | ~1.65 kg | Mass verification (v51) |
+| Target base height $z^*$ | 0.15 m | URDF |
+| IMU Y-accel bias | +0.730 m/s² | `hw_characterisation.json` |
+| Gyro bias | $[0.0147, 0.0015, -0.0013]$ rad/s | Static measurement |
+| Calf backlash (physical) | 3°–5° (0.052–0.087 rad) | Test 13 linkage characterisation |
+| Servo RTT (p5–p95) | 17–31 ms (mean 21 ms) | Test 8 round-trip measurement |
+
+---
+
+*All equations use LaTeX math compatible with Overleaf / `\documentclass{article}`. Inline: `$...$`. Display: `$$...$$`.*

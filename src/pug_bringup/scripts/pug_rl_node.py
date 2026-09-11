@@ -191,7 +191,11 @@ SUBSTEPS = int(DT_CTRL / DT_PHYS)  # 33 physics steps per policy step
 # express full yaw correction at lower gain.
 THIGH_DELTA_SCALE = 0.12  # v52 fix: reduced from 0.15 (sat_frac was 0.71)
 HIP_DELTA_SCALE   = 0.20  # v52 fix: reduced from 0.28 (lb/rb mean action=-0.94/-0.92)
-K_ROLL  = 0.8   # matches Isaac Lab _cpg_to_joints (positive convention)
+K_ROLL  = 0.4   # v57 fix: halved from 0.8. Mean roll bias = -2.0° → K_ROLL×roll = -0.028 rad
+                # feedforward on all hips. With 50%+ gyro spike rate corrupting the roll
+                # estimate, this uniform bias contributes to per-leg asymmetry. At 0.4,
+                # the feedforward is -0.014 rad — still provides tilt correction but halves
+                # the asymmetry risk from a noisy/biased roll estimate.
 K_PITCH = 0.25  # IMU pitch compensation on thighs (open-loop stabilization)
                # Positive pitch (nose-down) → front thighs push back, rear forward
 
@@ -213,6 +217,12 @@ HW_THIGH_SCALE = 0.95  # v52: increased from 0.90 (user req: more thigh amp)
 # Physical limit: FL_thi allows +44° forward, so 15° uses 34% of range (safe).
 # v52: Increasing from 0.70 to 0.78 gives more ground clearance (user request).
 HW_CALF_SCALE = 0.78  # v52: increased from 0.70 (user req: more calf amp)
+
+# v57 fix: RF calf (S9) tracks ~37 counts behind target vs ~22 counts for LF calf,
+# creating a right-vs-left span asymmetry (RF_calf span=126 vs LF_calf=86 in v57).
+# Reducing RF calf amplitude independently brings RF swing travel closer to LF's.
+# Only affects the front calf amplitude path (leg=="rf") in _cpg_to_joints.
+HW_CALF_SCALE_RF = 0.65  # v57 fix: RF-specific (was effectively 0.78). 0.65/0.78 = 83%
 
 # Apply hardware amplitude overrides — must be AFTER HW_*_SCALE definitions
 # (overrides the values imported from visualize_gaits.py above)
@@ -1188,7 +1198,14 @@ class PugRLNode:
             else:
                 dynamic_duty_factor = max(0.65, min(0.70, 0.70 - 0.10 * v))
 
-            c_amp = CALF_AMP if leg in ["lf", "rf"] else BACK_CALF_AMP
+            # v57 fix: RF calf uses reduced amplitude to match LF calf's effective
+            # servo travel, compensating for RF calf's chronic tracking lag (S9 mean Δ=37 counts).
+            if leg == "rf":
+                c_amp = CALF_AMP * (HW_CALF_SCALE_RF / HW_CALF_SCALE)  # 0.624 * 0.833 = 0.520 rad
+            elif leg == "lf":
+                c_amp = CALF_AMP
+            else:
+                c_amp = BACK_CALF_AMP
             if gait_id == 1 and leg in ["lb", "rb"]:
                 # v52 analysis: 1.65×HW_CALF_SCALE (=1.287 rad) was too large.
                 # For rb (CALF_SIGN=+1), large positive swing_magnitude feeds directly
@@ -1561,8 +1578,21 @@ class PugRLNode:
             #   idx 3 = ID 12 = BL_cal — 6 stall events / 28.6% lag in v50
             # v51 fix: lowered alpha further for rear calves.
             alpha_arr = np.full(len(pwm_arr), self._pwm_smooth_alpha)
-            alpha_arr[2] = 0.38  # BR_cal (ID 9)  — stall fix (v51: 0.45 -> 0.38)
-            alpha_arr[3] = 0.40  # BL_cal (ID 12) — stall fix (v51: 0.45 -> 0.40)
+            alpha_arr[2] = 0.30  # BR_cal (ID 9) = RF_calf — v57 fix: 0.38→0.30.
+            #   RF_calf tracks 37 counts behind (vs 22 for LF_calf). Heavier EMA
+            #   reduces per-step PWM jumps so the servo can keep up. At alpha=0.30
+            #   the step response at 30Hz has τ≈2.2 steps (73ms) vs 1.5 steps at 0.38.
+            alpha_arr[3] = 0.40  # BL_cal (ID 12) = RB_calf — unchanged (mean Δ=26 counts)
+
+            # ── Predictive PWM lead for RF calf (S9, idx 2) ──────────────────
+            # RF_calf persistently lags commanded PWM by ~37 counts (v57 hardware data).
+            # Adding a fraction of the last-step error as a feed-forward lead reduces
+            # the steady-state tracking error without destabilising the EMA.
+            # Lead gain K_LEAD=0.25: at 37-count lag → +9 count pre-correction.
+            K_LEAD_RF_CALF = 0.25
+            rf_calf_lag = pwm_arr[2] - self._pwm_cmd_prev[2]  # raw delta this step
+            pwm_arr[2] = pwm_arr[2] + K_LEAD_RF_CALF * rf_calf_lag  # nudge ahead
+
             pwm_arr = alpha_arr * pwm_arr + (1.0 - alpha_arr) * self._pwm_cmd_prev
             self._pwm_cmd_prev = pwm_arr.copy()
             cmd_list = [

@@ -1114,6 +1114,43 @@ Run `v56` deployed the v55 fixes. Duration: 43s, 6 recovery events (similar rate
 
 Hardware run log: [`hardware_run_log/v56/README.md`](hardware_run_log/v56/README.md)
 
+### v57: New Model (Run 43) — Circles Due to RF Calf Tracking Asymmetry
+
+Run `v57` deployed the Run 43 policy (trained with `rew_scale_action_l2_hip=-0.25` + `rew_scale_action_rate_hip=-0.50`). Duration: 34.6s, **7 recovery events**. Robot travelled in a clockwise circle instead of straight forward.
+
+#### What Happened
+
+Initial hypothesis (from action-space analysis) pointed to LF hip saturation (`mean=+0.884`, 71% of steps at `|a|≥0.9`) creating a left-right hip mean imbalance of `+0.197`. However, cross-checking against the **actual PWM commands** refuted this:
+
+> Both v56 and v57 have near-zero lateral hip PWM asymmetry (v57: L−R = **+0.10 counts from neutral**). The action-space imbalance is cancelled out by the CPG over a gait cycle.
+
+The real cause is **mechanical swing amplitude asymmetry** between RF and LF calves:
+
+| Servo | Joint | Mean Tracking Error | Cumulative Span |
+|---|---|---|---|
+| S9 (RF calf) | rf_calf | **37.6 counts** | 126 counts |
+| S3 (LF calf) | lf_calf | 19.1 counts | **86 counts** |
+
+RF calf swings 47% more than LF calf — despite receiving similar commands — because its servo physically lags and overruns. The right side pushes harder against the ground, generating a net CW yaw torque.
+
+CPG phase symmetry was confirmed perfect in both runs (`LF+RB hip θ ≈ 0`, `LB+RF hip θ ≈ 0`), ruling out oscillator bias.
+
+#### Reward Changes (Isaac Lab — addresses LF hip saturation for next run)
+
+1. `rew_scale_hip_asym`: **`-1.0 → -3.0`** — at `W=-1.0` the observed L-R imbalance of 0.197 cost only −0.197/step, insufficient to deter LF hip locking. At `W=-3.0`: −0.59/step (~12% velocity budget).
+2. `rew_scale_hip_indiv = -0.15` **(new)** — per-leg individual hip L2 that fires on each dim independently: `LF=+0.884` now costs `−0.117/step` on top of shared L2. Combined hip L2 at saturation rises from `−0.25 → −0.40/dim` (60% stronger).
+
+#### Deployment Fixes (`pug_rl_node.py` — addresses RF calf tracking)
+
+1. **`HW_CALF_SCALE_RF = 0.65`** (new) — RF-specific calf amplitude, reduced from effective 0.78. Target: RF calf span 126 → ~105 counts ≈ LF's 86 counts.
+2. **RF calf EMA alpha `0.38 → 0.30`** — heavier smoothing on S9; response τ rises from 54 ms → 78 ms at 30 Hz.
+3. **Predictive PWM lead (`K_LEAD_RF_CALF = 0.25`)** — nudges S9 command forward by 25% of the current step delta before EMA; at 37-count lag → +9 count pre-correction.
+4. **`K_ROLL = 0.8 → 0.4`** — halves the roll feedforward on all hips; with 50%+ gyro spike rate corrupting roll estimates, the feedforward was contributing a small but asymmetric bias.
+
+* **Conclusion:** The oscillatory hip saturation penalty (Run 43) succeeded in reducing hip step-reversals (318 → 85 steps with `hip-delta > 1.5`) but the policy compensated by increasing thigh saturation (24% → 46% of steps with `|thigh| ≥ 0.9`). The mechanical asymmetry of RF calf is the proximate cause of circling and must be corrected at deployment; the reward changes target the policy's compensation behaviour.
+
+Hardware run log: [`hardware_run_log/v57/README.md`](hardware_run_log/v57/README.md)
+
 
 ## Key References
 
