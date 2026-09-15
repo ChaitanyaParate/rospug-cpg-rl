@@ -1151,6 +1151,47 @@ CPG phase symmetry was confirmed perfect in both runs (`LF+RB hip θ ≈ 0`, `LB
 
 Hardware run log: [`hardware_run_log/v57/README.md`](hardware_run_log/v57/README.md)
 
+### v58 & v59: Persistent Asymmetry and Circling
+- **Observation:** In `v58`, the robot moved well initially but then movement degraded and the robot circled. In `v59`, the back right leg and front left leg lost synchronization, and the robot continued to circle.
+- **Root Cause:** Log analysis confirmed that the base CPG output remained perfectly symmetric (LF/RB oscillators identical), meaning the RL policy was the active agent driving the asymmetry. The policy struggled to maintain stable movement using the 8-dim residual control scheme (where it output deltas added to hardcoded `AMP` constants). The hardcoded calf multipliers and clipping logic further complicated the sim-to-real gap.
+- **Conclusion:** The residual action space was insufficient for stable locomotion. A structural change to the action space was required.
+
+Hardware run logs: [`hardware_run_log/v58/README.md`](hardware_run_log/v58/README.md)
+
+### v60: PMTG Architecture — First Successful Run ✅
+
+Run `v60` deployed the first 16-dim PMTG policy (~2000 training iterations). Duration: **35.7s** (1,071 steps @ 30 Hz), 5 recovery events.
+
+#### Architectural Changes (vs v57–v59)
+
+| | v57–v59 (Residual, 8-dim) | v60 (PMTG, 16-dim) |
+|---|---|---|
+| **Action space** | `delta_thigh[4]`, `delta_hip[4]` residual offsets | `thigh_amp[4]`, `hip_signed[4]`, `calf_amp[4]` absolute |
+| **Calf control** | Hardcoded `CALF_AMP × 2.0625×` rear multiplier | Policy-learned per-leg `calf_amp[4]` |
+| **Bounds** | Hard clipping + rate-limiters | Sigmoid/tanh → natural soft clamping |
+| **Obs space** | 52-dim | 60-dim (16-dim prev action history) |
+| **Circling** | Yes | Not observed ✅ |
+
+#### Key Results
+
+| Metric | Value |
+|---|---|
+| Duration | 35.7s — **longest stable run to date** |
+| Thigh diagonal asymmetry \|LF−RB\| | **0.0034 rad** (near-zero) |
+| Thigh diagonal asymmetry \|LB−RF\| | **0.0051 rad** (near-zero) |
+| Mean saturation fraction | 31.5% (no saturation explosion) |
+| Hip |LF−RB| asymmetry | 0.054 rad (expected; reduces with training) |
+| Recovery events | 5 starts (one per ~7s) |
+
+Thigh amplitudes settled in `[0.14, 0.26]` rad — well within the `[0.06, 0.35]` bound. Hip amplitudes stayed small (`|mean| < 0.08` rad), confirming the policy is not relying on hip to locomote. No circling observed — the diagonal symmetry reward and absolute amplitude architecture together enforce symmetric trots.
+
+#### Outstanding Issues
+- Hip asymmetry (`|LF−RB| = 0.054 rad`) will reduce with more training iterations.
+- Left-side servos (S3/S6/S9) have higher PWM spans (~115 counts) vs right side (~90 counts). Worth monitoring.
+- 5 recovery events at 2000 iterations; expected to reduce significantly by 5000+ iterations.
+
+Hardware run log: [`hardware_run_log/v60/README.md`](hardware_run_log/v60/README.md)
+
 
 ## Key References
 
