@@ -1,0 +1,1220 @@
+{
+  "metadata": {
+    "battery_start_mv": 12061,
+    "battery_end_mv": 12061
+  },
+  "servos": {
+    "1": {
+      "neg3db_bandwidth_hz": 4.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": -0.012309296594631588,
+          "phase_deg": -7.92,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1627
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": 0.08553099216255583,
+          "phase_deg": -15.120000000000001,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 786
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": -0.06523598187268563,
+          "phase_deg": -36.0,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 325
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": -0.014270584806915888,
+          "phase_deg": -55.08,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 222
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": -0.17143972275253166,
+          "phase_deg": -72.0,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 168
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -1.5403276348208843,
+          "phase_deg": -106.92000000000002,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 109
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -2.5494087765644275,
+          "phase_deg": -139.68,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 80
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -3.2539250507275113,
+          "phase_deg": -172.79999999999998,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 70
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -5.052483888825451,
+          "phase_deg": -205.20000000000002,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 51
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -6.240684553657221,
+          "phase_deg": -239.4,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 49
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -7.94913463977513,
+          "phase_deg": 449.28,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 39
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -5.264361235451911,
+          "phase_deg": -306.00000000000006,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 39
+        }
+      ]
+    },
+    "2": {
+      "neg3db_bandwidth_hz": 5.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": 0.1806963482330956,
+          "phase_deg": -6.300000000000001,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1545
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": 0.17852818299398635,
+          "phase_deg": -15.479999999999999,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 626
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": 0.14101611341477438,
+          "phase_deg": -28.44,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 392
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": 0.10406757358675404,
+          "phase_deg": -41.58,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 283
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": -0.0653640905717851,
+          "phase_deg": -58.32,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 191
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -0.16487112719763874,
+          "phase_deg": -96.12,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 129
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -1.0711914014596033,
+          "phase_deg": -138.24,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 90
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -2.1973992277294374,
+          "phase_deg": -167.39999999999998,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 72
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -4.499353592121718,
+          "phase_deg": -211.68000000000004,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 60
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -3.8340137233984315,
+          "phase_deg": -229.32,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 52
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -3.8043644503185883,
+          "phase_deg": -256.32,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 46
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -7.373132745637002,
+          "phase_deg": 1846.8,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 27
+        }
+      ]
+    },
+    "3": {
+      "neg3db_bandwidth_hz": 5.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": 0.22356184466538065,
+          "phase_deg": -7.29,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1459
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": 0.3013939220637146,
+          "phase_deg": -13.68,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 810
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": 0.22389507180048002,
+          "phase_deg": -32.4,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 318
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": 0.005963707659421542,
+          "phase_deg": -46.980000000000004,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 247
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": -0.05792930482163536,
+          "phase_deg": -60.480000000000004,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 188
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -0.7042502639021097,
+          "phase_deg": -95.04,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 117
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -1.9673422122698958,
+          "phase_deg": -148.32,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 72
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -2.2380002549921745,
+          "phase_deg": -169.2,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 74
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -3.9960193639717136,
+          "phase_deg": -198.72000000000003,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 69
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -5.842301000187662,
+          "phase_deg": -224.28,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 55
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -6.2325856435826585,
+          "phase_deg": -262.08,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 47
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -5.524234279982912,
+          "phase_deg": -338.4,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 39
+        }
+      ]
+    },
+    "4": {
+      "neg3db_bandwidth_hz": 5.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": 0.17135163765751985,
+          "phase_deg": -7.38,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1492
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": 0.04575374654696888,
+          "phase_deg": -14.22,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 787
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": 0.15742859304396753,
+          "phase_deg": -28.44,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 422
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": -0.07802025123748833,
+          "phase_deg": -43.74,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 277
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": -0.2778980149663821,
+          "phase_deg": -69.12,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 173
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -0.6838362073560471,
+          "phase_deg": -99.36000000000001,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 127
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -1.727815236959008,
+          "phase_deg": -135.36,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 92
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -2.1805319775445327,
+          "phase_deg": -176.4,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 82
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -3.5780557684886616,
+          "phase_deg": -203.04000000000002,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 61
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -6.3753931773458525,
+          "phase_deg": -246.96,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 58
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -7.082098313565578,
+          "phase_deg": -267.84,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 47
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -7.1739486068301215,
+          "phase_deg": -306.00000000000006,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 40
+        }
+      ]
+    },
+    "5": {
+      "neg3db_bandwidth_hz": 5.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": 0.10144792268883802,
+          "phase_deg": -6.659999999999999,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1532
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": 0.08603103308004378,
+          "phase_deg": -14.58,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 683
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": 0.1495056879869322,
+          "phase_deg": -32.76,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 314
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": 0.0914721600230818,
+          "phase_deg": -48.06,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 236
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": -0.29389309003283154,
+          "phase_deg": -66.24,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 160
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -0.5256944600239875,
+          "phase_deg": -93.96000000000001,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 134
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -1.5672311337907796,
+          "phase_deg": -131.04,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 90
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -2.601299782090385,
+          "phase_deg": -172.79999999999998,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 72
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -3.91305352915675,
+          "phase_deg": 149.04000000000002,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 69
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -6.267213311664507,
+          "phase_deg": -229.32,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 53
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -7.285670067986204,
+          "phase_deg": 97.92,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 52
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -4.65906088921627,
+          "phase_deg": -334.79999999999995,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 33
+        }
+      ]
+    },
+    "6": {
+      "neg3db_bandwidth_hz": 5.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": -0.06837790978620797,
+          "phase_deg": -6.39,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1486
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": 0.1278914499179581,
+          "phase_deg": -12.600000000000001,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 819
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": 0.07772766978423437,
+          "phase_deg": -27.72,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 397
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": -0.06088061821561633,
+          "phase_deg": -43.74,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 264
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": -0.06477470447678764,
+          "phase_deg": -61.919999999999995,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 183
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -0.8045270257806563,
+          "phase_deg": -103.68,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 104
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -1.7498752655256922,
+          "phase_deg": -133.92,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 85
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -1.950865374794898,
+          "phase_deg": -169.2,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 67
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -4.55498278792833,
+          "phase_deg": -187.92000000000002,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 59
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -2.857971317554284,
+          "phase_deg": -231.84,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 51
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -4.873550035283898,
+          "phase_deg": -262.08,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 47
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -9.32558795956274,
+          "phase_deg": -306.00000000000006,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 37
+        }
+      ]
+    },
+    "7": {
+      "neg3db_bandwidth_hz": 5.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": 0.20049687117934423,
+          "phase_deg": -6.84,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1611
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": -0.1093104424413327,
+          "phase_deg": -15.84,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 690
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": 0.14859827978455206,
+          "phase_deg": -28.8,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 417
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": -0.010173572329000801,
+          "phase_deg": -43.74,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 281
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": -0.07190463372719112,
+          "phase_deg": -61.2,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 199
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -0.37756094697753917,
+          "phase_deg": -99.36000000000001,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 130
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -1.2809011607878993,
+          "phase_deg": -129.6,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 108
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -1.876728215057684,
+          "phase_deg": -172.79999999999998,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 73
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -3.9611782437793783,
+          "phase_deg": -209.52000000000004,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 59
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -5.188197504508913,
+          "phase_deg": 118.44000000000001,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 53
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -7.103709404453296,
+          "phase_deg": 103.67999999999999,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 51
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -6.887764376010429,
+          "phase_deg": -323.99999999999994,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 34
+        }
+      ]
+    },
+    "8": {
+      "neg3db_bandwidth_hz": 5.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": 0.035725490668074816,
+          "phase_deg": -7.11,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1414
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": 0.10571039122548664,
+          "phase_deg": -13.5,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 744
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": 0.007308507020844094,
+          "phase_deg": -33.12,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 314
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": -0.15397907122938065,
+          "phase_deg": -51.300000000000004,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 206
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": -0.33993029996408514,
+          "phase_deg": -71.28,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 152
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -1.7685228741103423,
+          "phase_deg": -104.76000000000002,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 96
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -1.6439752170923936,
+          "phase_deg": -151.2,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 67
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -2.9848301423867483,
+          "phase_deg": -194.4,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 48
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -5.38540598889977,
+          "phase_deg": -209.52000000000004,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 63
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -6.273634408326211,
+          "phase_deg": 113.4,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 51
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -4.568039620645072,
+          "phase_deg": -273.6,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 44
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -9.577324227904642,
+          "phase_deg": -327.59999999999997,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 40
+        }
+      ]
+    },
+    "9": {
+      "neg3db_bandwidth_hz": 5.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": 0.23114585866552384,
+          "phase_deg": -6.93,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1477
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": 0.31265883186699345,
+          "phase_deg": -15.479999999999999,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 700
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": 0.14501192972338667,
+          "phase_deg": -29.880000000000003,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 392
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": 0.22164103035345728,
+          "phase_deg": -44.82,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 288
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": 0.40929019104991854,
+          "phase_deg": -66.24,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 182
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -0.2778935647430352,
+          "phase_deg": -100.44000000000001,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 126
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -1.0053470075942617,
+          "phase_deg": -151.2,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 77
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -1.6686902171195466,
+          "phase_deg": -174.6,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 63
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -4.064754536157931,
+          "phase_deg": -213.84000000000003,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 63
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -2.4909841467722,
+          "phase_deg": -224.28,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 35
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -5.774938690813682,
+          "phase_deg": -1728.0,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 40
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -7.72168355364879,
+          "phase_deg": -352.8,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 31
+        }
+      ]
+    },
+    "10": {
+      "neg3db_bandwidth_hz": 3.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": -0.6787121367175962,
+          "phase_deg": -8.19,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1443
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": -0.7657217392195177,
+          "phase_deg": -15.659999999999998,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 777
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": -0.5080405612908591,
+          "phase_deg": -35.64,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 328
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": -0.8218776054253707,
+          "phase_deg": -48.06,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 261
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": -0.8669878980899286,
+          "phase_deg": -72.0,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 172
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -1.8761385287648258,
+          "phase_deg": -103.68,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 118
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -3.205242796859131,
+          "phase_deg": -136.8,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 97
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -3.8727445096842636,
+          "phase_deg": -171.0,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 82
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -4.978377438733385,
+          "phase_deg": -216.00000000000003,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 55
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -8.583912994826825,
+          "phase_deg": 128.51999999999998,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 57
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -9.259991983006968,
+          "phase_deg": 95.04,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 50
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -9.991577900619319,
+          "phase_deg": -309.59999999999997,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 42
+        }
+      ]
+    },
+    "11": {
+      "neg3db_bandwidth_hz": 4.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": 0.1898479092861652,
+          "phase_deg": -7.02,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1460
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": 0.12055269115802678,
+          "phase_deg": -13.139999999999999,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 819
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": 0.15489074679224005,
+          "phase_deg": -30.959999999999997,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 343
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": 0.01586479057480304,
+          "phase_deg": -43.199999999999996,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 249
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": 0.024684287129642414,
+          "phase_deg": -64.08,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 171
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -0.5071229330355469,
+          "phase_deg": -99.36000000000001,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 111
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -1.6219729484358605,
+          "phase_deg": -142.56,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 74
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -3.408435749938756,
+          "phase_deg": -169.2,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 61
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -3.8341643816619007,
+          "phase_deg": -205.20000000000002,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 63
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -3.0485576365775424,
+          "phase_deg": -236.88000000000002,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 44
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -5.638207897113128,
+          "phase_deg": -270.72,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 40
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -2.3658368515208177,
+          "phase_deg": -313.19999999999993,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 32
+        }
+      ]
+    },
+    "12": {
+      "neg3db_bandwidth_hz": 6.5,
+      "bode": [
+        {
+          "freq_hz": 0.25,
+          "gain_db": 0.08775082014784619,
+          "phase_deg": -5.94,
+          "n_cycles": 10,
+          "window_s": 40.0,
+          "n_samples": 1513
+        },
+        {
+          "freq_hz": 0.5,
+          "gain_db": -0.007074914137178743,
+          "phase_deg": -14.04,
+          "n_cycles": 10,
+          "window_s": 20.0,
+          "n_samples": 708
+        },
+        {
+          "freq_hz": 1.0,
+          "gain_db": -0.014030660469897096,
+          "phase_deg": -27.0,
+          "n_cycles": 10,
+          "window_s": 10.0,
+          "n_samples": 384
+        },
+        {
+          "freq_hz": 1.5,
+          "gain_db": 0.10764035865814811,
+          "phase_deg": -41.04,
+          "n_cycles": 10,
+          "window_s": 6.666666666666667,
+          "n_samples": 276
+        },
+        {
+          "freq_hz": 2.0,
+          "gain_db": -0.23208570098662537,
+          "phase_deg": -61.2,
+          "n_cycles": 10,
+          "window_s": 5.0,
+          "n_samples": 188
+        },
+        {
+          "freq_hz": 3.0,
+          "gain_db": -0.17461474981217434,
+          "phase_deg": -90.72,
+          "n_cycles": 10,
+          "window_s": 3.3333333333333335,
+          "n_samples": 141
+        },
+        {
+          "freq_hz": 4.0,
+          "gain_db": -1.0509041242224317,
+          "phase_deg": -136.8,
+          "n_cycles": 10,
+          "window_s": 2.5,
+          "n_samples": 90
+        },
+        {
+          "freq_hz": 5.0,
+          "gain_db": -2.042994061558892,
+          "phase_deg": -167.39999999999998,
+          "n_cycles": 10,
+          "window_s": 2.0,
+          "n_samples": 82
+        },
+        {
+          "freq_hz": 6.0,
+          "gain_db": -2.764100326120058,
+          "phase_deg": -205.20000000000002,
+          "n_cycles": 10,
+          "window_s": 1.6666666666666667,
+          "n_samples": 66
+        },
+        {
+          "freq_hz": 7.0,
+          "gain_db": -4.40653735133184,
+          "phase_deg": -945.0,
+          "n_cycles": 10,
+          "window_s": 1.4285714285714286,
+          "n_samples": 53
+        },
+        {
+          "freq_hz": 8.0,
+          "gain_db": -6.591604186462606,
+          "phase_deg": 92.16,
+          "n_cycles": 10,
+          "window_s": 1.25,
+          "n_samples": 46
+        },
+        {
+          "freq_hz": 10.0,
+          "gain_db": -2.994613062502924,
+          "phase_deg": -698.4,
+          "n_cycles": 10,
+          "window_s": 1.0,
+          "n_samples": 37
+        }
+      ]
+    }
+  }
+}

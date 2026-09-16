@@ -517,6 +517,11 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v54/` | 1628 | 68s | 24 | **Bus Chatter Root-Caused:** 9 recovery events all triggered by `gyro_mag>80` from STM32 serial IMU crosstalk. Chassis physically stable throughout. Fix: 3-sample per-axis median filter (`_ingest_gyro()`) added to `pug_rl_node.py`. |
 | `hardware_run_log/v55/` | 1213 | 50s | 24 | **Gyro Filter Working, New Root Cause:** 7 recovery events; `gyro_mag>200` = 0 occurrences. Recoveries triggered by servo desync gate: oscillatory hip saturation pattern (`lf=+1, rf=+1, lb=−0.79, rb=−0.79`). Hip cap extended to all 4 hips; rate-limiter added; desync threshold raised 120→150. |
 | `hardware_run_log/v56/` | 1021 | 43s | 24 | **Hip Cap + Rate-Limiter Insufficient:** 6 recovery events, `pwm_delta>100` in 6.9% of steps. Policy has learned the oscillatory hip pattern as a stable attractor. **Retraining queued (Run 43):** hip-weighted L2 (`W=−0.25`) and hip action rate penalty (`W=−0.50`) added to `rospug_env.py`. |
+| `hardware_run_log/v57/` | — | — | 30 | **Run 43 Policy Deploy:** Attempted to fix RF calf circling asymmetry. Asymmetry still persisted. |
+| `hardware_run_log/v58/` to `v59/` | — | — | 30 | **8-dim Residual Control Failures:** Residual offset architecture caused persistent asymmetry and circling. Hardcoded calf/hip multipliers restricted policy learning. Decided to migrate to PMTG absolute amplitude control. |
+| `hardware_run_log/v60/` | 963 | 35.7s | 30 | **PMTG 16-dim Absolute Amplitude:** First hardware run of new architecture. Excellent thigh symmetry (|LF-RB|=0.0034 rad) and zero circling! However, progressive gait degradation observed over 35s. |
+| `hardware_run_log/v61/` | 705 | 23.5s | 30 | **Gait Degradation Root-Caused:** Found RF calf stuck at minimum limit (0.507 rad) for 25–50% of steps, dragging foot. Traced to `rew_action_diag_asym` explicitly ignoring calf. Added `calf_diag_diff` to penalty and queued fresh training. |
+| `hardware_run_log/v62/` to `v67/` | ~1000 | ~40s | 30 | **GPO Beta Bug & Saturation Analysis:** Policy operated constantly at limits (100% saturation spikes, ~50% mean). Root-caused to a fragile RL iteration (`t`) math bug in `rospug_env.py` that caused Gompertz beta to jump to 1.0 instantly or pin at 0.1 depending on the Isaac Lab version. Fixed robustly. Added `rew_scale_joint_pos_err=-0.2` to explicitly penalise actuator tracking error. Retraining queued. |
 
 ### v3 Run Root Cause Analysis (`pug_rl_20230302_215941.jsonl`)
 
@@ -686,6 +691,8 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **Actuator dataset collected** — 9,042 steps (7,200 active sweeps + 979 trot + 863 walk) in `actuator_data/final_dataset/` | ✅ Done |
 | Retrain Actuator-Net on final dataset (all 3 combined files) | ✅ Done |
 | Retrain RL Policy (Stage 2) in Isaac Lab with corrected CALF_AMP=0.90 + ActuatorNet | ✅ Done |
+| **Sim-to-Real Bug Fix: GPO Beta Math Fix** — robust RL iteration calculation to prevent beta schedule collapse | ✅ Done |
+| **Sim-to-Real Bug Fix: Joint Pos Error Penalty** — explicit actuator tracking penalty (`rew_scale_joint_pos_err`) | ✅ Done |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
 | Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | ✅ Done |

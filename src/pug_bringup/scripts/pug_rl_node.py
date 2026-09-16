@@ -105,8 +105,8 @@ _sigmoid = lambda x: 1.0 / (1.0 + math.exp(-float(np.clip(x, -20, 20))))
 _tanh    = math.tanh
 
 # ── PMTG amplitude bounds (must match rospug_env_cfg.py) ─────────────────────
-PMTG_THIGH_AMP_MIN      = 0.06   # rad
-PMTG_THIGH_AMP_MAX      = 0.35   # rad
+PMTG_THIGH_AMP_MIN      = 0.06   # rad (reverted from -0.175 to prevent backward marching)
+PMTG_THIGH_AMP_MAX      = 0.35   # rad (20.05 deg) — hardware safe upper limit
 PMTG_HIP_AMP_MAX        = 0.20   # rad  (signed: tanh output range)
 PMTG_CALF_AMP_MIN       = 0.40   # rad  (all legs)
 PMTG_CALF_AMP_MAX_FRONT = 0.80   # rad  (lf/rf)
@@ -114,7 +114,7 @@ PMTG_CALF_AMP_MAX_REAR  = 0.80   # rad  (lb/rb — symmetric with front in SIM)
 
 
 def _decode_pmtg_action(action: np.ndarray):
-    """Decode 16-dim PMTG policy output to physical amplitude arrays.
+    """Decode 12-dim PMTG policy output to physical amplitude arrays.
 
     action[0:4]  = thigh_amp logits  → sigmoid → [THIGH_MIN, THIGH_MAX]
     action[4:8]  = hip_signed logits → tanh    → [-HIP_MAX,  +HIP_MAX]
@@ -373,7 +373,7 @@ IMU_ACCEL_BIAS = np.array(
 
 # SYNLOCO-VE constants (must match train_ve.py / collect_ve_data.py)
 VE_HIST_LEN = 50  # 50-step history window
-VE_OBS_DIM = 49  # proprioceptive dims per step (was 42 before 8-dim action refactor, now 49 for 16-dim)
+VE_OBS_DIM = 45  # proprioceptive dims per step (was 49 for 16-dim action, now 45 for 12-dim)
 VE_INPUT_DIM = VE_HIST_LEN * VE_OBS_DIM  # 2050
 
 LIDAR_FILL_VALUE = 12.0  # metres — "no obstacle" fill for all 12 sectors
@@ -588,7 +588,7 @@ class PugRLNode:
         )
         self._lin_vel = np.zeros(3)  # velocity estimate (VE or IMU fallback)
         self._accel_body = np.zeros(3)  # raw IMU linear_acceleration (for fallback)
-        self._prev_action = np.zeros(16)
+        self._prev_action = np.zeros(12)
         self._last_cmd_ctrl = np.zeros(12)  # stores last computed joint angles
         self._imu_recv = False
         self._js_recv = False
@@ -1333,8 +1333,8 @@ class PugRLNode:
         frame[31] = self.cmd_vy
         frame[32] = self.cmd_yaw
 
-        # [33:49] previous policy action
-        frame[33:49] = self._prev_action
+        # [33:45] previous policy action
+        frame[33:45] = self._prev_action
 
         return frame
 
@@ -1408,7 +1408,7 @@ class PugRLNode:
 
     def _build_obs(self, cpg_thigh_phases: np.ndarray) -> np.ndarray:
         """
-        Build the 52-dim observation vector matching Isaac Lab rospug_env.py.
+        Build the 56-dim observation vector matching Isaac Lab rospug_env.py.
 
         Layout (must exactly match _get_observations() in rospug_env.py):
           [0:3]   velocity command  (vx, vy, yaw_rate)
@@ -1417,11 +1417,11 @@ class PugRLNode:
           [9:12]  projected gravity in body frame (from quaternion)
           [12:24] joint positions   (relative to default_joint_pos, Isaac Lab order)
           [24:36] joint velocities  (Isaac Lab order)
-          [36:44] previous action   (8-dim)
-          [44:52] CPG phase sin/cos × 4 thighs
+          [36:48] previous action   (12-dim)
+          [48:56] CPG phase sin/cos × 4 thighs
         """
-        # 60-dim observation vector (hardware available only)
-        obs = np.zeros(60, dtype=np.float32)
+        # 56-dim observation vector (hardware available only)
+        obs = np.zeros(56, dtype=np.float32)
 
         # [0:3] velocity command
         obs[0] = self.cmd_vx
@@ -1457,12 +1457,12 @@ class PugRLNode:
         # [24:36] joint velocities
         obs[24:36] = self._joint_vel
 
-        # [36:52] previous action (16-dim)
-        obs[36:52] = self._prev_action
+        # [36:48] previous action (12-dim)
+        obs[36:48] = self._prev_action
 
-        # [52:60] CPG phase sin/cos × 4 thighs (sin4, cos4 interleaved as sin block + cos block)
+        # [48:56] CPG phase sin/cos × 4 thighs (sin4, cos4 interleaved as sin block + cos block)
         # cpg_thigh_phases: [sin_LF, sin_LB, sin_RF, sin_RB, cos_LF, cos_LB, cos_RF, cos_RB]
-        obs[52:60] = cpg_thigh_phases
+        obs[48:56] = cpg_thigh_phases
 
         return obs
 
@@ -1488,8 +1488,11 @@ class PugRLNode:
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
         pwm[0] = rad_to_calf_pwm(CN["FR"] - ctrl[10], leg="FR")  # FR (Right): ctrl+ -> angle_down -> PWM_down -> foot_UP ✅
+        # v64 hardware fix: FR_calf (servo 3) lags behind cmd by mean +12 PWM (right-side
+        # mechanical offset). Add +12 directly at PWM level to compensate. Clamp applied below.
+        pwm[0] += 12.0
         pwm[4] = +(ctrl[6]) * RAD_TO_PWM + 300  # FR_thigh: +(ctrl) -> PWM↑
-        pwm[8] = -(ctrl[2]) * RAD_TO_PWM + 500  # FR_hip: -(ctrl) -> PWM↓
+        pwm[8] = +(ctrl[2]) * RAD_TO_PWM + 500  # FR_hip: +(ctrl) -> PWM↑ (was inverted!)
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
         pwm[1] = rad_to_calf_pwm(CN["FL"] + ctrl[8], leg="FL")  # FL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
@@ -1498,8 +1501,11 @@ class PugRLNode:
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
         pwm[2] = rad_to_calf_pwm(CN["BR"] - ctrl[11], leg="BR")  # BR (Right): ctrl+ -> angle_down -> PWM_up -> foot_UP ✅
+        # v64 hardware fix: BR_calf (servo 9) lags behind cmd by mean +12 PWM (right-side
+        # mechanical offset). Add +12 directly at PWM level to compensate. Clamp applied below.
+        pwm[2] += 12.0
         pwm[6] = +(ctrl[7]) * RAD_TO_PWM + 300  # BR_thigh: +(ctrl) -> PWM↑
-        pwm[10] = +(ctrl[3]) * RAD_TO_PWM + 500  # BR_hip: +(ctrl) -> PWM↑
+        pwm[10] = -(ctrl[3]) * RAD_TO_PWM + 500  # BR_hip: -(ctrl) -> PWM↓ (was inverted!)
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
         pwm[3] = rad_to_calf_pwm(CN["BL"] + ctrl[9], leg="BL")  # BL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
@@ -1820,6 +1826,7 @@ class PugRLNode:
                 elif now - self._recovery_stable_since >= self._resume_hold_secs:
                     self._recovery_active = False
                     self._recovery_stable_since = None
+                    self._prev_action[:] = 0.0  # Clear biased history
                     # Block re-entry for 1.0s so servo vibrations from the
                     # recovery command don't instantly re-trip the gate.
                     self._recovery_cooldown_until = now + 1.0
@@ -1917,7 +1924,7 @@ class PugRLNode:
                 self.target_yaw, self.cmd_yaw - max_delta, self.cmd_yaw + max_delta
             )
 
-            # PMTG decode: 16-dim action → physical amplitudes
+            # PMTG decode: 12-dim action → physical amplitudes
             thigh_amp_prev, hip_signed_prev, calf_amp_prev = _decode_pmtg_action(self._prev_action)
 
             # Advance CPG (SUBSTEPS × DT_PHYS = DT_CTRL seconds of physics)
@@ -1937,8 +1944,8 @@ class PugRLNode:
 
             # Build CPG phase features (sin/cos of thigh phase for 4 legs)
             # Must match Isaac Lab rospug_env.py _get_observations() exactly:
-            #   cpg_phase_sin = sin(atan2(y, x))  for [LF, LB, RF, RB] thighs → obs[45:49]
-            #   cpg_phase_cos = cos(atan2(y, x))  for [LF, LB, RF, RB] thighs → obs[49:53]
+            #   cpg_phase_sin = sin(atan2(y, x))  for [LF, LB, RF, RB] thighs → obs[48:52]
+            #   cpg_phase_cos = cos(atan2(y, x))  for [LF, LB, RF, RB] thighs → obs[52:56]
             # BUG HISTORY: Was interleaved [sin_LF, cos_LF, sin_LB, cos_LB, ...] and used
             # raw y/x instead of atan2-normalized. This scrambled obs[45:53], giving the
             # policy completely wrong phase information → backward locomotion in v14-v18.
@@ -1950,8 +1957,8 @@ class PugRLNode:
                 phase_y = theta_trot[ti]
                 phase_x = self._cpg_trot.x[ti]
                 angle = math.atan2(phase_y, phase_x)
-                cpg_phases[k] = math.sin(angle)  # sin block: obs[45:49]
-                cpg_phases[k + 4] = math.cos(angle)  # cos block: obs[49:53]
+                cpg_phases[k] = math.sin(angle)  # sin block: obs[48:52]
+                cpg_phases[k + 4] = math.cos(angle)  # cos block: obs[52:56]
 
             obs = self._build_obs(cpg_phases)
 
@@ -1985,7 +1992,7 @@ class PugRLNode:
                 + (1.0 - self._action_ema_tau) * raw_action
             )
 
-            # PMTG decode: policy outputs 16-dim absolute amplitudes
+            # PMTG decode: policy outputs 12-dim absolute amplitudes
             # Hip/thigh saturation caps and rate-limiters are now REMOVED:
             # the sigmoid/tanh bounds in _decode_pmtg_action() provide natural
             # soft clamping. The policy cannot produce an out-of-range amplitude.

@@ -23,6 +23,9 @@ Telemetry logs and iteration summaries from physical deployment testing of the *
 | **[v54](./v54/README.md)** | `pug_rl_20230302_210247.jsonl` | 9 recoveries triggered by `gyro_mag>80` from STM32 crosstalk | Root-caused false triggers to bus chatter | Queued 3-sample per-axis median filter for gyro. |
 | **[v55](./v55/README.md)** | `pug_rl_20230302_210130.jsonl` | 7 recoveries triggered by servo desync gate from oscillatory hip saturation | Added median filter (`_ingest_gyro()`), extended hip cap, added rate-limiter, raised desync threshold | Gyro filter works (no gyro triggers). New root cause: servo desync tracking error. |
 | **[v56](./v56/README.md)** | `pug_rl_20230302_210114.jsonl` | 6 recoveries. Deployment caps unable to break learned policy attractor | Mitigations applied | **Retraining queued (Run 43)** with strong `hip_action_l2` and `hip_action_rate` penalties. |
+| **[v62](./v62/README.md)** | `pug_rl_20230302_210344.jsonl` | Left circling; net positive hip bias driving left turn | Analysis of diagonal asymmetry (Diag A vs Diag B) | Investigation initiated into diagonal leg imbalance. |
+| **[v63](./v63/README.md)** | `pug_rl_20230302_210235.jsonl` | Severe limping; Diag A over-actuating, Diag B dragging | Identified imbalance as root cause of circling | Retraining queued (Run 45.1) with `-6.0` diagonal asymmetry penalty. |
+| **[v64](./v64/README.md)** | `pug_rl_20230302_210443.jsonl` | Thighs balanced, but calves saturated. Persistent right-side hardware offset (+12 PWM on FR/BR calves). | Applied direct +12.0 PWM offset correction to `FR_calf` and `BR_calf` in `pug_rl_node.py` | Hardware mechanical lag mitigated. Ready for v65 test. |
 
 ---
 

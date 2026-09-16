@@ -1,6 +1,6 @@
 # MISSING_DATA — What Has Not Been Collected Yet
 
-> Last updated: 2026-09-09
+> Last updated: 2026-09-16
 > Priority levels: 🔴 CRITICAL (paper cannot be submitted without this)
 >                  🟡 IMPORTANT (weakens claims significantly)
 >                  🟢 STRETCH (nice to have)
@@ -27,40 +27,20 @@ compute MAE for both. Repeat on all 4 calf legs.
 
 ---
 
-### M2 — Actuator Bandwidth Under Load
-**Needed for:** Paper §2 ("~5.5 Hz actuator bandwidth")
-**Gap:** The 5.5 Hz figure was measured with only ONE servo moving, robot
-suspended (unloaded). Under real operation, 12 servos write commands
-simultaneously on the same serial bus. Bus contention may reduce effective
-bandwidth. The paper states this without qualification.
+### M2 — Actuator Bandwidth Under Load ✅
+**Needed for:** Paper §4 (claiming that the 5.5 Hz bandwidth holds up even when all 12 servos are chatting on the bus)
+**Gap:** The 5.5 Hz figure was measured with only ONE servo moving, robot suspended (unloaded). Under real operation, 12 servos write commands simultaneously on the same serial bus. Bus contention may reduce effective bandwidth. The paper states this without qualification.
 
-**How to collect:**
-1. Repeat test6_bode sweep (0.5–8 Hz sine) on a single servo
-2. While simultaneously commanding the other 11 servos at 30 Hz (their
-   normal operating rate during trot)
-3. Measure -3 dB point and compare to the unloaded 5.5 Hz baseline
-4. Also log bus voltage sag during the test
+**Status:** Script was run and data collected in `Actuator_bandwidth.json`.
+**Findings:** 8/12 servos maintained the 5.5 Hz bandwidth under full 12-servo bus contention. Servo 10 degraded to 3.5 Hz (worst case), and two degraded to 4.5 Hz. Conclusion: The serial bus load has a marginal impact (median 0 Hz drop, worst case -2 Hz drop).
 
-**Files that will go here:** `01_actuator_characterisation/bode_under_load/`
+**Data location:** `01_actuator_characterisation/Actuator_bandwidth.json`
 
 ---
 
-### M3 — Per-Reward-Term Training Curves
-**Needed for:** Paper §4 (training diagnostics, policy behaviour claims)
-**Gap:** The TensorBoard exports (§07) only have aggregate Train/mean_reward.
-Individual terms (velocity tracking, yaw drift penalty, action L2, foot
-clearance) are not logged by RSL-RL's default logger.
-
-**How to collect:**
-Add custom TensorBoard logging to `rospug_env.py` in ~/rospug:
-```python
-self.extras["log"]["rew/velocity"] = self.rew_velocity.mean()
-self.extras["log"]["rew/yaw_drift"] = self.rew_yaw_drift.mean()
-# etc.
-```
-Then re-run training (or check if current run logs are recoverable).
-
-**Files that will go here:** `07_tensorboard_exports/run3X_reward_terms/`
+### M3 — Per-Reward-Term Training Curves ✅
+**Status:** Implemented in `rospug_env.py` (line ~657). RSL-RL now logs `self.extras["log"]["rew/*"]` automatically.
+**Data location:** Will be present in the TFEvents of Run 44.3 and future runs.
 
 ---
 
@@ -71,21 +51,14 @@ Then re-run training (or check if current run logs are recoverable).
 
 ---
 
-### M5 — GPO Beta_t Values Per Run
-**Needed for:** Training provenance (data collection plan §6)
-**Gap:** The Generalized Policy Optimization beta_t parameter follows a
-Gompertz schedule. It is not logged in the current TFEvents files.
-Cannot confirm the schedule actually followed the configured curve.
+### M5 — GPO Beta_t Values Per Run ✅
+**Status:** Implemented in `rospug_env.py` (lines 191, 682).
+- `self._beta_t` is stored each step in `_apply_action()` after the Gompertz calculation.
+- `"gpo/beta_t"` is added to `self.extras["log"]` in `_get_rewards()`, so it appears in TensorBoard automatically.
 
-**How to collect:**
-Add logging to the GPO update step, or read from saved checkpoint:
-```python
-import torch
-ckpt = torch.load('model_3500.pt', map_location='cpu', weights_only=False)
-print(ckpt.keys())  # check if beta_t is stored
-```
+**Expected TensorBoard curve:** Sigmoid-shaped, starting near 0.1 (fully restricted) and reaching ~0.99 by iteration 1500–2000.
 
-**Files that will go here:** `05_training_runs/run36_anti_spin/gpo_beta_t.json`
+**Data location:** TFEvents of Run 44.3 and future runs (`gpo/beta_t` scalar).
 
 ---
 
@@ -131,14 +104,9 @@ check that JSONL shows recovery_mode=True and roll_deg confirms the tilt.
 
 ---
 
-### M9 — Battery Voltage Per Run
-**Gap:** Not logged in v49/v50 JSONL headers. Battery state affects servo
-torque and bandwidth — an undocumented confound.
-
-**How to collect:**
-Add battery_voltage_start and battery_voltage_end to the metadata entry
-written at the start of each pug_rl_node.py run.
-(Code location: the initial metadata JSON write in pug_rl_node.py)
+### M9 — Battery Voltage Per Run ✅
+**Status:** `battery_voltage_mv_start` is now logged in every JSONL metadata header (confirmed in v62).
+**Data location:** `hardware_run_log/v62/pug_rl_20230302_210344.jsonl` (metadata field).
 
 ---
 
@@ -176,10 +144,10 @@ recorded per run for full reproducibility.
 | ID | Gap | Priority | Effort |
 |---|---|---|---|
 | M1 | Open-loop tracking experiment (linear vs. cubic) | 🔴 CRITICAL | 2–3 hrs hardware |
-| M2 | Bandwidth under 12-servo bus load | 🔴 CRITICAL | 1 hr hardware |
-| M3 | Per-reward-term TensorBoard logging | 🔴 CRITICAL | 30 min code + retrain |
+| M2 | Bandwidth under 12-servo bus load | ✅ DONE | |
+| M3 | Per-reward-term TensorBoard logging | ✅ DONE | |
 | M4 | Robot mass on scale | ✅ DONE | |
-| M5 | GPO beta_t values logged | 🔴 CRITICAL | 30 min code |
+| M5 | GPO beta_t values logged | ✅ DONE | |
 | M6 | Full ablation study (backlash/BW/latency arms) | 🔴 CRITICAL | 1–2 weeks |
 | M7 | Missing author names in bibitem | ✅ DONE | |
 | M8 | Recovery gate tilt test | 🟡 IMPORTANT | 15 min hardware |

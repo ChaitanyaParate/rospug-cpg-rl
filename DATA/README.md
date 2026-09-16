@@ -1,6 +1,6 @@
 # DATA — ROSPug CPG-RL Paper Dataset Index
 
-> Organised: 2026-09-09
+> Organised: 2026-09-09 | Last updated: 2026-09-16
 > All data here is traceable to a specific source file and git commit.
 > **Symlinked files** (model checkpoints, TFEvents) point into ~/rospug/logs/ — do not move that directory.
 
@@ -15,16 +15,24 @@ DATA/
 │
 ├── 01_actuator_characterisation/          § Servo bandwidth, step response, backlash (unloaded)
 ├── 02_fourbar_linkage/                    § Four-bar PWM→angle curves + hysteresis (all 4 legs)
-├── 03_hardware_runs/                      § Post-fix 8-dim RL deployment telemetry
+├── 03_hardware_runs/                      § Post-fix RL deployment telemetry
 │   ├── v49_first_rl_walk/                    Run 36 model_3500 — 55.1s, 24.4 Hz, 83% vx tracking
-│   └── v50_mitigation_test/                  Run 36 model_3500 — 47.4s, 24.1 Hz, mitigation test
+│   ├── v50_mitigation_test/                  Run 36 model_3500 — 47.4s, 24.1 Hz, mitigation test
+│   ├── v51_model4000_run3/                   Run 43 — circling persisted (hip attractor)
+│   ├── v52_model4000_run4/                   Run 43 — scale clamping test (circling unchanged)
+│   ├── v53_model4000_run5/                   Run 43 — runtime hip cap test (circling unchanged)
+│   └── v54_new_model_run1/                   Run 43 — bus chatter root-caused (gyro median fix)
 ├── 04_open_loop_runs/                     § CPG-only hardware runs (no RL policy)
 │   ├── v44_stable_trot_walk/                 First stable trot (1158 steps) + walk (1044 steps)
 │   └── v45_duty_factor_aligned/              Duty factor fix verification (no flight phase)
 ├── 05_training_runs/                      § Isaac Lab training runs (params + symlinks)
 │   ├── run36_anti_spin/                      2026-09-03, rew_scale_yaw_drift=-30, DR_STAGE=0
-│   └── run37_model4000/                      2026-09-08, DR Stage 2, currently deployed
-├── 06_obs_normaliser/                     § Observation normaliser (mean/var, 52-dim, model_4000)
+│   ├── run37_model4000/                      2026-09-08, DR Stage 2, 8-dim residual (archived)
+│   ├── run44_pmtg_16dim/                     PMTG 16-dim absolute amplitudes (archived)
+│   ├── run44.1_pmtg_symmetry_fix/            Stance pitch bug fix, symmetric calf bounds, ep_len=550+
+│   ├── run44.2_pmtg_diag_asym/               Calf added to diag_asym penalty, -5.0 scale
+│   └── run44.3_fresh_scratch/                Fresh from scratch: 12-dim, clip=0.2, lr=1e-3, hip=-0.5
+├── 06_obs_normaliser/                     § Observation normaliser (mean/var, 56-dim, post v62)
 ├── 07_tensorboard_exports/                § TensorBoard scalars as CSV (1482 + 1014 rows)
 │   ├── run36_anti_spin/
 │   └── run37_model4000/
@@ -40,6 +48,7 @@ DATA/
 | File | Description |
 |---|---|
 | hw_characterisation_all_tests.json | All 20 hardware characterisation tests |
+| Actuator_bandwidth.json | Test 21: Loaded actuator bandwidth (12 servos under bus contention) |
 
 ### Test Index
 
@@ -56,7 +65,7 @@ DATA/
 | test13_fourbar | Four-bar → see §02 | |
 | test15_friction | Static/dynamic friction | |
 
-> ⚠️ ALL bandwidth figures are UNLOADED. Loaded bandwidth (12-servo bus active) not yet measured.
+> ⚠️ Test 6 bandwidth figures are UNLOADED. Test 21 measures loaded bandwidth, confirming a median 0 Hz drop and worst-case -2 Hz drop under 12-servo bus contention.
 
 ---
 
@@ -101,6 +110,60 @@ DATA/
 | Mean vel_est_x | +0.165 m/s |
 | Recovery steps | 148 / 13.0% — same bus-chatter artifact |
 
+### v51–v53 — Run 43 Policy (8-dim residual, archived)
+Hip asymmetry persisted across scale clamping and runtime hip cap tests. Confirmed
+the 8-dim residual architecture with hardcoded multipliers could not learn a symmetric
+gait. Led to the architectural migration to 16-dim PMTG.
+
+### v54 — Bus Chatter Root-Caused
+9 recovery events all `gyro_mag>80` from STM32 serial IMU crosstalk. Fixed via
+3-sample per-axis median filter in `_ingest_gyro()`.
+
+### v55–v59 — PMTG Architecture Transition Runs (archived)
+Iterative tests spanning gyro filter validation (v55), hip oscillation discovery (v56),
+and the final confirmation that Run 43's 8-dim policy was unrecoverable (v57–v59).
+
+### v60 — PMTG 16-dim Best Baseline ⭐
+
+| Metric | Value |
+|---|---|
+| File | hardware_run_log/v60/pug_rl_20230302_210115.jsonl |
+| Steps | 963 |
+| Duration | 35.7 s |
+| Architecture | PMTG 16-dim (Run 44.2 policy) |
+| Thigh diag asym | \|LF-RB\| = 0.0034 rad (excellent) |
+| Net yaw torque | +0.008 (near-zero — no circling!) |
+| Root cause | RF calf stuck at 0.507 rad min (25–50% of steps) — progressive drag |
+
+> **Best run to date.** Zero circling. Degradation traced to unpenalised calf asymmetry.
+
+### v61 — Gait Degradation Reproduced (16-dim, Run 44.2)
+
+| Metric | Value |
+|---|---|
+| File | hardware_run_log/v61/pug_rl_20230302_210836.jsonl |
+| Steps | 705 |
+| Duration | 23.5 s |
+| Calf diag asym | LB_calf=0.558 vs RF_calf=0.604 — \|LB-RF\|=0.085 rad |
+| Root cause | Same RF calf min-bound saturation as v60, worse episode |
+
+> Led to adding `calf_diag_diff` to the `rew_action_diag_asym` penalty.
+
+### v62 — Circling Regression (12-dim, Run 44.3)
+
+| Metric | Value |
+|---|---|
+| File | hardware_run_log/v62/pug_rl_20230302_210344.jsonl |
+| Steps | 898 |
+| Duration | 29.9 s |
+| LF hip mean | +0.134 rad (at max limit 66% of steps) |
+| Net yaw torque | +0.061 (circling) |
+| Calf diag asym | 0.005 rad (**calf fix confirmed working!**) |
+| Root cause | LF hip logit saturated at +1.0 — baked-in attractor from bad fine-tune prior |
+
+> Calf penalty fix confirmed working. Hip saturation from fine-tuning an asymmetric checkpoint.
+> Triggered fresh training from scratch (Run 44.3, iter 0, 12-dim action space).
+
 ---
 
 ## §04 — Open-Loop CPG Runs
@@ -128,10 +191,28 @@ DATA/
 - Key: rew_scale_yaw_drift=-30.0, DR_STAGE=0, 8-dim pure Trot
 
 ### run37_model4000 — 2026-09-08_10-50-53
-- agent_config.yaml, env_config.yaml
-- model_4000_deployed.pt — symlink to currently deployed checkpoint
-- tensorboard.tfevents — symlink
-- provenance.txt
+- DR_STAGE=2, 8-dim residual — deployed as v50-v53 baseline
+
+### run44_pmtg_16dim — PMTG Architecture Introduction (**ARCHIVED**)
+- 16-dim absolute PMTG action space (thigh_amp×4, hip_signed×4, calf_amp×4)
+- Removed all legacy delta scales, hip caps, rate limiters
+- DR_STAGE=1, clip=0.2, lr=3e-4, entropy=0.01
+
+### run44.1_pmtg_symmetry_fix
+- Fixed >30° pitch bug: asymmetric calf bounds (front 0.80, rear 1.65) → both 0.80 rad
+- ep_len immediately → 550+ steps, DR_STAGE=2
+
+### run44.2_pmtg_diag_asym
+- Added calf dimensions to rew_action_diag_asym (RF calf stuck at 0.507 in v60/v61)
+- Penalty scale: -3.5 → -5.0
+- Fine-tuned from model_2600.pt: clip=0.1, lr=5e-5, entropy=0.006
+- Deployed: v60 (best), v61, v62
+
+### run44.3_fresh_scratch (**CURRENT — IN PROGRESS**)
+- **Trigger:** v62 LF hip saturating at +1.0 for 66% of steps — unfixable via fine-tuning
+- `action_space` = 12 (dead 4 dims eliminated), `observation_space` = 56
+- `rew_scale_hip_indiv` = -0.5 (increased from -0.15)
+- Fresh from iter 0: clip=0.2, lr=1.0e-3, entropy=0.01, `resume_start_iter=0`
 
 ---
 
@@ -139,8 +220,12 @@ DATA/
 
 | File | Description |
 |---|---|
-| obs_stats_model4000_52dim.npz | Binary numpy (mean + var, 52 dims) |
-| obs_stats_model4000_52dim.json | Human-readable JSON dump |
+| obs_stats_model4000_52dim.npz | Binary numpy (mean + var, 52 dims) — **ARCHIVED** (8-dim action era) |
+| obs_stats_model4000_52dim.json | Human-readable JSON dump — **ARCHIVED** |
+
+> ⚠️ **Current obs_stats is 56-dim** (12-dim prev_action + 8-dim CPG phases).
+> Generated from `policy.pt` via `model.obs_normalizer._mean` / `._var`.
+> Located in the run's `exported/obs_stats.npz`. The 52-dim files are kept for reference only.
 
 - Dims 1 and 2 (vy, yaw_rate): var=0.0 — zero-variance from constant-zero training
 - Formula: obs_norm = clip((obs - mean) / sqrt(var + 1e-8), -10, +10)
