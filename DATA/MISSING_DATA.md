@@ -56,6 +56,8 @@ compute MAE for both. Repeat on all 4 calf legs.
 - `self._beta_t` is stored each step in `_apply_action()` after the Gompertz calculation.
 - `"gpo/beta_t"` is added to `self.extras["log"]` in `_get_rewards()`, so it appears in TensorBoard automatically.
 
+**⚠️ GPO Beta Bug Fix (v67 Discovery):** The previous calculation for the RL iteration (`t = common_step_counter / ...`) was mathematically fragile across different Isaac Lab versions, causing the Gompertz beta to either instantly jump to `1.0` or pin near `0.1`. This caused massive policy saturation (the policy trained at extreme boundaries). The math was robustly fixed via a `num_envs` scaler branch.
+
 **Expected TensorBoard curve:** Sigmoid-shaped, starting near 0.1 (fully restricted) and reaching ~0.99 by iteration 1500–2000.
 
 **Data location:** TFEvents of Run 44.3 and future runs (`gpo/beta_t` scalar).

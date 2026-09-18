@@ -693,11 +693,15 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | Retrain RL Policy (Stage 2) in Isaac Lab with corrected CALF_AMP=0.90 + ActuatorNet | ✅ Done |
 | **Sim-to-Real Bug Fix: GPO Beta Math Fix** — robust RL iteration calculation to prevent beta schedule collapse | ✅ Done |
 | **Sim-to-Real Bug Fix: Joint Pos Error Penalty** — explicit actuator tracking penalty (`rew_scale_joint_pos_err`) | ✅ Done |
+| **Migration to 16-dim absolute PMTG architecture** — replaced 8-dim residual offsets to resolve circling | ✅ Done |
+| **Sim-to-Real Bug Fix: Calf Diagonal Asymmetry** — `calf_diag_diff` added to penalty | ✅ Done |
 | Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
 | Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | ✅ Done |
 | Loaded actuator dynamics (Tests 6, 7 on ground) | 🔲 Next |
 | SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |
+| Investigate IMU Y-axis anomalous accel bias (+0.589 m/s²) and gyro noise | 🔲 Next |
+| Retrain with mixed heading/lateral commands to fix zero-variance `vy`/`yaw` in `obs_stats.npz` | 🔲 Next |
 
 ---
 

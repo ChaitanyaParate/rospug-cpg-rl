@@ -32,6 +32,7 @@ DATA/
 │   ├── run44.1_pmtg_symmetry_fix/            Stance pitch bug fix, symmetric calf bounds, ep_len=550+
 │   ├── run44.2_pmtg_diag_asym/               Calf added to diag_asym penalty, -5.0 scale
 │   └── run44.3_fresh_scratch/                Fresh from scratch: 12-dim, clip=0.2, lr=1e-3, hip=-0.5
+├── 05_tracking_experiment/                § M1 open-loop calf tracking (linear vs. cubic, 4 legs)
 ├── 06_obs_normaliser/                     § Observation normaliser (mean/var, 56-dim, post v62)
 ├── 07_tensorboard_exports/                § TensorBoard scalars as CSV (1482 + 1014 rows)
 │   ├── run36_anti_spin/
@@ -163,6 +164,40 @@ and the final confirmation that Run 43's 8-dim policy was unrecoverable (v57–v
 
 > Calf penalty fix confirmed working. Hip saturation from fine-tuning an asymmetric checkpoint.
 > Triggered fresh training from scratch (Run 44.3, iter 0, 12-dim action space).
+
+### v63–v67 — GPO Beta Bug & Saturation Breakthrough (12-dim, Run 44.3)
+
+| Metric | Value |
+|---|---|
+| Files | `v63` to `v67` JSONL logs |
+| Architecture | PMTG 12-dim (Run 44.3 policy, fresh scratch) |
+| Saturation | ~50% mean, 100% boundary spikes continuously |
+| Root cause | **GPO Beta Bug**: Fragile RL iteration (`t`) math in `rospug_env.py` caused Gompertz beta schedule to collapse (jump to 1.0 or pin to 0.1). Policy trained saturated. |
+
+> **Major Breakthrough:** The continuous extreme-boundary operation left zero headroom for disturbance rejection, causing phantom gyro noise to drive catastrophic tip-overs (e.g. 5 falls in v67). The GPO beta math was fixed and `rew_scale_joint_pos_err=-0.2` was added to force bandwidth compliance.
+
+---
+
+## §05 — Open-Loop Calf Tracking Experiment (M1)
+
+**Status:** ⏳ PENDING — experiment not yet run.
+
+**Script:** `src/pug_bringup/scripts/m1_open_loop_tracking.py`
+
+| File | Description |
+|---|---|
+| `FL_tracking_result.json` | 22 samples (11 linear + 11 cubic setpoints), per-arm MAE for FL calf |
+| `FR_tracking_result.json` | Same for FR |
+| `BL_tracking_result.json` | Same for BL |
+| `BR_tracking_result.json` | Same for BR |
+| `m1_tracking_summary.json` | Global MAE across all 4 legs, both arms |
+| `m1_tracking_plot.png` | 4-panel scatter plot (cmd vs. actual, linear=red, cubic=blue) |
+
+- Measurement method: **physical protractor at output link** (ground truth, independent of polynomial)
+- Setpoints: 11 static angles, −0.5 → +0.5 rad in 0.1 rad steps (ascending sweep)
+- Expected: Linear MAE ~3.5–5°, Cubic MAE ~0.90°
+
+> ❌ `0.90° MAE` paper claim unverified by tracking experiment until this directory is populated.
 
 ---
 
