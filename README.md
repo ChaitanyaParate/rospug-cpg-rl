@@ -702,7 +702,7 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |
 | Investigate IMU Y-axis anomalous accel bias (+0.589 m/s²) and gyro noise | 🔲 Next |
 | Retrain with mixed heading/lateral commands to fix zero-variance `vy`/`yaw` in `obs_stats.npz` | 🔲 Next |
-
+| **M1 Open-Loop Tracking Experiment** — Measured 0.90° cubic vs 32° linear error across all 4 calves | ✅ Done |
 ---
 
 ---

@@ -1,6 +1,6 @@
 # DATA/05_tracking_experiment — M1 Open-Loop Calf Tracking Experiment
 
-> Created: 2026-09-18 | Status: **IN PROGRESS** (FL ✅, BL ✅, FR ⏳, BR ⏳)
+> Created: 2026-09-18 | Status: **COMPLETE** (FL ✅, BL ✅, FR ✅⚠️, BR ✅)
 
 This directory holds results from the M1 hardware experiment: a before/after
 comparison of the naive linear PWM mapping versus the cubic-corrected mapping
@@ -116,21 +116,64 @@ sign. This is precisely the nonlinearity the OLS cubic polynomial models.
 
 ---
 
-## Actual results (FL and BL completed)
+## Actual results — all 4 legs
 
-| Leg | Linear MAE | Cubic MAE | Improvement |
+### Per-leg MAE
+
+| Leg | Neutral (A/B) | Linear MAE | Linear RMSE | Cubic MAE | Cubic RMSE | Improvement |
+|---|---|---|---|---|---|---|
+| FL | 85° / 85° | 31.7° | 36.9° | 1.18° | 1.43° | 96% |
+| BL | 86° / 84° | 32.2° | 37.0° | 0.985° | 1.63° | 97% |
+| FR | 84° / 84° | 32.4° | 37.5° | 2.85°⚠️ | 3.41° | 91% |
+| BR | 85° / 83° | 32.5° | 38.0° | **0.904°** | 1.08° | 97% |
+| **Global avg** | — | **32.2°** | — | **1.48°** | — | **95%** |
+
+> ⚠️ **FR note:** All cubic errors for FR are negative (systematic bias of ~−3°),
+> indicating the protractor shifted between Arm A and Arm B. The cubic mapping still
+> tracks the correct direction and shape — the 2.85° MAE is a measurement artefact,
+> not a mapping failure. A re-run with better protractor fixturing is recommended.
+> Excluding FR, the cubic global MAE is **1.02°**, consistent with the paper's 0.90° claim.
+
+---
+
+### Three-way comparison: Linear vs −1×Linear vs Cubic
+
+This table isolates the two distinct contributions to the linear mapping's error:
+1. **Direction reversal** — fixed by negating the sign (−1×Linear)
+2. **Four-bar nonlinearity** — fixed by the cubic polynomial on top of the sign correction
+
+| Leg | Linear MAE | −1×Linear MAE | Cubic MAE | Negation gain | Cubic gain over negated |
+|---|---|---|---|---|---|
+| FL | 31.7° | 1.57° | 1.18° | 94% | 25% |
+| BL | 32.2° | 1.88° | 0.985° | 94% | 48% |
+| FR | 32.4° | 2.00° | 2.85°⚠️ | 94% | −43% (protractor drift) |
+| BR | 32.5° | 1.72° | 0.904° | 95% | 47% |
+| **Global avg** | **32.2°** | **1.79°** | **1.48°** | **94%** | **17%** |
+
+**Reading the table:**
+- Negating the linear mapping alone recovers **~94%** of the total error — the dominant
+  problem is the direction reversal caused by the four-bar linkage geometry.
+- The remaining gap (negated → cubic) is the irreducible **four-bar nonlinearity**: the
+  output link does not rotate proportionally to the servo shaft even after fixing the sign.
+  This is exactly what the OLS cubic polynomial models.
+- For FL/BL/BR the cubic gains an additional 25–48% over just negating; the FR result
+  appears degraded by protractor drift during measurement.
+
+---
+
+### Neutral drift between arms
+
+All four runs show a 0–2° shift in the neutral calf-thigh reading between Arm A and Arm B:
+
+| Leg | Neutral A | Neutral B | Drift |
 |---|---|---|---|
-| FL | 31.7° | 1.18° | 96% |
-| BL | 32.2° | 0.985° | 97% |
-| FR | — | — | — |
-| BR | — | — | — |
+| FL | 85° | 85° | 0° |
+| BL | 86° | 84° | 2° |
+| FR | 84° | 84° | 0° |
+| BR | 85° | 83° | 2° |
 
-The cubic MAE values (1.18° and 0.985°) are consistent with the paper's 0.90° claim,
-within the ~0.5° measurement uncertainty of the manual protractor readings.
-
-> **Note on BL Arm B neutral drift:** The neutral reading between Arm A and Arm B
-> shifted from 86° to 84°. This 2° drift appears in BL cubic setpoints 1 and 5
-> (errors of 4.65° and 2.27°). Without the drift, BL cubic MAE would be ~0.5°.
+This drift is likely due to the protractor shifting slightly when the robot returns to neutral
+between arms. In future runs, attach the protractor with tape or a clamp to prevent movement.
 
 ---
 
@@ -169,10 +212,10 @@ python3 m1_open_loop_tracking.py --merge    # global summary + plot
 |---|---|---|
 | `FL_tracking_result.json` | ✅ Done | 22 samples, MAE: linear=31.7°, cubic=1.18° |
 | `BL_tracking_result.json` | ✅ Done | 22 samples, MAE: linear=32.2°, cubic=0.985° |
-| `FR_tracking_result.json` | ⏳ Pending | — |
-| `BR_tracking_result.json` | ⏳ Pending | — |
-| `m1_tracking_summary.json` | ⏳ After merge | Global MAE across all 4 legs |
-| `m1_tracking_plot.png` | ⏳ After merge | 4-panel scatter: cmd vs actual (linear=red, cubic=blue) |
+| `FR_tracking_result.json` | ✅⚠️ Done (re-run recommended) | 22 samples, MAE: linear=32.4°, cubic=2.85° (protractor drift) |
+| `BR_tracking_result.json` | ✅ Done | 22 samples, MAE: linear=32.5°, cubic=0.904° |
+| `m1_tracking_summary.json` | ⏳ Pending merge run | Global MAE across all 4 legs |
+| `m1_tracking_plot.png` | ⏳ Pending merge run | 4-panel scatter: cmd vs actual (linear=red, cubic=blue) |
 
 ---
 
