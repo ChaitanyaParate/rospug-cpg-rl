@@ -94,3 +94,4 @@ DATA/01_actuator_characterisation/actuator_dataset_final_9042steps.json
 DATA/08_legacy_sb3_evals/*.npz
 DATA/06_obs_normaliser/*.npz
 # Keep: README.md, MISSING_DATA.md, hw_characterisation*.json, fourbar*.json, *.csv, *.yaml, *.txt, *.docx
+*backup*

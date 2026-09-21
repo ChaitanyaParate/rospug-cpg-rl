@@ -109,8 +109,12 @@ PMTG_THIGH_AMP_MIN      = 0.06   # rad (reverted from -0.175 to prevent backward
 PMTG_THIGH_AMP_MAX      = 0.35   # rad (20.05 deg) — hardware safe upper limit
 PMTG_HIP_AMP_MAX        = 0.20   # rad  (signed: tanh output range)
 PMTG_CALF_AMP_MIN       = 0.40   # rad  (all legs)
-PMTG_CALF_AMP_MAX_FRONT = 0.80   # rad  (lf/rf)
-PMTG_CALF_AMP_MAX_REAR  = 0.80   # rad  (lb/rb — symmetric with front in SIM)
+# v68 fix: calf_rf was saturating at 97.7% of steps (logit pinned at +1.0 clip).
+# Reducing ceiling from 0.80 → 0.65 rad keeps the calf in a controllable mid-range
+# and prevents aggressive stance-phase calf extension that was driving high gyro during recovery.
+# Sim trains up to 0.80; hardware conservatively caps at 0.65 until the policy is more converged.
+PMTG_CALF_AMP_MAX_FRONT = 0.65   # rad  (lf/rf) — was 0.80, reduced to suppress saturation (v68)
+PMTG_CALF_AMP_MAX_REAR  = 0.65   # rad  (lb/rb) — was 0.80, reduced to suppress saturation (v68)
 
 
 def _decode_pmtg_action(action: np.ndarray):
@@ -2044,8 +2048,11 @@ class PugRLNode:
             step += 1
             step_ms = (time.time() - t0) * 1000.0
 
-            # Bug Fix (Finding 5): compute action saturation fraction for telemetry
-            action_sat_frac = float(np.sum(np.abs(action) >= 0.99)) / len(action)
+            # Saturation fraction: measure on the raw ONNX output (before EMA smoothing),
+            # because EMA blends the logit toward prev_action and hides genuine saturation.
+            # Threshold 0.95: sigmoid(0.95)=0.72 / tanh(0.95)=0.74 — meaningfully near-limit.
+            # v68: checking EMA action at 0.99 reported 36% sat; raw_action at 0.95 is honest.
+            action_sat_frac = float(np.sum(np.abs(raw_action) >= 0.95)) / len(raw_action)
 
             # Compute raw PWM values sent to servos this step (for Actuator-Net analysis)
             # These are the actual values written to bus_servo_set_position.
