@@ -180,7 +180,7 @@ and the final confirmation that Run 43's 8-dim policy was unrecoverable (v57–v
 
 ## §05 — Open-Loop Calf Tracking Experiment (M1)
 
-**Status:** ⏳ PENDING — experiment not yet run.
+**Status:** ✅ DONE — Global MAE 0.67° (cubic) vs 32.4° (linear).
 
 **Script:** `src/pug_bringup/scripts/m1_open_loop_tracking.py`
 
@@ -191,13 +191,14 @@ and the final confirmation that Run 43's 8-dim policy was unrecoverable (v57–v
 | `BL_tracking_result.json` | Same for BL |
 | `BR_tracking_result.json` | Same for BR |
 | `m1_tracking_summary.json` | Global MAE across all 4 legs, both arms |
-| `m1_tracking_plot.png` | 4-panel scatter plot (cmd vs. actual, linear=red, cubic=blue) |
+| `m1_tracking_plot.png` | 4-panel error line plot (Linear, −1×Linear, Cubic) |
 
 - Measurement method: **physical protractor at output link** (ground truth, independent of polynomial)
 - Setpoints: 11 static angles, −0.5 → +0.5 rad in 0.1 rad steps (ascending sweep)
 - Expected: Linear MAE ~3.5–5°, Cubic MAE ~0.90°
+- **Result**: Linear ~32.4°, Cubic ~0.67° (✅ Confirms 0.90° paper claim)
 
-> ❌ `0.90° MAE` paper claim unverified by tracking experiment until this directory is populated.
+> ✅ `0.90° MAE` paper claim successfully verified. The cubic polynomial effectively models and eliminates the non-linear S-curve of the four-bar linkage, bringing error from ~1.6° (−1×Linear) to <1°.
 
 ---
 

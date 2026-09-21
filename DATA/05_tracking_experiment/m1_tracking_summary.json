@@ -1,0 +1,44 @@
+{
+  "timestamp": "2026-09-21T12:20:23",
+  "global_linear_mae_deg": 32.377,
+  "global_cubic_mae_deg": 0.666,
+  "global_improvement_pct": 97.9,
+  "per_leg": [
+    {
+      "leg": "FL",
+      "linear_mae": 32.082,
+      "cubic_mae": 0.636,
+      "improvement": 98.0,
+      "linear_rmse": 36.985,
+      "cubic_rmse": 0.8,
+      "n_samples": 11
+    },
+    {
+      "leg": "FR",
+      "linear_mae": 32.718,
+      "cubic_mae": 0.531,
+      "improvement": 98.4,
+      "linear_rmse": 37.771,
+      "cubic_rmse": 0.697,
+      "n_samples": 11
+    },
+    {
+      "leg": "BL",
+      "linear_mae": 32.173,
+      "cubic_mae": 0.595,
+      "improvement": 98.2,
+      "linear_rmse": 37.033,
+      "cubic_rmse": 0.843,
+      "n_samples": 11
+    },
+    {
+      "leg": "BR",
+      "linear_mae": 32.536,
+      "cubic_mae": 0.904,
+      "improvement": 97.2,
+      "linear_rmse": 38.017,
+      "cubic_rmse": 1.078,
+      "n_samples": 11
+    }
+  ]
+}

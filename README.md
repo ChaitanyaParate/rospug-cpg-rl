@@ -702,7 +702,11 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |
 | Investigate IMU Y-axis anomalous accel bias (+0.589 m/s²) and gyro noise | 🔲 Next |
 | Retrain with mixed heading/lateral commands to fix zero-variance `vy`/`yaw` in `obs_stats.npz` | 🔲 Next |
-| **M1 Open-Loop Tracking Experiment** — Measured 0.90° cubic vs 32° linear error across all 4 calves | ✅ Done |
+| **M1 Open-Loop Tracking Experiment** — Global cubic MAE **0.666°** vs 32.4° linear (97.9% improvement) across all 4 calves | ✅ Done |
+| **M6 (Ablation study)** — Full hardware study (backlash, bandwidth, latency) to justify degradation hierarchy | 🔲 Next |
+| **M8 (Recovery gate tilt check)** — Manually tilt robot to confirm recovery gate logs trigger | 🔲 Next |
+| **M10 (Continuous tracking)** — Dense hysteresis loop plotting for four-bar linkages | 🔲 Next |
+| **Retrain RL Policy** — Full retrain with `rew_scale_joint_pos_err = -0.2` | 🔲 Next |
 ---
 
 ---

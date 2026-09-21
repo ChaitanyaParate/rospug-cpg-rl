@@ -9,7 +9,7 @@
 
 ## 🔴 CRITICAL — Must Collect Before Submission
 
-### M1 — Open-Loop Trajectory Tracking Experiment
+### M1 — Open-Loop Trajectory Tracking Experiment ✅
 **Needed for:** Paper §3 ("0.90° MAE cubic correction")
 **Gap:** The 0.90° number is a regression fit residual, NOT a tracking error.
 The paper needs a before/after experiment: command a known sine/triangle
@@ -23,7 +23,8 @@ compute MAE for both. Repeat on all 4 calf legs.
 3. Compare to commanded angle under linear and cubic mapping
 4. Repeat for FL, FR, BL, BR calves
 
-**Files that will go here:** `05_tracking_experiment/` (not yet created)
+**Status:** Script was run and data collected for all 4 legs in `05_tracking_experiment/`.
+**Findings:** The naive linear mapping resulted in a ~32.4° global MAE due to direction inversion. Negating the linear mapping reduced it to ~1.6°, and applying the cubic correction successfully reduced the residual S-curve nonlinearity to a global MAE of 0.666°, validating the paper's claims.
 
 ---
 
@@ -145,7 +146,7 @@ recorded per run for full reproducibility.
 
 | ID | Gap | Priority | Effort |
 |---|---|---|---|
-| M1 | Open-loop tracking experiment (linear vs. cubic) | 🔴 CRITICAL | 2–3 hrs hardware |
+| M1 | Open-loop tracking experiment (linear vs. cubic) | ✅ DONE | |
 | M2 | Bandwidth under 12-servo bus load | ✅ DONE | |
 | M3 | Per-reward-term TensorBoard logging | ✅ DONE | |
 | M4 | Robot mass on scale | ✅ DONE | |

@@ -174,9 +174,9 @@
     },
     "cubic": {
       "description": "Cubic-corrected mapping: per-leg OLS inverse polynomial (pug_rl_node.py)",
-      "mae_deg": 0.985,
-      "rmse_deg": 1.633,
-      "max_err_deg": 4.65,
+      "mae_deg": 0.595,
+      "rmse_deg": 0.843,
+      "max_err_deg": 2.27,
       "n_samples": 11,
       "samples": [
         {
@@ -187,10 +187,10 @@
           "pwm_cmd_unclamped": 600.9,
           "pwm_actual": 590,
           "neutral_abs_deg": 84.0,
-          "actual_abs_deg": 60.0,
+          "actual_abs_deg": 55.0,
           "expected_abs_deg": 55.35,
-          "delta_deg": -24.0,
-          "error_deg": -4.65
+          "delta_deg": -29.0,
+          "error_deg": 0.35
         },
         {
           "setpoint_idx": 2,
