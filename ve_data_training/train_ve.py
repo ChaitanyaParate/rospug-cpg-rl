@@ -4,18 +4,32 @@
 train_ve.py -- SYNLOCO-VE Neural Velocity Estimator Training
 =============================================================
 Trains a 3-layer MLP with ELU activations to estimate trunk linear velocity
-from a 50-step proprioceptive history, exactly as described in Section 4.2
-of the SYNLOCO-VE paper (Zhang et al., 2024).
+from a proprioceptive history, as described in Section 4.2 of the SYNLOCO-VE
+paper (Zhang et al., 2024). Updated for the PMTG 16-dim Isaac Lab policy.
 
 Architecture (per paper):
-  Input  : 50 x 42 = 2100-dim flattened history
+  Input  : hist_len x 50 (default: 50 x 50 = 2500-dim flattened)
   Hidden : 512 -> 256 -> 128  (all ELU)
   Output : 3-dim  (vx, vy, vz)
   Loss   : MSE (equation 13 in paper)
 
+Per-step proprioceptive features (50-dim, obs[6:56]):
+  obs[6:9]   = angular velocity (3)
+  obs[9:12]  = projected gravity in body frame (3)
+  obs[12:24] = joint positions rel to default (12)
+  obs[24:36] = joint velocities (12)
+  obs[36:48] = previous PMTG action (12)
+  obs[48:56] = CPG phase sin/cos x 4 thighs (8)
+
 Usage:
-  python3 pug_rl/train_ve.py                     # train from ve_dataset/
-  python3 pug_rl/train_ve.py --epochs 100 --lr 3e-4
+  # 50-step history (default, ~2.2s at 23 Hz)
+  python3 pug_rl/train_ve.py
+
+  # 30-step history (~1.3s at 23 Hz) - use with ve_dataset_h30/
+  python3 pug_rl/train_ve.py --hist_len 30 --data_dir pug_rl/ve_dataset_h30
+
+  # Evaluate saved checkpoint:
+  python3 pug_rl/train_ve.py --eval
 """
 
 import os
@@ -30,11 +44,12 @@ from torch.optim.lr_scheduler import CosineAnnealingLR
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# ── Config ────────────────────────────────────────────────────────────────────
-HIST_LEN  = 50
-OBS_DIM   = 42          # 42-dim proprioception per step (see collect_ve_data.py)
-INPUT_DIM = HIST_LEN * OBS_DIM   # 2100
-OUTPUT_DIM = 3
+# ── Config ───────────────────────────────────────────────────────────────────────────────────
+DEFAULT_HIST_LEN  = 50   # steps of history (50 steps * 23 Hz ≈ 2.2s; or 30 steps ≈ 1.3s)
+OBS_DIM           = 50   # 50-dim proprioception per step (obs[6:56] from Isaac Lab env)
+                          # = ang_vel(3) + gravity(3) + joint_pos(12) + joint_vel(12)
+                          #   + prev_action(12) + cpg_phase(8)
+OUTPUT_DIM        = 3    # vx, vy, vz
 
 DEFAULT_EPOCHS    = 200
 DEFAULT_LR        = 3e-4
@@ -42,8 +57,8 @@ DEFAULT_BATCH     = 1024
 DEFAULT_VAL_SPLIT = 0.1
 HIDDEN_DIMS       = [512, 256, 128]
 
-DATA_DIR = os.path.join(SCRIPT_DIR, "ve_dataset")
-OUT_DIR  = os.path.join(SCRIPT_DIR, "runs", "ve_estimator")
+DEFAULT_DATA_DIR = os.path.join(SCRIPT_DIR, "ve_dataset")
+OUT_DIR          = os.path.join(SCRIPT_DIR, "runs", "ve_estimator")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 X_FILENAME = "X_train.npy"
@@ -76,8 +91,9 @@ class VelocityEstimatorMLP(nn.Module):
     """
     SYNLOCO-VE velocity estimator: 3-layer MLP with ELU (Section 4.2).
     Hidden dims: 512 -> 256 -> 128.
+    Input: hist_len * obs_dim  (default: 50 * 50 = 2500)
     """
-    def __init__(self, input_dim: int = INPUT_DIM,
+    def __init__(self, input_dim: int,
                  hidden_dims: list = None,
                  output_dim: int = OUTPUT_DIM):
         super().__init__()
@@ -102,15 +118,30 @@ def train(args):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     print(f"Device: {device}")
 
+    hist_len  = args.hist_len
+    input_dim = hist_len * OBS_DIM
+    data_dir  = args.data_dir
+
+    print(f"hist_len={hist_len}  obs_dim={OBS_DIM}  input_dim={input_dim}")
+    print(f"data_dir={data_dir}")
+
     # Load dataset
-    x_file = os.path.join(DATA_DIR, X_FILENAME)
-    y_file = os.path.join(DATA_DIR, Y_FILENAME)
+    x_file = os.path.join(data_dir, X_FILENAME)
+    y_file = os.path.join(data_dir, Y_FILENAME)
     if not os.path.exists(x_file):
         print(f"ERROR: No dataset found at {x_file}")
-        print("Run collect_ve_data.py first.")
+        print("Run collect_ve_data_isaac.py first.")
         sys.exit(1)
 
     dataset = VelocityDataset(x_file, y_file)
+
+    # Validate that loaded data matches expected input_dim
+    sample_x, _ = dataset[0]
+    if sample_x.shape[0] != input_dim:
+        print(f"ERROR: Dataset input_dim={sample_x.shape[0]} but expected {input_dim}")
+        print(f"  hist_len={hist_len}, obs_dim={OBS_DIM}")
+        print(f"  Use matching --hist_len and --data_dir (ve_dataset/ or ve_dataset_h30/)")
+        sys.exit(1)
 
     n_val = int(len(dataset) * args.val_split)
     n_train = len(dataset) - n_val
@@ -122,7 +153,7 @@ def train(args):
                               shuffle=False, num_workers=2, pin_memory=False)
 
     # Model
-    model = VelocityEstimatorMLP().to(device)
+    model = VelocityEstimatorMLP(input_dim=input_dim).to(device)
     print(f"Model params: {sum(p.numel() for p in model.parameters()):,}")
 
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
@@ -170,15 +201,16 @@ def train(args):
                 'epoch': epoch,
                 'model_state_dict': model.state_dict(),
                 'val_loss': best_val,
-                'input_dim': INPUT_DIM,
+                'input_dim': input_dim,
                 'hidden_dims': HIDDEN_DIMS,
                 'output_dim': OUTPUT_DIM,
-                'hist_len': HIST_LEN,
+                'hist_len': hist_len,
                 'obs_dim': OBS_DIM,
             }, ckpt_path)
 
     print(f"\nTraining complete. Best val_loss={best_val:.6f}")
     print(f"Model saved to {OUT_DIR}/ve_best.pt")
+    print(f"hist_len={hist_len}  obs_dim={OBS_DIM}  input_dim={input_dim}")
 
     # Also export a TorchScript version for deployment
     model.eval()
@@ -207,8 +239,8 @@ def evaluate(args):
     model.eval()
     print(f"Loaded checkpoint from epoch {ckpt['epoch']}, val_loss={ckpt['val_loss']:.6f}")
 
-    x_file = os.path.join(DATA_DIR, X_FILENAME)
-    y_file = os.path.join(DATA_DIR, Y_FILENAME)
+    x_file = os.path.join(args.data_dir, X_FILENAME)
+    y_file = os.path.join(args.data_dir, Y_FILENAME)
     if not os.path.exists(x_file):
         print("No dataset found for evaluation. Run collect_ve_data.py first.")
         return
@@ -226,6 +258,10 @@ def evaluate(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train SYNLOCO-VE Velocity Estimator")
+    parser.add_argument("--hist_len",  type=int,   default=DEFAULT_HIST_LEN,
+                        help="History window length (50=~2.2s at 23Hz, 30=~1.3s at 23Hz)")
+    parser.add_argument("--data_dir",  type=str,   default=DEFAULT_DATA_DIR,
+                        help="Dataset directory (contains X_train.npy + Y_train.npy)")
     parser.add_argument("--epochs",    type=int,   default=DEFAULT_EPOCHS)
     parser.add_argument("--lr",        type=float, default=DEFAULT_LR)
     parser.add_argument("--batch",     type=int,   default=DEFAULT_BATCH)

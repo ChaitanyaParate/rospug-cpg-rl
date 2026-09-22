@@ -2,12 +2,49 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-> **Current stack (v46+):** Trains a residual PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. Training uses the `rospug` Isaac Lab extension at `/home/chaitanya/rospug`.
+> **Current stack (v60+):** Trains a **16-dim PMTG absolute amplitude** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. Training uses the `rospug` Isaac Lab extension at `/home/chaitanya/rospug`.
 >
-> **(Legacy, archived):** An earlier version used MuJoCo + Stable-Baselines3. All MuJoCo scripts (`pug_rl/train_ppo.py`, `pug_rl/train_lstm.py`, `pug_rl/pug_env.py`) and runs (`pug_rl/runs/`) are kept for reference but are **no longer the active training path.**
+> **(Legacy, archived):** Earlier versions used (1) MuJoCo + Stable-Baselines3, and (2) an 8-dim residual delta architecture. All legacy scripts and runs are preserved in `docs/` and `pug_rl/` for reference but are **no longer the active training path.**
 
-The policy uses an **8-dim action space** — 4× delta_thigh + 4× delta_hip — as residual corrections on top of the CPG prior. The CPG drives the calf joints directly. One policy architecture is supported in the current stack:
-- **MLP (feedforward)** — RSL-RL PPO — fast inference at 30 Hz on Jetson Nano, current deployment baseline.
+The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4× calf_amp — as absolute PMTG amplitudes decoded by `_decode_pmtg_action()` via sigmoid/tanh. One policy architecture is supported in the current stack:
+- **MLP (feedforward)** — RSL-RL PPO — fast inference at ~23 Hz on Jetson Nano, current deployment baseline.
+
+---
+
+## 📚 Documentation Index
+
+
+### Active Stack
+
+| Document | Description |
+|---|---|
+| **[README.md](README.md)** ← *you are here* | Top-level overview, architecture, hardware characterisation, run log table |
+| [hardware\_run\_log/README.md](hardware_run_log/README.md) | Full root-cause analyses for every hardware run (v2 to v68) |
+| [hardware\_run\_log/v68/README.md](hardware_run_log/v68/README.md) | Latest run (v68) — calf saturation analysis and fixes |
+
+### Data & Experiments
+
+| Document | Description |
+|---|---|
+| [DATA/README.md](DATA/README.md) | Data directory index — all experiments, datasets, and tracking files |
+| [DATA/05\_tracking\_experiment/README.md](DATA/05_tracking_experiment/README.md) | M1 open-loop four-bar calf tracking experiment (Cubic vs Linear mapping) |
+| [DATA/03\_hardware\_runs/v49.../README.md](DATA/03_hardware_runs/v49_first_rl_walk/README.md) | v49 first real RL walk dataset |
+| [DATA/04\_open\_loop\_runs/v44.../README.md](DATA/04_open_loop_runs/v44_stable_trot_walk/README.md) | v44 stable open-loop trot & walk |
+
+### Actuator Data
+
+| Document | Description |
+|---|---|
+| [actuator\_data/final\_dataset/README.md](actuator_data/final_dataset/README.md) | Final actuator characterisation dataset used for sim-to-real calibration |
+| [actuator\_data/pre\_final\_dataset/README.md](actuator_data/pre_final_dataset/README.md) | Pre-final dataset (legacy, superseded) |
+
+### Legacy (Archived — preserved for research paper)
+
+| Document | Description |
+|---|---|
+| [docs/LEGACY\_TRAINING.md](docs/LEGACY_TRAINING.md) | SB3/MuJoCo training history, MLP and LSTM training phases (Phases 1–8) |
+| [docs/LEGACY\_DEPLOYMENT.md](docs/LEGACY_DEPLOYMENT.md) | Old direct-Python ROS deployment flow (SB3 `.zip` models) |
+| [pug\_rl/README.md](pug_rl/README.md) | Legacy MuJoCo/SB3 RL stack documentation |
 
 ---
 
@@ -209,6 +246,11 @@ ls ~/pug_rl_logs/*.jsonl
 
 # Start the minimal hardware drivers separately (old flow required this)
 roslaunch pug_bringup driver.launch
+```
+
+</details>
+
+---
 
 ## Hardware Tuning (Physical Sim-to-Real)
 
@@ -239,12 +281,19 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 ├── isaac_sim_assets/                    # Isaac Sim-ready URDF + meshes
 │   └── pug.urdf
 ├── hardware_run_log/                    # Per-run telemetry logs and analysis (JSONL)
-│   ├── v49/  ← First clean RL run (zero recovery gate activations)
+│   ├── README.md                        # Master hardware log index (v3 to v68) — see here for full history
+│   ├── v49/  ← First clean RL walk (Run 36 anti-spin policy)
 │   │   ├── README.md
 │   │   └── pug_rl_*.jsonl
-│   └── v50/  ← Latest run (hardware mitigation test)
+│   ├── v60/  ← First PMTG 16-dim run (zero circling, excellent thigh symmetry)
+│   │   ├── README.md
+│   │   └── pug_rl_*.jsonl
+│   └── v68/  ← Latest run (Run 44.3 fresh-scratch, calf saturation fix pending)
 │       ├── README.md
-│       └── pug_rl_*.jsonl
+│       └── pug_rl_20230302_210147.jsonl
+├── docs/                                # Archived documentation preserved for research paper
+│   ├── LEGACY_TRAINING.md              # SB3/MuJoCo training history and MLP/LSTM runs
+│   └── LEGACY_DEPLOYMENT.md            # Old ROS deployment flow (SB3 .zip models)
 ├── pug_rl/                              # ⚠️ LEGACY MuJoCo/SB3 RL stack — ARCHIVED, not active
 │   ├── models/pug_scene.xml            # MuJoCo scene (legacy)
 │   ├── visualize_gaits.py              # Hopf CPG visualiser (shared with deployment node)
@@ -264,7 +313,7 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
     │           ├── policy.onnx         # ONNX policy (exported by play.py)
     │           ├── policy.onnx.data    # ONNX external data
     │           ├── policy.pt           # TorchScript policy (JIT export)
-    │           └── obs_stats.npz       # Observation normaliser (mean + var, 52-dim, extracted manually)
+    │           └── obs_stats.npz       # Observation normaliser (mean + var, 56-dim, extracted manually)
     ├── pug_description/                # URDF + meshes
     └── pug_driver/
         └── ros_robot_controller/       # Hiwonder hardware SDK + ROS bridge
@@ -300,7 +349,7 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 | Metric | Value | RL Impact |
 |--------|-------|-----------|
 | Mean RTT | **21.0 ms** | True observation delay |
-| RTT p5–p95 | **17–31 ms** | `DR_LATENCY_RANGE` (calibrated in `pug_env.py`) |
+| RTT p5–p95 | **17–31 ms** | `ctrl_delay_range_ms` (calibrated in `rospug_env_cfg.py`) |
 | Effective observation rate | **46.9 Hz** | Cannot poll servos faster than this |
 | Command write rate (100 Hz, 12 servos) | ✅ **100.0 Hz** achieved | Policy can command at 100 Hz |
 | **Actual Closed-Loop Rate** | **~20–25 Hz** | MLP + telemetry drops rate to ~40–50ms step gaps |
@@ -407,7 +456,7 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 
 ## Hardware Run Log Analysis
 
-> Logs stored in: `hardware_run_log/`
+> Logs stored in: `hardware_run_log/`. **Full root-cause analyses for every run (v3 to v68) are in [`hardware_run_log/README.md`](hardware_run_log/README.md).**
 
 | Run | Steps | Duration | Hz | Key Observations |
 |-----|-------|----------|----|------------------|
@@ -634,6 +683,7 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | Investigate IMU Y-axis anomalous accel bias (+0.589 m/s²) and gyro noise | 🔲 Next |
 | Retrain with mixed heading/lateral commands to fix zero-variance `vy`/`yaw` in `obs_stats.npz` | 🔲 Next |
 | **M1 Open-Loop Tracking Experiment** — Global cubic MAE **0.666°** vs 32.4° linear (97.9% improvement) across all 4 calves | ✅ Done |
+| **v69 Fine-Tune** — Resumed from iter 2400; `PMTG_CALF_AMP_MAX=0.65`, `base_orientation=-2.0`, `hip_indiv=-1.0` | 🔄 In Progress |
 | **M6 (Ablation study)** — Full hardware study (backlash, bandwidth, latency) to justify degradation hierarchy | 🔲 Next |
 | **M8 (Recovery gate tilt check)** — Manually tilt robot to confirm recovery gate logs trigger | 🔲 Next |
 | **M10 (Continuous tracking)** — Dense hysteresis loop plotting for four-bar linkages | 🔲 Next |

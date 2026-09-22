@@ -95,3 +95,6 @@ DATA/08_legacy_sb3_evals/*.npz
 DATA/06_obs_normaliser/*.npz
 # Keep: README.md, MISSING_DATA.md, hw_characterisation*.json, fourbar*.json, *.csv, *.yaml, *.txt, *.docx
 *backup*
+
+*.pt
+*.npy

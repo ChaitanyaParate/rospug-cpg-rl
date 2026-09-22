@@ -377,8 +377,8 @@ IMU_ACCEL_BIAS = np.array(
 
 # SYNLOCO-VE constants (must match train_ve.py / collect_ve_data.py)
 VE_HIST_LEN = 50  # 50-step history window
-VE_OBS_DIM = 45  # proprioceptive dims per step (was 49 for 16-dim action, now 45 for 12-dim)
-VE_INPUT_DIM = VE_HIST_LEN * VE_OBS_DIM  # 2050
+VE_OBS_DIM = 50  # proprioceptive dims per step (obs[6:56] = 50-dim)
+VE_INPUT_DIM = VE_HIST_LEN * VE_OBS_DIM  # 2500
 
 LIDAR_FILL_VALUE = 12.0  # metres — "no obstacle" fill for all 12 sectors
 
@@ -456,7 +456,7 @@ class PugRLNode:
         self.model_path = rospy.get_param("~model_path")
         self.vecnorm_path = rospy.get_param("~vecnorm_path", "")
         self.ve_model_path = rospy.get_param("~ve_model_path", "")
-        self.target_vx = float(rospy.get_param("~cmd_vx", 0.3))
+        self.target_vx = float(rospy.get_param("~cmd_vx", 0.2))
         self.target_vy = float(rospy.get_param("~cmd_vy", 0.0))
         self.target_yaw = float(rospy.get_param("~cmd_yaw", 0.0))
         self.cmd_vx = 0.0
@@ -663,6 +663,28 @@ class PugRLNode:
         # Until full, we fall back to IMU integration for velocity.
         self._ve_hist = collections.deque(maxlen=VE_HIST_LEN)
         self._ve_active = False  # True once history buffer is primed
+
+        # ── Load VE Model (TorchScript) ────────────────────────────────────────
+        self._ve_model = None
+        if self.ve_model_path and os.path.exists(self.ve_model_path):
+            rospy.loginfo(f"[pug_rl] Loading VE model from: {self.ve_model_path}")
+            try:
+                import torch
+                self._ve_model = torch.jit.load(self.ve_model_path)
+                self._ve_model.eval()
+                # Run warmup
+                rospy.loginfo("[pug_rl] Running VE warm-up pass ...")
+                _dummy_ve = torch.zeros((1, VE_INPUT_DIM), dtype=torch.float32)
+                for _ in range(3):
+                    self._ve_model(_dummy_ve)
+                del _dummy_ve
+                rospy.loginfo("[pug_rl] VE warm-up done")
+            except Exception as e:
+                rospy.logerr(f"[pug_rl] Failed to load VE model: {e}")
+                self._ve_model = None
+        else:
+            if self.ve_model_path:
+                rospy.logwarn(f"[pug_rl] VE model path {self.ve_model_path} not found. Falling back to IMU.")
 
         # ── CPG controllers (mirrors pug_env.py reset) ─────────────────────────
         self._cpg_trot = CPGController(gait_id=1)
@@ -1302,74 +1324,31 @@ class PugRLNode:
 
     def _build_ve_frame(self) -> np.ndarray:
         """
-        Build a single 41-dim proprioceptive frame for the VE history buffer.
-        Layout must exactly match collect_ve_data.py:extract_base_obs():
-          [0:3]   angular velocity (gyro)
-          [3:6]   gravity vector in body frame
-          [6:18]  joint positions
-          [18:30] joint velocities
-          [30:33] command velocity
-          [33:41] previous action
+        Build a zeroed 50-dim proprioceptive frame for priming the VE history buffer.
         """
-        frame = np.zeros(VE_OBS_DIM, dtype=np.float32)
-
-        # [0:3] angular velocity from IMU gyro
-        frame[0:3] = self._ang_vel
-
-        # [3:6] gravity vector in body frame from quaternion
-        # Exact match to collect_ve_data.py MuJoCo extraction:
-        qw, qx, qy, qz = self._quat
-        gx = -2.0 * (qx * qz - qw * qy)
-        gy = -2.0 * (qy * qz + qw * qx)
-        gz = -(1.0 - 2.0 * (qx * qx + qy * qy))
-        frame[3] = gx
-        frame[4] = gy
-        frame[5] = gz
-
-        # [6:18] joint positions
-        frame[6:18] = self._joint_pos
-
-        # [18:30] joint velocities
-        frame[18:30] = self._joint_vel
-
-        # [30:33] command velocity
-        frame[30] = self.cmd_vx
-        frame[31] = self.cmd_vy
-        frame[32] = self.cmd_yaw
-
-        # [33:45] previous policy action
-        frame[33:45] = self._prev_action
-
-        return frame
+        return np.zeros(VE_OBS_DIM, dtype=np.float32)
 
     def _update_velocity(self):
         """
-        Update the trunk velocity estimate using IMU exponential-decay integration.
-
-        ── Why VE is NOT used in Gazebo ────────────────────────────────────────
-        The SYNLOCO-VE model is LOADED and validated at startup but not active.
-
-        Root cause — sim-to-sim domain gap:
-          The VE was trained on MuJoCo data (d.qpos, d.qvel at 1 kHz, kp=25
-          direct position actuators). In Gazebo, joints are driven by PID effort
-          controllers via ROS topics. The PID introduces lag, overshoot, and ODE
-          solver differences that put the joint velocity signature completely
-          out-of-distribution for the MuJoCo-trained MLP.
-
-          The same concern exists for real hardware (sim-to-real gap): real
-          servos have backlash, compliance, and friction that MuJoCo doesn't
-          model. However, real encoder readings (actual angles) are likely closer
-          to MuJoCo's qpos than Gazebo's PID-simulated joint_states.
-
-        ── Hardware Deployment Plan ─────────────────────────────────────────────
-        On the Jetson Nano, validate the VE as follows:
-          1. Run the robot for 30s and record encoder+IMU data.
-          2. Compare VE estimate to ground truth from wheel odometry or OptiTrack.
-          3. If MAE < 5 cm/s: enable VE by passing ~use_ve:=true.
-          4. If MAE > 5 cm/s: collect 50k steps of hardware data and fine-tune
-             ve_best.pt for ~20 epochs before deploying.
-        ─────────────────────────────────────────────────────────────────────────
+        Update the trunk velocity estimate using the neural VE (if loaded & buffer full)
+        or IMU exponential-decay integration (fallback).
         """
+        # ── VE Inference Path ─────────────────────────────────────────────────
+        if self._ve_model is not None and len(self._ve_hist) == VE_HIST_LEN:
+            try:
+                import torch
+                window = np.stack(list(self._ve_hist), axis=0) # (50, 50)
+                x_flat = window.reshape(1, VE_INPUT_DIM)
+                with torch.no_grad():
+                    pred = self._ve_model(torch.from_numpy(x_flat)).numpy()[0]
+                self._lin_vel[0] = pred[0]
+                self._lin_vel[1] = pred[1]
+                self._lin_vel[2] = pred[2]
+                return  # Skip IMU integration entirely
+            except Exception as e:
+                rospy.logerr_throttle(1.0, f"[pug_rl] VE inference failed: {e}")
+
+        # ── IMU Fallback Path ─────────────────────────────────────────────────
         roll, pitch = self._rpy[0], self._rpy[1]
         ax, ay, az = remove_gravity(
             self._accel_body[0], self._accel_body[1], self._accel_body[2], roll, pitch
@@ -1965,6 +1944,9 @@ class PugRLNode:
                 cpg_phases[k + 4] = math.cos(angle)  # cos block: obs[52:56]
 
             obs = self._build_obs(cpg_phases)
+
+            # Append proprioceptive slice (obs[6:56]) to VE history
+            self._ve_hist.append(obs[6:56].copy())
 
             # Apply obs normalisation (clip((obs - mean) / sqrt(var + eps), -clip_obs, +clip_obs))
             if self._obs_mean is not None:
