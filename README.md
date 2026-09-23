@@ -2,7 +2,9 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-> **Current stack (v60+):** Trains a **16-dim PMTG absolute amplitude** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. Training uses the `rospug` Isaac Lab extension at `/home/chaitanya/rospug`.
+> **Current stack (v70):** Trains a **12-dim PMTG absolute amplitude** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. Training uses the `rospug` Isaac Lab extension at `/home/chaitanya/rospug`. **v70 is the current best hardware run: 88.5s sustained trot, 7 recovery events, mean recovery interval 11.7s.**
+>
+> **VE (Velocity Estimator):** SYNLOCO-VE 3-layer MLP (input 2500-dim, hidden 512→256→128, output 3) is now exported as `ve_best_scripted.onnx` and served via ONNX Runtime for 3.5× faster inference (0.03ms vs 0.10ms, no PyTorch dependency at runtime).
 >
 > **(Legacy, archived):** Earlier versions used (1) MuJoCo + Stable-Baselines3, and (2) an 8-dim residual delta architecture. All legacy scripts and runs are preserved in `docs/` and `pug_rl/` for reference but are **no longer the active training path.**
 
@@ -19,8 +21,10 @@ The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4
 | Document | Description |
 |---|---|
 | **[README.md](README.md)** ← *you are here* | Top-level overview, architecture, hardware characterisation, run log table |
-| [hardware\_run\_log/README.md](hardware_run_log/README.md) | Full root-cause analyses for every hardware run (v2 to v68) |
-| [hardware\_run\_log/v68/README.md](hardware_run_log/v68/README.md) | Latest run (v68) — calf saturation analysis and fixes |
+| [hardware\_run\_log/README.md](hardware_run_log/README.md) | Full root-cause analyses for every hardware run (v2 to v70) |
+| [hardware\_run\_log/v70/README.md](hardware_run_log/v70/README.md) | **Best run (v70)** — 2 runs (55s + 88.5s), ONNX VE active, full analysis |
+| [hardware\_run\_log/v70/v70\_log\_analysis.md](hardware_run_log/v70/v70_log_analysis.md) | Deep-dive: first/second half, per-recovery before/after, quarter trends, servo health |
+| [hardware\_run\_log/v69/README.md](hardware_run_log/v69/README.md) | v69 run (66.9s) — baseline before VE + hip penalty, v69 vs v70 comparison |
 
 ### Data & Experiments
 
@@ -114,6 +118,14 @@ cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.onnx.data \
    ~/rospug-cpg-rl/src/pug_bringup/scripts/exported/
 cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.pt \
    ~/rospug-cpg-rl/src/pug_bringup/scripts/exported/
+
+# Export VE to ONNX (one-time, already done for v70 — re-run if VE is retrained):
+# Requires: source ~/isaacsim-env/bin/activate
+# python3 ve_data_training/export_ve_onnx.py
+# This generates ve_best_scripted.onnx from ve_best_scripted.pt.
+# Copy to Jetson:
+# scp src/pug_bringup/scripts/exported/ve_best_scripted.onnx \
+#     hiwonder@<jetson-ip>:/home/hiwonder/pug/src/pug_bringup/scripts/exported/
 
 # obs_stats.npz is NOT auto-exported by play.py — extract manually:
 python3 << 'EOF'
@@ -232,6 +244,9 @@ roslaunch pug_bringup pug_rl_hw.launch cmd_vx:=0.15
 # Custom policy path:
 roslaunch pug_bringup pug_rl_hw.launch model_path:=/abs/path/to/policy.onnx
 
+# Custom VE path (default points to ve_best_scripted.onnx):
+roslaunch pug_bringup pug_rl_hw.launch ve_model_path:=/abs/path/to/ve_best_scripted.onnx
+
 # ── Telemetry logs are saved to: ───────────────────────────────
 ls ~/pug_rl_logs/*.jsonl
 ```
@@ -281,16 +296,21 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 ├── isaac_sim_assets/                    # Isaac Sim-ready URDF + meshes
 │   └── pug.urdf
 ├── hardware_run_log/                    # Per-run telemetry logs and analysis (JSONL)
-│   ├── README.md                        # Master hardware log index (v3 to v68) — see here for full history
+│   ├── README.md                        # Master hardware log index (v3 to v70) — see here for full history
 │   ├── v49/  ← First clean RL walk (Run 36 anti-spin policy)
 │   │   ├── README.md
 │   │   └── pug_rl_*.jsonl
 │   ├── v60/  ← First PMTG 16-dim run (zero circling, excellent thigh symmetry)
 │   │   ├── README.md
 │   │   └── pug_rl_*.jsonl
-│   └── v68/  ← Latest run (Run 44.3 fresh-scratch, calf saturation fix pending)
-│       ├── README.md
-│       └── pug_rl_20230302_210147.jsonl
+│   ├── v69/  ← 66.9s run, pre-VE baseline, Servo #8 RF Calf weak link
+│   │   ├── README.md                    # Full v69 analysis + v69 vs v70 comparison
+│   │   └── pug_rl_20230302_210215.jsonl
+│   └── v70/  ← BEST RUN — ONNX VE active, hip penalty, 88.5s sustained trot
+│       ├── README.md                    # Quick summary + link to deep-dive
+│       ├── v70_log_analysis.md          # Full deep-dive: halves, quarters, per-recovery, servo health
+│       ├── pug_rl_20230302_210100.jsonl # RUN1: 55.1s, 4 recoveries
+│       └── pug_rl_20230302_210416.jsonl # RUN2: 88.5s, 7 recoveries — longest run to date
 ├── docs/                                # Archived documentation preserved for research paper
 │   ├── LEGACY_TRAINING.md              # SB3/MuJoCo training history and MLP/LSTM runs
 │   └── LEGACY_DEPLOYMENT.md            # Old ROS deployment flow (SB3 .zip models)
@@ -312,8 +332,9 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
     │       └── exported/               # Deployed model artefacts (copy from ~/rospug/logs/.../exported/)
     │           ├── policy.onnx         # ONNX policy (exported by play.py)
     │           ├── policy.onnx.data    # ONNX external data
-    │           ├── policy.pt           # TorchScript policy (JIT export)
-    │           └── obs_stats.npz       # Observation normaliser (mean + var, 56-dim, extracted manually)
+    │           ├── policy.pt           # TorchScript policy (JIT export, kept for reference)
+    │           ├── obs_stats.npz       # Observation normaliser (mean + var, 56-dim, extracted manually)
+    │           └── ve_best_scripted.onnx  # VE model — ONNX export of ve_best_scripted.pt (3.5× faster, no PyTorch needed)
     ├── pug_description/                # URDF + meshes
     └── pug_driver/
         └── ros_robot_controller/       # Hiwonder hardware SDK + ROS bridge
@@ -499,7 +520,9 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v61/` | 705 | 23.5s | 30 | **Gait Degradation Root-Caused:** Found RF calf stuck at minimum limit (0.507 rad) for 25–50% of steps, dragging foot. Traced to `rew_action_diag_asym` explicitly ignoring calf. Added `calf_diag_diff` to penalty and queued fresh training. |
 | `hardware_run_log/v62/` to `v67/` | ~1000 | ~40s | 30 | **GPO Beta Bug & Saturation Analysis:** Policy operated constantly at limits (100% saturation spikes, ~50% mean). Root-caused to a fragile RL iteration (`t`) math bug in `rospug_env.py` that caused Gompertz beta to jump to 1.0 instantly or pin at 0.1 depending on the Isaac Lab version. Fixed robustly. Added `rew_scale_joint_pos_err=-0.2` to explicitly penalise actuator tracking error. Retraining queued. |
 | `hardware_run_log/v68/` | 1044 | 44.3s | 23.5 | **New Model (Run 44.3, fresh scratch) — Good leg movement, calf saturation.** Hip circling exploit eliminated (net_yaw_torque=−0.041, 0% hip saturation). Recovery 8.6% (↓ from 14.4%). However, calf logits pinned at ±1.0 clip for 73–97% of steps (calf_rf: 97.7%) — aggressive stance driving destabilising foot-strikes. **Fixes: `PMTG_CALF_AMP_MAX` reduced 0.80→0.65 rad; `saturation_frac` metric fixed to use raw ONNX output.** |
-| `hardware_run_log/v69/` (Queued) | — | — | — | **Fine-Tuning (Resumed from iter 2400):** Sim bounds matched to hardware limits (`PMTG_CALF_AMP_MAX=0.65`, `PMTG_HIP=0.20`). Stricter penalties applied to suppress dynamic yaw drift and tilt: `rew_scale_base_orientation` increased to -2.0 (was -0.8), and `rew_scale_hip_indiv` increased to -1.0 (was -0.5). |
+| `hardware_run_log/v69/` | 1577 | 66.9s | 30 | **Baseline with hip penalty, no VE.** Saturation 67% (vs 49% in v70 — hip penalty working). Mean recovery interval 10.4s, Servo #8 (RF Calf) lowest span (max 92 vs 119–140). Roll/pitch actually *improve* in 2nd half (6.9°→6.3°). vel_est = nav filter output (not VE). See [`v69/README.md`](hardware_run_log/v69/README.md) for v69 vs v70 comparison. |
+| `hardware_run_log/v70/` RUN1 | 908 | 55.1s | 30 | **ONNX VE active.** 4 recoveries, mean interval 12.8s. Roll mean 4.89°. Action saturation 49% (↓ from 67%). Servo #10 (RB Hip) lowest span (max 92). OS stall max 86ms. |
+| `hardware_run_log/v70/` RUN2 | 1443 | **88.5s** | 30 | **BEST RUN TO DATE.** 7 recoveries, mean interval 11.7s. VelX improving in Q4. Saturation improving in 2nd half. 644ms OS stall in 2H — main culprit for late-run interval shortening (12.5→8.6s). See [`v70_log_analysis.md`](hardware_run_log/v70/v70_log_analysis.md). |
 
 
 
@@ -679,11 +702,20 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
 | Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | ✅ Done |
 | Loaded actuator dynamics (Tests 6, 7 on ground) | 🔲 Next |
-| SYNLOCO-VE — integrate VE into ROS deployment node | 🔲 Next |
+| **SYNLOCO-VE — integrate VE into ROS deployment node** | ✅ Done |
+| **SYNLOCO-VE — VE switched from TorchScript → ONNX Runtime (3.5× speedup, 0.03ms)** | ✅ Done |
+| **Fix: `import torch` moved to module level** — eliminates rare 19ms GC spike in `_update_velocity` | ✅ Done |
+| **`ve_best_scripted.onnx` exported and deployed** — replaces `.pt` at runtime, no PyTorch needed | ✅ Done |
+| **`obs_stats.npz` regenerated** — extracted from current `policy.pt` obs_normalizer, 56-dim | ✅ Done |
+| **v69 hardware run** — 66.9s, 6 recoveries, SYNLOCO-VE baseline established | ✅ Done |
+| **v70 hardware run** — 55.1s + **88.5s** (best ever), ONNX VE active, hip penalty confirmed working | ✅ Done |
+| **v69/v70 log READMEs** — full quantitative analysis, first/second half, before/after recovery, servo health | ✅ Done |
 | Investigate IMU Y-axis anomalous accel bias (+0.589 m/s²) and gyro noise | 🔲 Next |
 | Retrain with mixed heading/lateral commands to fix zero-variance `vy`/`yaw` in `obs_stats.npz` | 🔲 Next |
 | **M1 Open-Loop Tracking Experiment** — Global cubic MAE **0.666°** vs 32.4° linear (97.9% improvement) across all 4 calves | ✅ Done |
-| **v69 Fine-Tune** — Resumed from iter 2400; `PMTG_CALF_AMP_MAX=0.65`, `base_orientation=-2.0`, `hip_indiv=-1.0` | 🔄 In Progress |
+| **Inspect Servo #10 (RB Hip)** — consistently 10–15% lower PWM span than other hips across v69 and v70 | 🔲 Next |
+| **Relax gyro recovery threshold** — late-run false positives at gyro >70 rad/s with roll <5°; raise to ~85 rad/s | 🔲 Next |
+| **OS stall fix (Jetson)** — 644ms preemption in v70 RUN2; set `isolcpus` or `nice -20` for RL node | 🔲 Next |
 | **M6 (Ablation study)** — Full hardware study (backlash, bandwidth, latency) to justify degradation hierarchy | 🔲 Next |
 | **M8 (Recovery gate tilt check)** — Manually tilt robot to confirm recovery gate logs trigger | 🔲 Next |
 | **M10 (Continuous tracking)** — Dense hysteresis loop plotting for four-bar linkages | 🔲 Next |
@@ -800,9 +832,15 @@ python3 scripts/xacro_to_urdf.py --output isaac_sim_assets/pug.urdf --strip-gaze
 
 ## Hardware Deployment Logs & Analysis
 
-> **Note**: Due to the massive scale of our sim-to-real debugging process (over 68 physical iterations), the detailed hardware run logs and root-cause analyses have been moved to a dedicated log directory to preserve them for research and paper writing.
+> **Note**: Due to the massive scale of our sim-to-real debugging process (over 70 physical iterations), the detailed hardware run logs and root-cause analyses have been moved to a dedicated log directory to preserve them for research and paper writing.
 
-**[View Detailed Hardware Logs & Analysis (v12 to v68)](hardware_run_log/README.md)**
+**[View Detailed Hardware Logs & Analysis (v12 to v70)](hardware_run_log/README.md)**
+
+| Run | Quick link | Highlight |
+|-----|-----------|----------|
+| v69 | [README](hardware_run_log/v69/README.md) | 66.9s, 6 recoveries, pre-VE baseline |
+| v70 RUN1 | [Analysis](hardware_run_log/v70/v70_log_analysis.md) | 55.1s, 4 recoveries, ONNX VE active |
+| v70 RUN2 | [Analysis](hardware_run_log/v70/v70_log_analysis.md) | **88.5s, 7 recoveries — best run to date** |
 
 The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
 
