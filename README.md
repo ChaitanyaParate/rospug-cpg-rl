@@ -2,13 +2,13 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-> **Current stack (v70):** Trains a **12-dim PMTG absolute amplitude** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. Training uses the `rospug` Isaac Lab extension at `/home/chaitanya/rospug`. **v70 is the current best hardware run: 88.5s sustained trot, 7 recovery events, mean recovery interval 11.7s.**
+> **Current stack (v72):** Trains a **16-dim PMTG absolute amplitude + dynamic offset** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. The entire control pipeline (simulation and hardware) is synchronized at **20 Hz**.
 >
-> **VE (Velocity Estimator):** SYNLOCO-VE 3-layer MLP (input 2500-dim, hidden 512→256→128, output 3) is now exported as `ve_best_scripted.onnx` and served via ONNX Runtime for 3.5× faster inference (0.03ms vs 0.10ms, no PyTorch dependency at runtime).
+> **VE (Velocity Estimator):** SYNLOCO-VE 3-layer MLP (input 2700-dim, hidden 512→256→128, output 3, taking a 50-step history of 54-dim proprioceptive frames) is exported as `ve_best_scripted.onnx` and served via ONNX Runtime for 3.5× faster inference (0.03ms vs 0.10ms, no PyTorch dependency at runtime).
 >
 > **(Legacy, archived):** Earlier versions used (1) MuJoCo + Stable-Baselines3, and (2) an 8-dim residual delta architecture. All legacy scripts and runs are preserved in `docs/` and `pug_rl/` for reference but are **no longer the active training path.**
 
-The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4× calf_amp — as absolute PMTG amplitudes decoded by `_decode_pmtg_action()` via sigmoid/tanh. One policy architecture is supported in the current stack:
+The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4× calf_amp + 4× thigh_offset — as absolute PMTG commands decoded by `_decode_pmtg_action()` via sigmoid/tanh. The `thigh_offset` actions allow the policy to dynamically shift its center of mass for balancing, completely removing the need for hardcoded structural URDF leans. The observation space is **60-dimensional** (due to the 16-dim previous action buffer).
 - **MLP (feedforward)** — RSL-RL PPO — fast inference at ~23 Hz on Jetson Nano, current deployment baseline.
 
 ---
@@ -89,6 +89,7 @@ The Phase-Modulated Trajectory Generator (PMTG) uses absolute amplitude scaling 
 | **Hip** | 0.0 rad | **0.20 rad** | Replaces old `HIP_DELTA_SCALE`. Capped to prevent circling exploit. |
 | **Thigh** | 0.06 rad | **0.35 rad** | Reverted from -0.175 to prevent backward marching. |
 | **Calf** | 0.40 rad | **0.65 rad** | Replaces old `1.65` scale. Reduced from `0.80` (v68) to prevent saturation. |
+| **Thigh Offset** | -0.35 rad | **0.35 rad** | Added in v72 (~20°). Enables dynamic center of mass balancing. |
 
 ## Quick Start — Training (Isaac Lab / rospug)
 

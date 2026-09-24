@@ -13,13 +13,13 @@ Architecture (per paper):
   Output : 3-dim  (vx, vy, vz)
   Loss   : MSE (equation 13 in paper)
 
-Per-step proprioceptive features (50-dim, obs[6:56]):
+Per-step proprioceptive features (54-dim, obs[6:60]):
   obs[6:9]   = angular velocity (3)
   obs[9:12]  = projected gravity in body frame (3)
   obs[12:24] = joint positions rel to default (12)
   obs[24:36] = joint velocities (12)
-  obs[36:48] = previous PMTG action (12)
-  obs[48:56] = CPG phase sin/cos x 4 thighs (8)
+  obs[36:52] = previous PMTG action (16)
+  obs[52:60] = CPG phase sin/cos x 4 thighs (8)
 
 Usage:
   # 50-step history (default, ~2.2s at 23 Hz)
@@ -45,10 +45,10 @@ from torch.optim.lr_scheduler import CosineAnnealingLR
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # ── Config ───────────────────────────────────────────────────────────────────────────────────
-DEFAULT_HIST_LEN  = 50   # steps of history (50 steps * 23 Hz ≈ 2.2s; or 30 steps ≈ 1.3s)
-OBS_DIM           = 50   # 50-dim proprioception per step (obs[6:56] from Isaac Lab env)
+DEFAULT_HIST_LEN  = 50   # steps of history (50 steps * 20 Hz ≈ 2.5s; or 30 steps ≈ 1.5s)
+OBS_DIM           = 54   # 54-dim proprioception per step (obs[6:60] from Isaac Lab env)
                           # = ang_vel(3) + gravity(3) + joint_pos(12) + joint_vel(12)
-                          #   + prev_action(12) + cpg_phase(8)
+                          #   + prev_action(16) + cpg_phase(8)
 OUTPUT_DIM        = 3    # vx, vy, vz
 
 DEFAULT_EPOCHS    = 200
@@ -91,7 +91,7 @@ class VelocityEstimatorMLP(nn.Module):
     """
     SYNLOCO-VE velocity estimator: 3-layer MLP with ELU (Section 4.2).
     Hidden dims: 512 -> 256 -> 128.
-    Input: hist_len * obs_dim  (default: 50 * 50 = 2500)
+    Input: hist_len * obs_dim  (default: 50 * 54 = 2700)
     """
     def __init__(self, input_dim: int,
                  hidden_dims: list = None,
@@ -218,6 +218,18 @@ def train(args):
     ts_path  = os.path.join(OUT_DIR, "ve_best_scripted.pt")
     scripted.save(ts_path)
     print(f"TorchScript model saved to {ts_path}")
+
+    # Also export an ONNX version for ORT inference on hardware
+    onnx_path = os.path.join(OUT_DIR, "ve_best_scripted.onnx")
+    dummy_input = torch.randn(1, input_dim)
+    torch.onnx.export(
+        model, 
+        dummy_input, 
+        onnx_path,
+        input_names=['input'],
+        output_names=['output']
+    )
+    print(f"ONNX model saved to {onnx_path}")
 
 
 # ── Evaluation ────────────────────────────────────────────────────────────────

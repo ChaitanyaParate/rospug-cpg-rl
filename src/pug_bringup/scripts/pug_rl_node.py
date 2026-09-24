@@ -102,19 +102,24 @@ import numpy as np
 
 # ── PMTG decode helpers (mirror rospug_env.py sigmoid/tanh decode) ───────────
 _sigmoid = lambda x: 1.0 / (1.0 + math.exp(-float(np.clip(x, -20, 20))))
-_tanh    = math.tanh
+_tanh = math.tanh
 
 # ── PMTG amplitude bounds (must match rospug_env_cfg.py) ─────────────────────
-PMTG_THIGH_AMP_MIN      = 0.06   # rad (reverted from -0.175 to prevent backward marching)
-PMTG_THIGH_AMP_MAX      = 0.35   # rad (20.05 deg) — hardware safe upper limit
-PMTG_HIP_AMP_MAX        = 0.20   # rad  (signed: tanh output range)
-PMTG_CALF_AMP_MIN       = 0.40   # rad  (all legs)
+PMTG_THIGH_AMP_MIN = 0.06  # rad (reverted from -0.175 to prevent backward marching)
+PMTG_THIGH_AMP_MAX = 0.35  # rad (20.05 deg) — hardware safe upper limit
+PMTG_THIGH_OFFSET_MAX = 0.35  # rad (20.05 deg) — dynamic forward/backward center shift
+PMTG_HIP_AMP_MAX = 0.20  # rad  (signed: tanh output range)
+PMTG_CALF_AMP_MIN = 0.40  # rad  (all legs)
 # v68 fix: calf_rf was saturating at 97.7% of steps (logit pinned at +1.0 clip).
 # Reducing ceiling from 0.80 → 0.65 rad keeps the calf in a controllable mid-range
 # and prevents aggressive stance-phase calf extension that was driving high gyro during recovery.
 # Sim trains up to 0.80; hardware conservatively caps at 0.65 until the policy is more converged.
-PMTG_CALF_AMP_MAX_FRONT = 0.65   # rad  (lf/rf) — was 0.80, reduced to suppress saturation (v68)
-PMTG_CALF_AMP_MAX_REAR  = 0.65   # rad  (lb/rb) — was 0.80, reduced to suppress saturation (v68)
+PMTG_CALF_AMP_MAX_FRONT = (
+    0.65  # rad  (lf/rf) — was 0.80, reduced to suppress saturation (v68)
+)
+PMTG_CALF_AMP_MAX_REAR = (
+    0.65  # rad  (lb/rb) — was 0.80, reduced to suppress saturation (v68)
+)
 
 
 def _decode_pmtg_action(action: np.ndarray):
@@ -123,25 +128,41 @@ def _decode_pmtg_action(action: np.ndarray):
     action[0:4]  = thigh_amp logits  → sigmoid → [THIGH_MIN, THIGH_MAX]
     action[4:8]  = hip_signed logits → tanh    → [-HIP_MAX,  +HIP_MAX]
     action[8:12] = calf_amp logits   → sigmoid → [CALF_MIN,  CALF_MAX_FRONT/REAR]
+    action[12:16]= thigh_offset logits → tanh → [-OFFSET_MAX, +OFFSET_MAX]
 
     Returns:
-        thigh_amp  (4,) ndarray in [PMTG_THIGH_AMP_MIN, PMTG_THIGH_AMP_MAX]
-        hip_signed (4,) ndarray in [-PMTG_HIP_AMP_MAX,  +PMTG_HIP_AMP_MAX]
-        calf_amp   (4,) ndarray in [PMTG_CALF_AMP_MIN,  MAX_FRONT or MAX_REAR]
+        thigh_amp    (4,) ndarray in [PMTG_THIGH_AMP_MIN, PMTG_THIGH_AMP_MAX]
+        hip_signed   (4,) ndarray in [-PMTG_HIP_AMP_MAX,  +PMTG_HIP_AMP_MAX]
+        calf_amp     (4,) ndarray in [PMTG_CALF_AMP_MIN,  MAX_FRONT or MAX_REAR]
+        thigh_offset (4,) ndarray in [-PMTG_THIGH_OFFSET_MAX, +PMTG_THIGH_OFFSET_MAX]
     LEG ORDER: [lf=0, lb=1, rf=2, rb=3]
     """
-    thigh_amp = np.array([
-        PMTG_THIGH_AMP_MIN + (PMTG_THIGH_AMP_MAX - PMTG_THIGH_AMP_MIN) * _sigmoid(action[k])
-        for k in range(4)
-    ])
+    thigh_amp = np.array(
+        [
+            PMTG_THIGH_AMP_MIN
+            + (PMTG_THIGH_AMP_MAX - PMTG_THIGH_AMP_MIN) * _sigmoid(action[k])
+            for k in range(4)
+        ]
+    )
     hip_signed = np.array([PMTG_HIP_AMP_MAX * _tanh(action[k]) for k in range(4, 8)])
-    calf_max = [PMTG_CALF_AMP_MAX_FRONT, PMTG_CALF_AMP_MAX_REAR,
-                PMTG_CALF_AMP_MAX_FRONT, PMTG_CALF_AMP_MAX_REAR]  # [lf, lb, rf, rb]
-    calf_amp = np.array([
-        PMTG_CALF_AMP_MIN + (calf_max[j] - PMTG_CALF_AMP_MIN) * _sigmoid(action[8 + j])
-        for j in range(4)
-    ])
-    return thigh_amp, hip_signed, calf_amp
+    calf_max = [
+        PMTG_CALF_AMP_MAX_FRONT,
+        PMTG_CALF_AMP_MAX_REAR,
+        PMTG_CALF_AMP_MAX_FRONT,
+        PMTG_CALF_AMP_MAX_REAR,
+    ]  # [lf, lb, rf, rb]
+    calf_amp = np.array(
+        [
+            PMTG_CALF_AMP_MIN
+            + (calf_max[j] - PMTG_CALF_AMP_MIN) * _sigmoid(action[8 + j])
+            for j in range(4)
+        ]
+    )
+    thigh_offset = np.array(
+        [PMTG_THIGH_OFFSET_MAX * _tanh(action[k]) for k in range(12, 16)]
+    )
+    return thigh_amp, hip_signed, calf_amp, thigh_offset
+
 
 # ── ROS imports (must come before SB3 to avoid OpenCV conflicts) ──────────────
 import rospy
@@ -228,6 +249,7 @@ import onnxruntime as ort
 # (Benchmarked: inline import torch spikes to 19ms; module-level is <0.001ms.)
 try:
     import torch
+
     _TORCH_AVAILABLE = True
 except ImportError:
     torch = None  # type: ignore
@@ -245,14 +267,16 @@ SUBSTEPS = int(DT_CTRL / DT_PHYS)  # 33 physics steps per policy step
 # HIP_DELTA_SCALE from 0.28→0.20 prevents saturation; the policy can still
 # express full yaw correction at lower gain.
 THIGH_DELTA_SCALE = 0.12  # v52 fix: reduced from 0.15 (sat_frac was 0.71)
-HIP_DELTA_SCALE   = 0.20  # v52 fix: reduced from 0.28 (lb/rb mean action=-0.94/-0.92)
-K_ROLL  = 0.4   # v57 fix: halved from 0.8. Mean roll bias = -2.0° → K_ROLL×roll = -0.028 rad
-                # feedforward on all hips. With 50%+ gyro spike rate corrupting the roll
-                # estimate, this uniform bias contributes to per-leg asymmetry. At 0.4,
-                # the feedforward is -0.014 rad — still provides tilt correction but halves
-                # the asymmetry risk from a noisy/biased roll estimate.
+HIP_DELTA_SCALE = 0.20  # v52 fix: reduced from 0.28 (lb/rb mean action=-0.94/-0.92)
+K_ROLL = (
+    0.4  # v57 fix: halved from 0.8. Mean roll bias = -2.0° → K_ROLL×roll = -0.028 rad
+)
+# feedforward on all hips. With 50%+ gyro spike rate corrupting the roll
+# estimate, this uniform bias contributes to per-leg asymmetry. At 0.4,
+# the feedforward is -0.014 rad — still provides tilt correction but halves
+# the asymmetry risk from a noisy/biased roll estimate.
 K_PITCH = 0.25  # IMU pitch compensation on thighs (open-loop stabilization)
-               # Positive pitch (nose-down) → front thighs push back, rear forward
+# Positive pitch (nose-down) → front thighs push back, rear forward
 
 # ── Hardware Tuning Offsets (Radians) ─────────────────────────────────────────
 # Positive = swing leg FORWARD, Negative = swing leg BACKWARD
@@ -284,7 +308,7 @@ HW_CALF_SCALE_LF = 0.65  # v58 fix: LF-specific (was effectively 0.78). 0.65/0.7
 # (overrides the values imported from visualize_gaits.py above)
 # BASE values (visualize_gaits.py): THIGH_AMP=0.125, CALF_AMP=0.90
 THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.28 * 0.95 = 0.266 rad (~15.2°)
-CALF_AMP = CALF_AMP * HW_CALF_SCALE      # 0.80 * 0.78 = 0.624 rad (~35.7°)
+CALF_AMP = CALF_AMP * HW_CALF_SCALE  # 0.80 * 0.78 = 0.624 rad (~35.7°)
 BACK_CALF_AMP = BACK_CALF_AMP * HW_CALF_SCALE  # 0.90 * 0.78 = 0.702 rad (~40.2°)
 
 # Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
@@ -388,8 +412,8 @@ IMU_ACCEL_BIAS = np.array(
 
 # SYNLOCO-VE constants (must match train_ve.py / collect_ve_data.py)
 VE_HIST_LEN = 50  # 50-step history window
-VE_OBS_DIM = 50  # proprioceptive dims per step (obs[6:56] = 50-dim)
-VE_INPUT_DIM = VE_HIST_LEN * VE_OBS_DIM  # 2500
+VE_OBS_DIM = 54  # proprioceptive dims per step (obs[6:60] = 54-dim)
+VE_INPUT_DIM = VE_HIST_LEN * VE_OBS_DIM  # 2700
 
 LIDAR_FILL_VALUE = 12.0  # metres — "no obstacle" fill for all 12 sectors
 
@@ -466,14 +490,18 @@ class PugRLNode:
         # ── Parameters ────────────────────────────────────────────────────────
         self.model_path = rospy.get_param("~model_path")
         self.vecnorm_path = rospy.get_param("~vecnorm_path", "")
-        self.ve_model_path = rospy.get_param("~ve_model_path", "/home/hiwonder/pug/src/pug_bringup/scripts/exported/ve_best_scripted.onnx")
+        self.ve_model_path = rospy.get_param(
+            "~ve_model_path",
+            "/home/hiwonder/pug/src/pug_bringup/scripts/exported/ve_best_scripted.onnx",
+        )
         self.target_vx = float(rospy.get_param("~cmd_vx", 0.2))
         self.target_vy = float(rospy.get_param("~cmd_vy", 0.0))
         self.target_yaw = float(rospy.get_param("~cmd_yaw", 0.0))
         self.cmd_vx = 0.0
         self.cmd_vy = 0.0
         self.cmd_yaw = 0.0
-        ctrl_hz = int(rospy.get_param("~ctrl_hz", CTRL_HZ))
+        self._ctrl_hz = int(rospy.get_param("~ctrl_hz", CTRL_HZ))
+        ctrl_hz = self._ctrl_hz  # local alias for readability below
         self.recurrent = rospy.get_param("~recurrent", False)
         self.sim = rospy.get_param("~sim", False)
         self.open_loop = rospy.get_param("~open_loop", False)
@@ -522,7 +550,13 @@ class PugRLNode:
             rospy.get_param("~resume_roll_thresh", 8.0)
         )  # deg
         self._resume_hold_secs = float(
-            rospy.get_param("~resume_hold_secs", 0.3)
+            rospy.get_param("~resume_hold_secs", 0.6)
+            # Increased 0.3s → 0.6s based on v72 analysis:
+            # Post-recovery gyro was still 2.8–7.9 rad/s at 0.3s hold, meaning the
+            # chassis had not finished oscillating before the policy resumed. Each
+            # successive recovery exited into a noisier state, shortening the next
+            # inter-recovery interval. 0.6s gives the servos at least one more full
+            # settle cycle, especially important at lower battery voltage.
         )  # seconds stable before resume
 
         # Recovery gate runtime state
@@ -603,7 +637,7 @@ class PugRLNode:
         )
         self._lin_vel = np.zeros(3)  # velocity estimate (VE or IMU fallback)
         self._accel_body = np.zeros(3)  # raw IMU linear_acceleration (for fallback)
-        self._prev_action = np.zeros(12)
+        self._prev_action = np.zeros(16)
         self._last_cmd_ctrl = np.zeros(12)  # stores last computed joint angles
         self._imu_recv = False
         self._js_recv = False
@@ -636,10 +670,12 @@ class PugRLNode:
         # and starting the ramp from an unstable physical state.
         # Defaults: 5° roll, 4° pitch — permissive enough to allow natural
         # gyro noise but tight enough to catch a tipping robot.
-        self._prepos_imu_roll_thresh  = math.radians(
-            float(rospy.get_param("~prepos_imu_roll_deg",  5.0)))
+        self._prepos_imu_roll_thresh = math.radians(
+            float(rospy.get_param("~prepos_imu_roll_deg", 5.0))
+        )
         self._prepos_imu_pitch_thresh = math.radians(
-            float(rospy.get_param("~prepos_imu_pitch_deg", 4.0)))
+            float(rospy.get_param("~prepos_imu_pitch_deg", 4.0))
+        )
 
         # ── Load ONNX Policy (Isaac Lab rsl_rl export) ──────────────────────────────
         # play.py exports policy.onnx to logs/.../exported/policy.onnx automatically.
@@ -659,7 +695,9 @@ class PugRLNode:
 
             # Warm-up: pre-compile ONNX JIT kernels so Step 1 latency is normal
             rospy.loginfo("[pug_rl] Running ONNX warm-up pass ...")
-            _obs_dim = self._sess.get_inputs()[0].shape[1]  # read from model, not hardcoded
+            _obs_dim = self._sess.get_inputs()[0].shape[
+                1
+            ]  # read from model, not hardcoded
             _dummy = np.zeros((1, _obs_dim), dtype=np.float32)
             for _ in range(3):
                 self._sess.run([self._output_name], {self._input_name: _dummy})
@@ -679,16 +717,16 @@ class PugRLNode:
         # The VE is exported from ve_best_scripted.pt → ve_best_scripted.onnx.
         # Using ORT instead of TorchScript gives ~3-4x speedup (0.03ms vs 0.10ms)
         # and eliminates the inline 'import torch' GC spike (Fix 1 + Fix 3).
-        self._ve_model = None       # ORT InferenceSession
-        self._ve_in_name  = None    # ORT input tensor name
-        self._ve_out_name = None    # ORT output tensor name
+        self._ve_model = None  # ORT InferenceSession
+        self._ve_in_name = None  # ORT input tensor name
+        self._ve_out_name = None  # ORT output tensor name
         if self.ve_model_path and os.path.exists(self.ve_model_path):
             rospy.loginfo(f"[pug_rl] Loading VE model (ORT) from: {self.ve_model_path}")
             try:
                 _ve_sess = ort.InferenceSession(
                     self.ve_model_path, providers=["CPUExecutionProvider"]
                 )
-                self._ve_in_name  = _ve_sess.get_inputs()[0].name
+                self._ve_in_name = _ve_sess.get_inputs()[0].name
                 self._ve_out_name = _ve_sess.get_outputs()[0].name
                 # Warmup — pre-JIT the ORT kernel so first real step is fast
                 rospy.loginfo("[pug_rl] Running VE warm-up pass (ORT) ...")
@@ -703,7 +741,9 @@ class PugRLNode:
                 self._ve_model = None
         else:
             if self.ve_model_path:
-                rospy.logwarn(f"[pug_rl] VE model path {self.ve_model_path} not found. Falling back to IMU.")
+                rospy.logwarn(
+                    f"[pug_rl] VE model path {self.ve_model_path} not found. Falling back to IMU."
+                )
 
         # ── CPG controllers (mirrors pug_env.py reset) ─────────────────────────
         self._cpg_trot = CPGController(gait_id=1)
@@ -854,11 +894,15 @@ class PugRLNode:
             if battery_mv < 0:
                 rospy.logwarn("[pug_rl] Could not read battery voltage from Board SDK")
             else:
-                rospy.loginfo(f"[pug_rl] Battery voltage at start: {battery_mv/1000:.2f} V")
+                rospy.loginfo(
+                    f"[pug_rl] Battery voltage at start: {battery_mv/1000:.2f} V"
+                )
         elif self.sim:
             # In sim, fall back to ROS topic if available
             try:
-                bat_msg = rospy.wait_for_message("/ros_robot_controller/battery", UInt16, timeout=1.0)
+                bat_msg = rospy.wait_for_message(
+                    "/ros_robot_controller/battery", UInt16, timeout=1.0
+                )
                 battery_mv = float(bat_msg.data)
             except rospy.ROSException:
                 battery_mv = -1.0
@@ -956,7 +1000,11 @@ class PugRLNode:
         rospy.loginfo("[pug_rl] Sensors ready — starting control loop")
 
         # ── Startup sequence ──────────────────────────────────────────────────
-        rate = rospy.Rate(CTRL_HZ)
+        # Bug fix: was rospy.Rate(CTRL_HZ) — always used the module constant (30 Hz)
+        # regardless of the ~ctrl_hz ROS parameter. This caused ctrl_hz=16 in the
+        # launch file to have no effect on the actual loop rate (v72 evidence: effective
+        # Hz = 20.9 despite ctrl_hz=16 in metadata header). Now uses self._ctrl_hz.
+        rate = rospy.Rate(self._ctrl_hz)
 
         if self.sim:
             # Gazebo: run CPG warm-up so the physics engine settles
@@ -968,9 +1016,9 @@ class PugRLNode:
                     self._cpg_trot.step(DT_PHYS)
                 ctrl = self._cpg_to_joints(
                     theta_walk,
-                    np.full(4, THIGH_AMP),   # default thigh amplitude
-                    np.zeros(4),              # zero hip signed offset
-                    np.full(4, CALF_AMP),     # default calf amplitude
+                    np.full(4, THIGH_AMP),  # default thigh amplitude
+                    np.zeros(4),  # zero hip signed offset
+                    np.full(4, CALF_AMP),  # default calf amplitude
                     3,
                 )
                 self._publish_joints(ctrl)
@@ -1182,11 +1230,13 @@ class PugRLNode:
 
         av = msg.angular_velocity
         # Subtract measured gyro bias and apply 3-sample per-axis median filter.
-        raw_gyro = np.array([
-            av.x - IMU_GYRO_BIAS[0],
-            av.y - IMU_GYRO_BIAS[1],
-            av.z - IMU_GYRO_BIAS[2],
-        ])
+        raw_gyro = np.array(
+            [
+                av.x - IMU_GYRO_BIAS[0],
+                av.y - IMU_GYRO_BIAS[1],
+                av.z - IMU_GYRO_BIAS[2],
+            ]
+        )
         self._ingest_gyro(raw_gyro)
 
         self._imu_stamp = msg.header.stamp.to_sec()
@@ -1247,6 +1297,7 @@ class PugRLNode:
         thigh_amp: np.ndarray,
         hip_signed: np.ndarray,
         calf_amp: np.ndarray,
+        thigh_offset: np.ndarray,
         gait_id: int,
     ) -> np.ndarray:
         """
@@ -1276,7 +1327,9 @@ class PugRLNode:
             cs = CALF_SIGN[leg]
 
             # PMTG: policy directly outputs absolute amplitudes (no residual delta)
-            curr_hip_amp = float(hip_signed[i])  # already in [-HIP_AMP_MAX, +HIP_AMP_MAX]
+            curr_hip_amp = float(
+                hip_signed[i]
+            )  # already in [-HIP_AMP_MAX, +HIP_AMP_MAX]
             curr_thigh_amp = float(thigh_amp[i])  # in [THIGH_AMP_MIN, THIGH_AMP_MAX]
 
             # Base offsets computed dynamically from forward velocity (Robilliard 2007)
@@ -1309,13 +1362,16 @@ class PugRLNode:
             else:
                 hip_base -= K_ROLL * roll
 
-            ctrl[j_hip] = hs * (curr_hip_amp * theta[cpg_hip]) + hip_base  # hip_signed drives lateral swing
-            thigh_offset = FRONT_THIGH_OFFSET if leg in ("lf", "rf") else 0.0
+            ctrl[j_hip] = (
+                hs * (curr_hip_amp * theta[cpg_hip]) + hip_base
+            )  # hip_signed drives lateral swing
 
             # Note: Hardcoded pitch correction removed to match Isaac Lab CPG.
             # The RL policy handles pitch natively via delta_thigh.
-            ctrl[j_thigh] = ts * (curr_thigh_amp * theta[cpg_thigh] + thigh_offset)  # thigh_amp drives stride height
-            
+            ctrl[j_thigh] = ts * (
+                curr_thigh_amp * theta[cpg_thigh] + thigh_offset[i]
+            )  # thigh_amp drives stride height
+
             # Calf: knee flexion with stance hold (sync with visualize_gaits.py)
             swing_magnitude = max(0.0, c_amp * abs(theta[cpg_calf]) - calf_offset)
             if swing_magnitude > 0.0 and theta[cpg_calf] > 0.0:
@@ -1327,7 +1383,10 @@ class PugRLNode:
                 # The old hardcoded rear-leg CALF_AMP cap is removed — the
                 # per-leg cubic polynomial handles the physical nonlinearity.
                 stance_amp = c_amp
-                stance_cmd = min(calf_offset, stance_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5)))
+                stance_cmd = min(
+                    calf_offset,
+                    stance_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5)),
+                )
                 ctrl[j_calf] = cs * (-stance_cmd)
 
             # Soft-clip rear calf output to stay safely within the 1.5 rad hardware limit.
@@ -1355,11 +1414,13 @@ class PugRLNode:
         # ── VE Inference Path (ONNX Runtime) ─────────────────────────────────
         if self._ve_model is not None and len(self._ve_hist) == VE_HIST_LEN:
             try:
-                window = np.stack(list(self._ve_hist), axis=0)  # (50, 50)
-                x_flat = window.reshape(1, VE_INPUT_DIM)         # (1, 2500) float32
+                window = np.stack(list(self._ve_hist), axis=0)  # (50, 54)
+                x_flat = window.reshape(1, VE_INPUT_DIM)  # (1, 2700) float32
                 pred = self._ve_model.run(
                     [self._ve_out_name], {self._ve_in_name: x_flat}
-                )[0][0]  # shape (3,)
+                )[0][
+                    0
+                ]  # shape (3,)
                 self._lin_vel[0] = pred[0]
                 self._lin_vel[1] = pred[1]
                 self._lin_vel[2] = pred[2]
@@ -1410,7 +1471,7 @@ class PugRLNode:
 
     def _build_obs(self, cpg_thigh_phases: np.ndarray) -> np.ndarray:
         """
-        Build the 56-dim observation vector matching Isaac Lab rospug_env.py.
+        Build the 60-dim observation vector matching Isaac Lab rospug_env.py.
 
         Layout (must exactly match _get_observations() in rospug_env.py):
           [0:3]   velocity command  (vx, vy, yaw_rate)
@@ -1419,11 +1480,11 @@ class PugRLNode:
           [9:12]  projected gravity in body frame (from quaternion)
           [12:24] joint positions   (relative to default_joint_pos, Isaac Lab order)
           [24:36] joint velocities  (Isaac Lab order)
-          [36:48] previous action   (12-dim)
-          [48:56] CPG phase sin/cos × 4 thighs
+          [36:52] previous action   (16-dim)
+          [52:60] CPG phase sin/cos × 4 thighs
         """
-        # 56-dim observation vector (hardware available only)
-        obs = np.zeros(56, dtype=np.float32)
+        # 60-dim observation vector (hardware available only)
+        obs = np.zeros(60, dtype=np.float32)
 
         # [0:3] velocity command
         obs[0] = self.cmd_vx
@@ -1459,12 +1520,12 @@ class PugRLNode:
         # [24:36] joint velocities
         obs[24:36] = self._joint_vel
 
-        # [36:48] previous action (12-dim)
-        obs[36:48] = self._prev_action
+        # [36:52] previous action (16-dim)
+        obs[36:52] = self._prev_action
 
-        # [48:56] CPG phase sin/cos × 4 thighs (sin4, cos4 interleaved as sin block + cos block)
+        # [52:60] CPG phase sin/cos × 4 thighs (sin4, cos4 interleaved as sin block + cos block)
         # cpg_thigh_phases: [sin_LF, sin_LB, sin_RF, sin_RB, cos_LF, cos_LB, cos_RF, cos_RB]
-        obs[48:56] = cpg_thigh_phases
+        obs[52:60] = cpg_thigh_phases
 
         return obs
 
@@ -1489,28 +1550,40 @@ class PugRLNode:
         CN = {leg: calf_pwm_to_rad(500.0, leg=leg) for leg in ("FL", "FR", "BL", "BR")}
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
-        pwm[0] = rad_to_calf_pwm(CN["FR"] - ctrl[10], leg="FR")  # FR (Right): ctrl+ -> angle_down -> PWM_down -> foot_UP ✅
+        pwm[0] = rad_to_calf_pwm(
+            CN["FR"] - ctrl[10], leg="FR"
+        )  # FR (Right): ctrl+ -> angle_down -> PWM_down -> foot_UP ✅
         # v64 hardware fix: FR_calf (servo 3) lags behind cmd by mean +12 PWM (right-side
         # mechanical offset). Add +12 directly at PWM level to compensate. Clamp applied below.
         pwm[0] += 12.0
         pwm[4] = +(ctrl[6]) * RAD_TO_PWM + 300  # FR_thigh: +(ctrl) -> PWM↑
-        pwm[8] = +(ctrl[2]) * RAD_TO_PWM + 500  # FR_hip: +(ctrl) -> PWM↑ (was inverted!)
+        pwm[8] = (
+            +(ctrl[2]) * RAD_TO_PWM + 500
+        )  # FR_hip: +(ctrl) -> PWM↑ (was inverted!)
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
-        pwm[1] = rad_to_calf_pwm(CN["FL"] + ctrl[8], leg="FL")  # FL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
+        pwm[1] = rad_to_calf_pwm(
+            CN["FL"] + ctrl[8], leg="FL"
+        )  # FL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
         pwm[5] = +(ctrl[4]) * RAD_TO_PWM + 700  # FL_thigh: +(ctrl) -> PWM↓ -> forward
         pwm[9] = -(ctrl[0]) * RAD_TO_PWM + 500  # FL_hip: -(ctrl) -> PWM↑
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
-        pwm[2] = rad_to_calf_pwm(CN["BR"] - ctrl[11], leg="BR")  # BR (Right): ctrl+ -> angle_down -> PWM_up -> foot_UP ✅
+        pwm[2] = rad_to_calf_pwm(
+            CN["BR"] - ctrl[11], leg="BR"
+        )  # BR (Right): ctrl+ -> angle_down -> PWM_up -> foot_UP ✅
         # v64 hardware fix: BR_calf (servo 9) lags behind cmd by mean +12 PWM (right-side
         # mechanical offset). Add +12 directly at PWM level to compensate. Clamp applied below.
         pwm[2] += 12.0
         pwm[6] = +(ctrl[7]) * RAD_TO_PWM + 300  # BR_thigh: +(ctrl) -> PWM↑
-        pwm[10] = -(ctrl[3]) * RAD_TO_PWM + 500  # BR_hip: -(ctrl) -> PWM↓ (was inverted!)
+        pwm[10] = (
+            -(ctrl[3]) * RAD_TO_PWM + 500
+        )  # BR_hip: -(ctrl) -> PWM↓ (was inverted!)
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
-        pwm[3] = rad_to_calf_pwm(CN["BL"] + ctrl[9], leg="BL")  # BL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
+        pwm[3] = rad_to_calf_pwm(
+            CN["BL"] + ctrl[9], leg="BL"
+        )  # BL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
         pwm[7] = +(ctrl[5]) * RAD_TO_PWM + 700  # BL_thigh: +(ctrl) -> PWM↓ -> forward
         pwm[11] = +(ctrl[1]) * RAD_TO_PWM + 500  # BL_hip: +(ctrl) -> PWM↓
 
@@ -1631,7 +1704,9 @@ class PugRLNode:
             #   v58 data: lf_calf span=120, mean Δ=42.0 (worst servo). Heavier EMA
             #   reduces per-step PWM jumps so the servo can keep up. At alpha=0.30
             #   the step response at 30Hz has τ≈2.2 steps (73ms) vs 1.5 steps at 0.38.
-            alpha_arr[3] = 0.40  # lb_joint (S12) — v58 data: mean Δ=29.3, worsening +19 late
+            alpha_arr[3] = (
+                0.40  # lb_joint (S12) — v58 data: mean Δ=29.3, worsening +19 late
+            )
 
             # ── Predictive PWM lead for LF calf (S9, idx 2) ──────────────────
             # lf_calf persistently lags commanded PWM by ~35-45 counts (v57-v58 data).
@@ -1768,11 +1843,11 @@ class PugRLNode:
             self._recovery_stable_since = None
             self._recovery_started_at = now
             self._recovery_active = True
-            
+
             # Reset startup phases to ensure smooth CPG ramp-up when recovery ends
             self._prepos_step = 0
             self._startup_ramp_step = 0
-            
+
             if imu_stale:
                 rospy.logwarn(
                     f"[pug_rl] ⚠️  RECOVERY GATE activated (IMU STALE {imu_age:.2f}s)  "
@@ -1810,7 +1885,9 @@ class PugRLNode:
                 try:
                     self.board.bus_servo_set_position(self._dt * 1.1, cmd_list)
                     # Update EMA seed so RL resumes smoothly from the physical recovery pose
-                    self._pwm_cmd_prev = np.array([cmd[1] for cmd in cmd_list], dtype=np.float64)
+                    self._pwm_cmd_prev = np.array(
+                        [cmd[1] for cmd in cmd_list], dtype=np.float64
+                    )
                 except Exception as e:
                     pass
 
@@ -1854,7 +1931,9 @@ class PugRLNode:
     # ── Main control loop ─────────────────────────────────────────────────────
 
     def run(self):
-        rate = rospy.Rate(CTRL_HZ)
+        # Bug fix: was rospy.Rate(CTRL_HZ) — same root cause as startup sequence above.
+        # Using self._ctrl_hz ensures the main control loop honours the ROS parameter.
+        rate = rospy.Rate(self._ctrl_hz)
         step = 0
         t_run = time.time()
         t_last_step = time.time()  # for step-gap stall detection
@@ -1926,8 +2005,10 @@ class PugRLNode:
                 self.target_yaw, self.cmd_yaw - max_delta, self.cmd_yaw + max_delta
             )
 
-            # PMTG decode: 12-dim action → physical amplitudes
-            thigh_amp_prev, hip_signed_prev, calf_amp_prev = _decode_pmtg_action(self._prev_action)
+            # PMTG decode: 16-dim action → physical amplitudes
+            thigh_amp_prev, hip_signed_prev, calf_amp_prev, thigh_offset_prev = _decode_pmtg_action(
+                self._prev_action
+            )
 
             # Advance CPG (SUBSTEPS × DT_PHYS = DT_CTRL seconds of physics)
             omega_blend = self._cpg_trot_native_omega
@@ -1937,7 +2018,7 @@ class PugRLNode:
                 theta_trot = self._cpg_trot.step(DT_PHYS)
 
             ctrl_trot = self._cpg_to_joints(
-                theta_trot, thigh_amp_prev, hip_signed_prev, calf_amp_prev, 1
+                theta_trot, thigh_amp_prev, hip_signed_prev, calf_amp_prev, thigh_offset_prev, 1
             )
             ctrl = ctrl_trot
 
@@ -1964,8 +2045,8 @@ class PugRLNode:
 
             obs = self._build_obs(cpg_phases)
 
-            # Append proprioceptive slice (obs[6:56]) to VE history
-            self._ve_hist.append(obs[6:56].copy())
+            # Append proprioceptive slice (obs[6:60]) to VE history
+            self._ve_hist.append(obs[6:60].copy())
 
             # Apply obs normalisation (clip((obs - mean) / sqrt(var + eps), -clip_obs, +clip_obs))
             if self._obs_mean is not None:
@@ -2001,10 +2082,17 @@ class PugRLNode:
             # Hip/thigh saturation caps and rate-limiters are now REMOVED:
             # the sigmoid/tanh bounds in _decode_pmtg_action() provide natural
             # soft clamping. The policy cannot produce an out-of-range amplitude.
-            thigh_amp_new, hip_signed_new, calf_amp_new = _decode_pmtg_action(action)
+            thigh_amp_new, hip_signed_new, calf_amp_new, thigh_offset_new = (
+                _decode_pmtg_action(action)
+            )
 
             ctrl_trot_p = self._cpg_to_joints(
-                theta_trot, thigh_amp_new, hip_signed_new, calf_amp_new, 1
+                theta_trot,
+                thigh_amp_new,
+                hip_signed_new,
+                calf_amp_new,
+                thigh_offset_new,
+                1,
             )
             ctrl_policy = ctrl_trot_p
 
@@ -2038,12 +2126,13 @@ class PugRLNode:
                 # else: robot is tilting mid-ramp — freeze ramp scale, don't advance
             # (else: full amplitude — no modification to ctrl_policy)
 
-
             # REMOVED double-dipping of default_joint_pos.
             # cpg.py already applies FRONT_THIGH_OFFSET (0.15 rad). Adding default_joint_pos (-0.15)
             # resulted in a 30-degree offset, pinning the physical front legs against the chassis.
             self._publish_joints(ctrl_policy)
-            self._prev_action = raw_action.copy()  # Use raw_action to match Isaac Lab exactly
+            self._prev_action = (
+                raw_action.copy()
+            )  # Use raw_action to match Isaac Lab exactly
             self._last_cmd_ctrl = ctrl_policy.copy()
 
             step += 1
@@ -2053,7 +2142,9 @@ class PugRLNode:
             # because EMA blends the logit toward prev_action and hides genuine saturation.
             # Threshold 0.95: sigmoid(0.95)=0.72 / tanh(0.95)=0.74 — meaningfully near-limit.
             # v68: checking EMA action at 0.99 reported 36% sat; raw_action at 0.95 is honest.
-            action_sat_frac = float(np.sum(np.abs(raw_action) >= 0.95)) / len(raw_action)
+            action_sat_frac = float(np.sum(np.abs(raw_action) >= 0.95)) / len(
+                raw_action
+            )
 
             # Compute raw PWM values sent to servos this step (for Actuator-Net analysis)
             # These are the actual values written to bus_servo_set_position.
@@ -2277,7 +2368,9 @@ class PugRLNode:
                     time.sleep(0.05)
             elif self.sim:
                 try:
-                    bat_msg = rospy.wait_for_message("/ros_robot_controller/battery", UInt16, timeout=1.0)
+                    bat_msg = rospy.wait_for_message(
+                        "/ros_robot_controller/battery", UInt16, timeout=1.0
+                    )
                     battery_mv_end = float(bat_msg.data)
                 except (rospy.ROSException, rospy.exceptions.ROSInterruptException):
                     battery_mv_end = -1.0
@@ -2289,6 +2382,7 @@ class PugRLNode:
             self._log_file.write(json.dumps(end_meta) + "\n")
             self._log_file.flush()
             self._log_file.close()
+
 
 # ── Minimal dummy gym env for VecNormalize.load() ─────────────────────────────
 
@@ -2335,4 +2429,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v52: Fix circles (HIP_DELTA_SCALE 0.28→0.20, THIGH_DELTA_SCALE 0.15→0.12), increase thigh/calf amp, decrease duty factor.
+# EOF - v73 --
