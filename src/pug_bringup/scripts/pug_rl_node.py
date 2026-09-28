@@ -1365,9 +1365,12 @@ class PugRLNode:
             # Fix: The RL policy learned thigh_offsets in JOINT space, not CPG phase space.
             # (Proof: Policy outputs -0.133 for LF and +0.133 for RF to symmetrically push both forward,
             # which only works if offset is added outside the `ts` multiplication).
-            ctrl[j_thigh] = (ts * (curr_thigh_amp * theta[cpg_thigh])) + thigh_offset[
+            # Note: thigh_offset is negated here to match the hardware axis inversion on the thigh servos.
+            # The CPG oscillation component (ts * thigh_amp * theta) is NOT negated because the hardware
+            # correctly mirrors the Isaac Lab swing/stance direction. Only the static lean offset must flip.
+            ctrl[j_thigh] = (ts * (curr_thigh_amp * theta[cpg_thigh])) - thigh_offset[
                 i
-            ]  # thigh_offset[i] from policy
+            ]  # thigh_offset[i] negated to correct hardware axis vs Isaac Lab URDF
 
             # Calf: matches Isaac Lab rospug_env.py exactly
             # stance_amp is capped to PMTG_CALF_AMP_MAX_FRONT (0.65 rad) so rear legs don't push deeper than front legs.
@@ -1563,7 +1566,7 @@ class PugRLNode:
         # v64 hardware fix: FR_calf (servo 3) lags behind cmd by mean +12 PWM (right-side
         # mechanical offset). Add +12 directly at PWM level to compensate. Clamp applied below.
         pwm[0] += 12.0
-        pwm[4] = -(ctrl[6]) * RAD_TO_PWM + 300  # FR_thigh: -(ctrl) -> PWM↓ -> backward
+        pwm[4] = +(ctrl[6]) * RAD_TO_PWM + 300  # FR_thigh: +(ctrl) -> PWM↑ -> forward
         pwm[8] = (
             +(ctrl[2]) * RAD_TO_PWM + 500
         )  # FR_hip: +(ctrl) -> PWM↑ (was inverted!)
@@ -1572,7 +1575,7 @@ class PugRLNode:
         pwm[1] = rad_to_calf_pwm(
             CN["FL"] + ctrl[8], leg="FL"
         )  # FL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
-        pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700  # FL_thigh: -(ctrl) -> PWM↓ -> forward
+        pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700  # FL_thigh: -(ctrl) -> PWM↓ -> forward ✅ (v82 fix: left thigh axis inverted vs right)
         pwm[9] = -(ctrl[0]) * RAD_TO_PWM + 500  # FL_hip: -(ctrl) -> PWM↑
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
@@ -1582,7 +1585,7 @@ class PugRLNode:
         # v64 hardware fix: BR_calf (servo 9) lags behind cmd by mean +12 PWM (right-side
         # mechanical offset). Add +12 directly at PWM level to compensate. Clamp applied below.
         pwm[2] += 12.0
-        pwm[6] = -(ctrl[7]) * RAD_TO_PWM + 300  # BR_thigh: -(ctrl) -> PWM↓ -> backward
+        pwm[6] = +(ctrl[7]) * RAD_TO_PWM + 300  # BR_thigh: +(ctrl) -> PWM↑ -> forward
         pwm[10] = (
             -(ctrl[3]) * RAD_TO_PWM + 500
         )  # BR_hip: -(ctrl) -> PWM↓ (was inverted!)
@@ -1591,7 +1594,7 @@ class PugRLNode:
         pwm[3] = rad_to_calf_pwm(
             CN["BL"] + ctrl[9], leg="BL"
         )  # BL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
-        pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700  # BL_thigh: -(ctrl) -> PWM↓ -> forward
+        pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700  # BL_thigh: -(ctrl) -> PWM↓ -> forward ✅ (v82 fix: left thigh axis inverted vs right)
         pwm[11] = +(ctrl[1]) * RAD_TO_PWM + 500  # BL_hip: +(ctrl) -> PWM↓
 
         # ── Per-servo hard limits from physical calibration (ROSPug 12-Servo Calibrator) ──
@@ -2445,4 +2448,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v81 --
+# EOF - v82 --

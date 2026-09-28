@@ -1,7 +1,7 @@
 # DATA — ROSPug CPG-RL Paper Dataset Index
 
-> Organised: 2026-09-09 | Last updated: 2026-09-16
-> All data here is traceable to a specific source file and git commit.
+> Organised: 2026-09-09 | Last updated: 2026-09-27
+> All data here is traceable to a specific file and git commit.
 > **Symlinked files** (model checkpoints, TFEvents) point into ~/rospug/logs/ — do not move that directory.
 
 ---
@@ -22,6 +22,7 @@ DATA/
 │   ├── v52_model4000_run4/                   Run 43 — scale clamping test (circling unchanged)
 │   ├── v53_model4000_run5/                   Run 43 — runtime hip cap test (circling unchanged)
 │   └── v54_new_model_run1/                   Run 43 — bus chatter root-caused (gyro median fix)
+│   (v55–v81 logs in hardware_run_log/ — see §03 below for full index)
 ├── 04_open_loop_runs/                     § CPG-only hardware runs (no RL policy)
 │   ├── v44_stable_trot_walk/                 First stable trot (1158 steps) + walk (1044 steps)
 │   └── v45_duty_factor_aligned/              Duty factor fix verification (no flight phase)
@@ -176,6 +177,49 @@ and the final confirmation that Run 43's 8-dim policy was unrecoverable (v57–v
 
 > **Major Breakthrough:** The continuous extreme-boundary operation left zero headroom for disturbance rejection, causing phantom gyro noise to drive catastrophic tip-overs (e.g. 5 falls in v67). The GPO beta math was fixed and `rew_scale_joint_pos_err=-0.2` was added to force bandwidth compliance.
 
+### v68–v72 — 16-dim Architecture Debugging (post-GPO-fix)
+
+| Run | Key Finding |
+|---|---|
+| v68 | First run with GPO beta fix. Policy still saturated — training artifacts from earlier runs persisted. |
+| v69 | Obs normalisation mismatch detected: hardware using stale 52-dim stats vs policy's 56-dim obs. |
+| v70 | Fixed obs normaliser mismatch. Still erratic — `last_cmd_ctrl` buffer poisoning suspected. |
+| v71 | Confirmed observation poisoning: `_last_cmd_ctrl` was updated *after* adding `default_joint_pos`, feeding wrong action history to policy. |
+| v72 | Hardcoded `default_joint_pos` leans removed (16-dim arch handles leans natively via `thigh_offset`). |
+
+> **Key Bug Found (v71):** The observation buffer `obs[30:46]` was being populated with `ctrl + default_joint_pos` instead of pure `ctrl`. The policy "saw" fake structural offsets in its action history and panicked, generating extreme compensatory commands.
+
+### v73–v75 — `_joint_names` Indexing & Sign Fixes
+
+| Run | Key Finding |
+|---|---|
+| v73 | `_joint_names` ordering bug found: hips/thighs/calves were grouped incorrectly, corrupting internal state and telemetry mapping. |
+| v74 | `thigh_offset` sign bug: offset was being multiplied by `THIGH_SIGN` (which inverted it for left legs), corrected to additive only. |
+| v75 | Erratic left-side behaviour persisted — narrowed to hardware PWM mapping axis inversions. |
+
+### v76–v80 — Hardware Axis Inversion Discovery & Resolution
+
+| Run | Symptom | Root Cause | Fix Applied |
+|---|---|---|---|
+| v76 | "Legs going too backwards" | Residual `last_cmd_ctrl` observation poisoning still active | Fixed buffer update order |
+| v77 | Very bad movement | `_joint_names` indexing mismatch persisted in some code paths | Fully corrected joint name ordering |
+| v78 | Very bad leg position | `default_joint_pos` structural leans still causing "double-lean" | Zeroed `default_joint_pos` |
+| v79 | Back-right leg going backward | **Isaac Lab URDF flaw**: policy learned to output `-ctrl` for RB thigh to lean forward (URDF joint axis inverted in sim). Hardware servo needed matching inversion. | Inverted BR_thigh PWM mapping |
+| v80 | Aggressive spinning (~17 rad/s yaw) | Only 1 of 4 thigh servos was inverted — 3 legs swept forward, 1 swept backward, creating asymmetric torque. **All 4 thigh servos were inverted vs. Isaac Lab.** | Inverted all 4 thigh PWM mappings (`-(ctrl)`) |
+
+> **Key Discovery (v79–v80):** The Isaac Lab URDF has a joint axis flaw on all four thigh joints where the axis direction is opposite to the physical hardware. The RL policy learned to compensate for this in simulation. On hardware, all 4 thigh PWM mappings must invert the control sign to match the simulation's convention.
+
+### v81 — First Coordinated Trot (Walking Backward) ⭐
+
+| Metric | Value |
+|---|---|
+| File | hardware_run_log/v81/pug_rl_20230302_210244.jsonl |
+| Steps | 184 |
+| Outcome | **Partial Success** — all 4 legs coordinated for the first time. Robot walked consistently without spinning or collapsing. Direction was backward (vx commanded +0.2, robot moved backward). |
+| Root cause | Over-inversion: `-(ctrl)` negated both the CPG oscillation AND the `thigh_offset`. Oscillation direction reversal caused backward locomotion. |
+
+> **Milestone:** First fully coordinated trot on hardware. The fix for v82 is to revert `_action_to_pwm` back to `+(ctrl)` and instead negate only `thigh_offset` in `_cpg_to_joints`, applying the hardware axis correction selectively to the static lean without reversing the swing/stance oscillation.
+
 ---
 
 ## §05 — Open-Loop Calf Tracking Experiment (M1)
@@ -244,11 +288,13 @@ and the final confirmation that Run 43's 8-dim policy was unrecoverable (v57–v
 - Fine-tuned from model_2600.pt: clip=0.1, lr=5e-5, entropy=0.006
 - Deployed: v60 (best), v61, v62
 
-### run44.3_fresh_scratch (**CURRENT — IN PROGRESS**)
+### run44.3_fresh_scratch
 - **Trigger:** v62 LF hip saturating at +1.0 for 66% of steps — unfixable via fine-tuning
 - `action_space` = 12 (dead 4 dims eliminated), `observation_space` = 56
 - `rew_scale_hip_indiv` = -0.5 (increased from -0.15)
 - Fresh from iter 0: clip=0.2, lr=1.0e-3, entropy=0.01, `resume_start_iter=0`
+- GPO beta bug fixed mid-run (fragile iteration math causing schedule collapse)
+- **Current deployed policy** — used for all v68–v81 hardware runs
 
 ---
 
@@ -300,3 +346,4 @@ Perf/collection_time, Perf/learning_time (+ /time variants)
 
 > These are from the ARCHIVED MuJoCo/SB3 stack (9-dim action space, different architecture).
 > Use for historical training curve plots ONLY — not comparable to current Isaac Lab runs.
+
