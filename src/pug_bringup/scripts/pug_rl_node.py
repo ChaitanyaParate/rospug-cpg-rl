@@ -107,7 +107,8 @@ _tanh = math.tanh
 # ── PMTG amplitude bounds (must match rospug_env_cfg.py) ─────────────────────
 PMTG_THIGH_AMP_MIN = 0.06  # rad (reverted from -0.175 to prevent backward marching)
 PMTG_THIGH_AMP_MAX = 0.35  # rad (20.05 deg) — hardware safe upper limit
-PMTG_THIGH_OFFSET_MAX = 0.35  # rad (20.05 deg) — dynamic forward/backward center shift
+PMTG_THIGH_OFFSET_MAX = 0.35  # rad (20.05 deg) — matches sim. With -(ctrl) sign fix in
+# _action_to_pwm, the policy's negative rear offsets now correctly map to forward on HW.
 PMTG_HIP_AMP_MAX = 0.20  # rad  (signed: tanh output range)
 PMTG_CALF_AMP_MIN = 0.40  # rad  (all legs)
 # v68 fix: calf_rf was saturating at 97.7% of steps (logit pinned at +1.0 clip).
@@ -118,7 +119,9 @@ PMTG_CALF_AMP_MAX_FRONT = (
     0.65  # rad  (lf/rf) — was 0.80, reduced to suppress saturation (v68)
 )
 PMTG_CALF_AMP_MAX_REAR = (
-    0.65  # rad  (lb/rb) — was 0.80, reduced to suppress saturation (v68)
+    0.65  # rad (lb/rb) — matches FRONT. v100 knee-touch was caused by wrong BL calf
+    # formula (now fixed), not excess amplitude. Restoring to 0.65 so rear legs
+    # have full stance-phase ground contact force and don't slip/rotate.
 )
 
 
@@ -268,7 +271,10 @@ SUBSTEPS = int(DT_CTRL / DT_PHYS)  # 33 physics steps per policy step
 # express full yaw correction at lower gain.
 THIGH_DELTA_SCALE = 0.12  # v52 fix: reduced from 0.15 (sat_frac was 0.71)
 HIP_DELTA_SCALE = 0.20  # v52 fix: reduced from 0.28 (lb/rb mean action=-0.94/-0.92)
-K_ROLL = 0.8  # Matches Isaac Lab rospug_env.py line 163 (0.8 * roll) exactly
+K_ROLL = 0.15  # v98 fix: was 0.8 — caused ±160 PWM hip cmds when roll reached ±48°
+# (K_ROLL=0.8 matches sim, but sim stays near-level; HW startup rolls cause runaway
+# hip saturation that blocks servos and grinds legs together).
+# 0.15 allows ±18 PWM roll correction, leaving room for policy hip contribution.
 K_PITCH = 0.25  # IMU pitch compensation on thighs (open-loop stabilization)
 # Positive pitch (nose-down) → front thighs push back, rear forward
 
@@ -508,6 +514,10 @@ class PugRLNode:
             rospy.get_param("~actuator_tau", 0.04)
         )  # 40ms servo latency
         # ── Recovery Gate parameters ───────────────────────────────────────────
+        # Disabled by default per user instruction; can be enabled with ~enable_recovery_gate:=true
+        self._enable_recovery_gate = bool(
+            rospy.get_param("~enable_recovery_gate", False)
+        )
         # Thresholds to ENTER recovery
         self._recover_pitch_thresh = float(
             rospy.get_param("~recovery_pitch_thresh", 35.0)
@@ -608,6 +618,9 @@ class PugRLNode:
             f"[pug_rl] target vel: vx={self.target_vx} vy={self.target_vy} yaw={self.target_yaw}"
         )
         rospy.loginfo(f"[pug_rl] ctrl_hz   : {ctrl_hz}")
+        rospy.loginfo(
+            f"[pug_rl] recovery gate: {'ENABLED' if self._enable_recovery_gate else 'DISABLED'}"
+        )
 
         # ── State buffers ──────────────────────────────────────────────────────
         self._joint_pos = np.zeros(12)
@@ -640,7 +653,9 @@ class PugRLNode:
 
         # ── Action EMA (smooths aggressive RL policy output at 30 Hz) ─────────
         # tau = 0.60 gives a decent smoothing without excessive phase delay.
-        self._action_ema_tau = float(rospy.get_param("~action_ema_tau", 0.60))
+        self._action_ema_tau = float(
+            rospy.get_param("~action_ema_tau", rospy.get_param("~alpha_ema_tau", 0.60))
+        )
 
         # ── Startup pre-positioning phase ─────────────────────────────────────
         # Before the amplitude ramp begins, spend N steps commanding all joints
@@ -1331,9 +1346,11 @@ class PugRLNode:
             # Base offsets computed dynamically from forward velocity (Robilliard 2007)
             v = abs(self.cmd_vx)
             if gait_id == 1:
-                # v52: was 0.55-0.60. Increased to 0.65-0.70 (user req: less air time).
-                # Higher duty factor = longer stance, shorter swing → more stable ground contact.
-                dynamic_duty_factor = max(0.65, min(0.70, 0.70 - 0.10 * v))
+                # v99/v100 fix: was 0.65-0.70. Reduced to 0.60-0.65 to give servo more
+                # swing time (was ground-locked at 67% duty). At 60% duty swing=40%
+                # of cycle = 320ms at 1.25Hz. v101 at 55% duty caused rotation
+                # (insufficient stance traction), so compromised to 0.60-0.65.
+                dynamic_duty_factor = max(0.60, min(0.65, 0.65 - 0.10 * v))
             else:
                 dynamic_duty_factor = max(0.75, min(0.80, 0.80 - 0.10 * v))
 
@@ -1358,19 +1375,23 @@ class PugRLNode:
             else:
                 hip_base -= K_ROLL * roll
 
-            ctrl[j_hip] = (
-                hs * (curr_hip_amp * theta[cpg_hip]) + hip_base
-            )  # hip_signed drives lateral swing
+            ctrl[j_hip] = float(np.clip(
+                hs * (curr_hip_amp * theta[cpg_hip]) + hip_base,
+                -0.15, 0.15,  # hard limit: ±36 PWM, within physical ±37 PWM range
+            ))  # hip_signed drives lateral swing
 
-            # Fix: The RL policy learned thigh_offsets in JOINT space, not CPG phase space.
-            # (Proof: Policy outputs -0.133 for LF and +0.133 for RF to symmetrically push both forward,
-            # which only works if offset is added outside the `ts` multiplication).
-            # Note: thigh_offset is negated here to match the hardware axis inversion on the thigh servos.
-            # The CPG oscillation component (ts * thigh_amp * theta) is NOT negated because the hardware
-            # correctly mirrors the Isaac Lab swing/stance direction. Only the static lean offset must flip.
-            ctrl[j_thigh] = (ts * (curr_thigh_amp * theta[cpg_thigh])) - thigh_offset[
-                i
-            ]  # thigh_offset[i] negated to correct hardware axis vs Isaac Lab URDF
+            # PMTG 16-dim thigh mapping:
+            # Physical Ground Truth (README.md lines 459-463 & official Hiwonder GUI):
+            #   - Right thighs (FR=rf, BR=rb): Commanded center 300. PWM increase (>300) = forward.
+            #   - Left thighs (FL=lf, BL=lb):  Commanded center 700. PWM decrease (<700) = forward.
+            # In Isaac Lab rospug_env.py:
+            #   ctrl[:, j_thigh] = ts * (curr_thigh_amp * theta[:, cpg_thigh] + curr_thigh_offset)
+            # ts distributes to BOTH the dynamic oscillation and the static thigh_offset.
+            # When ts=-1 (left legs), forward offset produces negative ctrl, which in
+            # _action_to_pwm decreases PWM below 700, moving the left leg physically forward.
+            # When ts=+1 (right legs), forward offset produces positive ctrl, which in
+            # _action_to_pwm increases PWM above 300, moving the right leg physically forward.
+            ctrl[j_thigh] = ts * (curr_thigh_amp * theta[cpg_thigh] + thigh_offset[i])
 
             # Calf: matches Isaac Lab rospug_env.py exactly
             # stance_amp is capped to PMTG_CALF_AMP_MAX_FRONT (0.65 rad) so rear legs don't push deeper than front legs.
@@ -1560,42 +1581,64 @@ class PugRLNode:
         CN = {leg: calf_pwm_to_rad(500.0, leg=leg) for leg in ("FL", "FR", "BL", "BR")}
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
-        pwm[0] = rad_to_calf_pwm(
-            CN["FR"] - ctrl[10], leg="FR"
-        )  # FR (Right): ctrl+ -> angle_down -> PWM_down -> foot_UP ✅
+        # Hiwonder GUI ID 3: <500 Up, >500 Down.
+        # Swing (ctrl[10] < 0): CN + ctrl[10] < CN -> PWM < 500 -> Foot UP ✅
+        # Stance (ctrl[10] > 0): CN + ctrl[10] > CN -> PWM > 500 -> Foot DOWN ✅
+        pwm[0] = rad_to_calf_pwm(CN["FR"] + ctrl[10], leg="FR")
         # v64 hardware fix: FR_calf (servo 3) lags behind cmd by mean +12 PWM (right-side
         # mechanical offset). Add +12 directly at PWM level to compensate. Clamp applied below.
         pwm[0] += 12.0
-        pwm[4] = +(ctrl[6]) * RAD_TO_PWM + 300  # FR_thigh: +(ctrl) -> PWM↑ -> forward
+        # FR_thigh (ID 2): Commanded center 300. URDF +angle = backward.
+        # -(ctrl) maps sim-backward to HW-backward (PWM<300) for correct forward gait.
+        pwm[4] = -(ctrl[6]) * RAD_TO_PWM + 300
         pwm[8] = (
             +(ctrl[2]) * RAD_TO_PWM + 500
-        )  # FR_hip: +(ctrl) -> PWM↑ (was inverted!)
+        )  # FR_hip (ID 1): <500 Out, >500 In. +(ctrl) -> PWM↑
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
-        pwm[1] = rad_to_calf_pwm(
-            CN["FL"] + ctrl[8], leg="FL"
-        )  # FL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
-        pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700  # FL_thigh: -(ctrl) -> PWM↓ -> forward ✅ (v82 fix: left thigh axis inverted vs right)
-        pwm[9] = -(ctrl[0]) * RAD_TO_PWM + 500  # FL_hip: -(ctrl) -> PWM↑
+        # Hiwonder GUI ID 6: <500 Down, >500 Up.
+        # CALF_SIGN[lf]=-1. During swing theta_calf<0 for lf → ctrl[8]=+0.293 (positive).
+        # FL LUT has negative slope: smaller rad input → higher PWM output.
+        # CN[FL] - ctrl[8] = CN[FL] - 0.293 (smaller rad) → higher PWM (>500) → UP ✅
+        # DO NOT USE +: CN[FL]+ctrl would give larger rad → lower PWM (<500) → DOWN ❌
+        pwm[1] = rad_to_calf_pwm(CN["FL"] - ctrl[8], leg="FL")
+        # FL_thigh (ID 5): Commanded center 700. URDF +angle = backward.
+        # v82 fix (verified): During swing ts=-1 flips theta_thigh sign → ctrl[4]>0.
+        # -(ctrl[4]) → PWM < 700 → FORWARD ✅. +(ctrl) would push >700 = BACKWARD ❌
+        pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700
+        pwm[9] = (
+            -(ctrl[0]) * RAD_TO_PWM + 500
+        )  # FL_hip (ID 4): <500 In, >500 Out. -(ctrl) -> PWM↑
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
-        pwm[2] = rad_to_calf_pwm(
-            CN["BR"] - ctrl[11], leg="BR"
-        )  # BR (Right): ctrl+ -> angle_down -> PWM_up -> foot_UP ✅
+        # Hiwonder GUI ID 9: <500 Up, >500 Down.
+        # Swing (ctrl[11] < 0): CN + ctrl[11] < CN -> PWM < 500 -> Foot UP ✅
+        # Stance (ctrl[11] > 0): CN + ctrl[11] > CN -> PWM > 500 -> Foot DOWN ✅
+        pwm[2] = rad_to_calf_pwm(CN["BR"] + ctrl[11], leg="BR")
         # v64 hardware fix: BR_calf (servo 9) lags behind cmd by mean +12 PWM (right-side
         # mechanical offset). Add +12 directly at PWM level to compensate. Clamp applied below.
         pwm[2] += 12.0
-        pwm[6] = +(ctrl[7]) * RAD_TO_PWM + 300  # BR_thigh: +(ctrl) -> PWM↑ -> forward
+        # BR_thigh (ID 8): Commanded center 300. URDF +angle = backward.
+        # -(ctrl) maps sim-backward to HW-backward (PWM<300) for correct forward gait.
+        pwm[6] = -(ctrl[7]) * RAD_TO_PWM + 300
         pwm[10] = (
             -(ctrl[3]) * RAD_TO_PWM + 500
-        )  # BR_hip: -(ctrl) -> PWM↓ (was inverted!)
+        )  # BR_hip (ID 7): <500 In, >500 Out. -(ctrl) -> PWM↓
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
-        pwm[3] = rad_to_calf_pwm(
-            CN["BL"] + ctrl[9], leg="BL"
-        )  # BL (Left): ctrl+ -> angle_up -> PWM_down -> foot_UP ✅ (was - ctrl: inverted)
-        pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700  # BL_thigh: -(ctrl) -> PWM↓ -> forward ✅ (v82 fix: left thigh axis inverted vs right)
-        pwm[11] = +(ctrl[1]) * RAD_TO_PWM + 500  # BL_hip: +(ctrl) -> PWM↓
+        # Hiwonder GUI ID 12: <500 Up, >500 Down.
+        # CALF_SIGN[lb]=-1. During swing theta_calf<0 for lb → ctrl[9]=+0.273 (positive).
+        # BL LUT has negative slope: larger rad input → lower PWM output.
+        # CN[BL] + ctrl[9] = CN[BL] + 0.273 (larger rad) → lower PWM (<500) → UP ✅
+        # DO NOT USE -: CN[BL]-ctrl gives smaller rad → higher PWM (>500) → DOWN ❌
+        pwm[3] = rad_to_calf_pwm(CN["BL"] + ctrl[9], leg="BL")
+        # BL_thigh (ID 11): Commanded center 700. URDF +angle = backward.
+        # v82 fix (verified): Same reasoning as FL_thigh — ctrl[5]>0 during swing
+        # (ts=-1 flips theta), so -(ctrl[5]) → PWM<700 → FORWARD ✅
+        pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700
+        pwm[11] = (
+            +(ctrl[1]) * RAD_TO_PWM + 500
+        )  # BL_hip (ID 10): <500 Out, >500 In. +(ctrl) -> PWM↑
 
         # ── Per-servo hard limits from physical calibration (ROSPug 12-Servo Calibrator) ──
         # Source: physical end-stop sweep on real hardware, 2023-03-02.
@@ -1706,14 +1749,16 @@ class PugRLNode:
             #   idx 4: S2  = FR_thigh (rf)  idx 10: S7 = BR_hip   (rb)
             #   idx 5: S5  = FL_thigh (lf)  idx 11: S10 = BL_hip  (lb)
             alpha_arr = np.full(len(pwm_arr), self._pwm_smooth_alpha)
-            alpha_arr[1] = (
-                0.30  # FL_calf (S6, idx 1): heavier EMA reduces per-step PWM jumps
-            )
+            # v99 fix: removed alpha=0.30 override for FL_calf (S6, idx 1).
+            # That 0.30 override limited FL_calf cmd amplitude to only ~25 PWM of the
+            # 82 PWM swing range (30% per step × 12 steps → cmd never reached target),
+            # starving the servo of drive and worsening the ground-lock problem.
+            # FL_calf now uses the default alpha (0.65) like all other servos.
             alpha_arr[11] = 0.40  # BL_hip (S10, idx 11): smooth rear hip
 
             # ── Predictive PWM lead for LF calf (S6, idx 1) ──────────────────
-            # FL_calf (S6, idx 1) lags commanded PWM by ~35-45 counts.
-            # Adding a fraction of the last-step delta as a feed-forward lead reduces tracking error.
+            # FL_calf lags commanded PWM by ~35-45 counts. Adding a fraction of the
+            # last-step delta as feed-forward reduces tracking error during swing.
             K_LEAD_LF_CALF = 0.25
             lf_calf_delta = (
                 pwm_arr[1] - self._pwm_cmd_prev[1]
@@ -1754,6 +1799,10 @@ class PugRLNode:
 
         pug_node.py is NOT running — commands SetJointAngle directly.
         """
+        if not self._enable_recovery_gate:
+            self._recovery_active = False
+            return False, lstm_states
+
         roll_deg = math.degrees(self._rpy[0])
         pitch_deg = math.degrees(self._rpy[1])
         now = time.time()
@@ -1970,8 +2019,8 @@ class PugRLNode:
                 step_gap_ms = 0.0  # only log actual stalls in telemetry
 
             # ── Recovery Gate — check BEFORE policy inference ──────────────────────
-            # Enabled only on hardware (sim has no real falling risk)
-            if not self.sim:
+            # Enabled only on hardware (sim has no real falling risk) and when configured
+            if not self.sim and self._enable_recovery_gate:
                 in_recovery, lstm_states = self._recovery_gate(lstm_states)
                 if in_recovery:
                     # Reset command velocity to 0 to prevent lunging upon resume
@@ -2100,6 +2149,17 @@ class PugRLNode:
             thigh_amp_new, hip_signed_new, calf_amp_new, thigh_offset_new = (
                 _decode_pmtg_action(action)
             )
+
+            # ── Enforce diagonal symmetry on thigh offsets ────────────────────
+            # The policy can learn asymmetric offsets that work in sim but cause
+            # rotation on real hardware (v97: RF=+0.076 vs LF/LB/RB≈-0.67 →
+            # 42 PWM L/R imbalance → strong CW yaw).
+            # In trot, diagonal pairs (LF+RB idx 0,3 and LB+RF idx 1,2) should
+            # be symmetric. Averaging each pair removes cross-diagonal asymmetry.
+            avg_01 = (thigh_offset_new[0] + thigh_offset_new[3]) / 2.0  # LF+RB
+            avg_12 = (thigh_offset_new[1] + thigh_offset_new[2]) / 2.0  # LB+RF
+            thigh_offset_new[0] = thigh_offset_new[3] = avg_01
+            thigh_offset_new[1] = thigh_offset_new[2] = avg_12
 
             ctrl_trot_p = self._cpg_to_joints(
                 theta_trot,
@@ -2278,6 +2338,7 @@ class PugRLNode:
                     "hip_signed": [round(float(v), 4) for v in hip_signed_new],
                     "calf_amp": [round(float(v), 4) for v in calf_amp_new],
                     "thigh_offset": [round(float(v), 4) for v in thigh_offset_new],
+                    "ctrl": [round(float(v), 4) for v in ctrl],
                     "saturation_frac": round(action_sat_frac, 3),
                 },
                 "cpg": {
@@ -2448,4 +2509,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v82 --
+# EOF - v95 --

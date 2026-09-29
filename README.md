@@ -379,6 +379,8 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 
 > ⚠️ **SDK Timing Bug (Fixed):** The Hiwonder SDK's `bus_servo_set_position` expects duration in **seconds** (it multiplies by 1000 internally). Passing millisecond values (e.g. 33) caused the STM32 to block the serial bus for 33 seconds, leading to immediate `STALE READ!` timeouts when trying to query servo positions. This was corrected in both `collect_actuator_data.py` and `pug_rl_node.py`.
 >
+> ⚠️ **Systemic Timing Gaps (v86 Issue):** Real-world runs show frequent control loop blocking, with gaps >50ms in ~8% of steps (worst case >330ms). At native CPG frequencies (1.25 Hz), a 330ms gap advances the open-loop CPG phase by >150°, causing violent leg snaps when control resumes. A fix clamping CPG phase advance on gaps >2×DT_CTRL is required for stable locomotion.
+>
 > ✅ **TX/RX Race Fixed:** A further bug caused the background reader thread's `buf_write` (read request) to collide on the serial port with the main loop's `buf_write` (position command), corrupting STM32 replies. Fixed by stopping the background reader before the sweep and reading the target servo **synchronously** after each write (`write → sleep(5ms) → read`).
 >
 > ✅ **Initial Positions Validated:** The data collector now correctly samples the resting physical angles before enabling torque. The measured physical neutral offsets (approx. `±24°` for hips, `±0.4°` for thighs, and `±6°` for calves) match the expected CAD assembly offsets and provide a stable zero-point for motion.
@@ -394,6 +396,8 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 | External Output Play | N/A | N/A | **0.052–0.087 rad (3–5°)** |
 | Global MAE (Cubic Fits) | N/A (Linear) | N/A (Linear) | **0.0157 rad (0.90°)** |
 
+> ⚠️ **Loaded Tracking Lag (v86 Issue):** Under load, cross-correlation shows physical servo tracking lags the commanded position by **~7 control steps (350ms)**. At the native 1.25 Hz CPG frequency (800ms cycle), the servo lag equals 44% of the cycle, meaning physical legs are moving completely out of phase with the CPG. Locomotion frequencies must be scaled down (e.g. to 0.75 Hz) to allow these serial bus servos to track the trajectory.
+>
 > CPG commands above **1.5 Hz** accumulate >40° phase lag on the thigh. The calf has ~250× more external backlash than the hip/thigh internal backlash due to the four-bar linkage.
 
 ### Joint Configuration — Validated Hardware Reference
@@ -452,15 +456,20 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | 10 (BL_hip) | BL hip | **500** | **~408** | `+(ctrl)` → PWM↓ | PWM↑ moves back hips **Right** | |
 
 
-> ⚠️ **Critical Physical Ground Truth (validated 2026-08-17 / 2026-08-28):**
-> - `FR_thigh` ---- PWM increase ---- leg go forward
-> - `FL_thigh` ---- PWM increase ---- leg go backward
-> - `BR_thigh` ---- PWM increase ---- leg go forward
-> - `BL_thigh` ---- PWM increase ---- leg go backward
-> - `Calf Left`: PWM increase = up (away from ground). `Calf Right`: PWM increase = down (toward ground).
-> - `Front Hips`: PWM increase moves **both** front hips **Left**.
-> - `Back Hips`: PWM increase moves **both** back hips **Right**.
-> - These signs are asymmetric between front/back hips and left/right calves — any code that treats all hips or all calves as identical will produce net yaw torque.
+> ⚠️ **Critical Physical Ground Truth:**
+> - `ID 1 (FR_hip)`: PWM < 500 = Out, PWM > 500 = In
+> - `ID 2 (FR_thigh)`: PWM < 500 (or < 300) = Back, PWM > 500 (or > 300) = Front (Forward)
+> - `ID 3 (FR_calf)`: PWM < 500 = Up (away from ground), PWM > 500 = Down (toward ground)
+> - `ID 4 (FL_hip)`: PWM < 500 = In, PWM > 500 = Out
+> - `ID 5 (FL_thigh)`: PWM < 500 (or < 700) = Front (Forward), PWM > 500 (or > 700) = Back
+> - `ID 6 (FL_calf)`: PWM < 500 = Down (toward ground), PWM > 500 = Up (away from ground)
+> - `ID 7 (BR_hip)`: PWM < 500 = In, PWM > 500 = Out
+> - `ID 8 (BR_thigh)`: PWM < 500 (or < 300) = Back, PWM > 500 (or > 300) = Front (Forward)
+> - `ID 9 (BR_calf)`: PWM < 500 = Up (away from ground), PWM > 500 = Down (toward ground)
+> - `ID 10 (BL_hip)`: PWM < 500 = Out, PWM > 500 = In
+> - `ID 11 (BL_thigh)`: PWM < 500 (or < 700) = Front (Forward), PWM > 500 (or > 700) = Back
+> - `ID 12 (BL_calf)`: PWM < 500 = Up (away from ground), PWM > 500 = Down (toward ground)
+> - *Notice*: FL Calf (ID 6) is the **only** calf where PWM > 500 is UP; for FR (ID 3), BR (ID 9), and BL (ID 12), PWM < 500 is UP.
 
 ### IMU (Static, Flat Surface, n=250)
 
