@@ -1375,10 +1375,13 @@ class PugRLNode:
             else:
                 hip_base -= K_ROLL * roll
 
-            ctrl[j_hip] = float(np.clip(
-                hs * (curr_hip_amp * theta[cpg_hip]) + hip_base,
-                -0.15, 0.15,  # hard limit: ±36 PWM, within physical ±37 PWM range
-            ))  # hip_signed drives lateral swing
+            ctrl[j_hip] = float(
+                np.clip(
+                    hs * (curr_hip_amp * theta[cpg_hip]) + hip_base,
+                    -0.15,
+                    0.15,  # hard limit: ±36 PWM, within physical ±37 PWM range
+                )
+            )  # hip_signed drives lateral swing
 
             # PMTG 16-dim thigh mapping:
             # Physical Ground Truth (README.md lines 459-463 & official Hiwonder GUI):
@@ -1581,64 +1584,41 @@ class PugRLNode:
         CN = {leg: calf_pwm_to_rad(500.0, leg=leg) for leg in ("FL", "FR", "BL", "BR")}
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
-        # Hiwonder GUI ID 3: <500 Up, >500 Down.
-        # Swing (ctrl[10] < 0): CN + ctrl[10] < CN -> PWM < 500 -> Foot UP ✅
-        # Stance (ctrl[10] > 0): CN + ctrl[10] > CN -> PWM > 500 -> Foot DOWN ✅
-        pwm[0] = rad_to_calf_pwm(CN["FR"] + ctrl[10], leg="FR")
-        # v64 hardware fix: FR_calf (servo 3) lags behind cmd by mean +12 PWM (right-side
-        # mechanical offset). Add +12 directly at PWM level to compensate. Clamp applied below.
-        pwm[0] += 12.0
-        # FR_thigh (ID 2): Commanded center 300. URDF +angle = backward.
-        # -(ctrl) maps sim-backward to HW-backward (PWM<300) for correct forward gait.
+        # Calf (ID3, <500=Up): FR linkage is physically inverted — servo moves opposite to BL/BR.
+        # v102 confirmed: cmd swing=472(<500=Up cmd), actual swing=509(>500=Down physical).
+        # Fix: negate ctrl[10] so the commanded angle goes the correct physical direction.
+        # Also removing the +12 offset (was compensating servo fighting the inverted linkage).
+        pwm[0] = rad_to_calf_pwm(CN["FR"] - ctrl[10], leg="FR")
+
+        # Thigh (ID2, center=300): -(ctrl) maps sim-backward to HW-backward
         pwm[4] = -(ctrl[6]) * RAD_TO_PWM + 300
-        pwm[8] = (
-            +(ctrl[2]) * RAD_TO_PWM + 500
-        )  # FR_hip (ID 1): <500 Out, >500 In. +(ctrl) -> PWM↑
+        # Hip (ID1, <500=Out): +(ctrl) moves hip inward (PWM↑)
+        pwm[8] = +(ctrl[2]) * RAD_TO_PWM + 500
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
-        # Hiwonder GUI ID 6: <500 Down, >500 Up.
-        # CALF_SIGN[lf]=-1. During swing theta_calf<0 for lf → ctrl[8]=+0.293 (positive).
-        # FL LUT has negative slope: smaller rad input → higher PWM output.
-        # CN[FL] - ctrl[8] = CN[FL] - 0.293 (smaller rad) → higher PWM (>500) → UP ✅
-        # DO NOT USE +: CN[FL]+ctrl would give larger rad → lower PWM (<500) → DOWN ❌
+        # Calf (ID6, >500=Up): FL LUT has neg slope, CN - ctrl[8] maps to correct PWM
         pwm[1] = rad_to_calf_pwm(CN["FL"] - ctrl[8], leg="FL")
-        # FL_thigh (ID 5): Commanded center 700. URDF +angle = backward.
-        # v82 fix (verified): During swing ts=-1 flips theta_thigh sign → ctrl[4]>0.
-        # -(ctrl[4]) → PWM < 700 → FORWARD ✅. +(ctrl) would push >700 = BACKWARD ❌
+        # Thigh (ID5, center=700): -(ctrl) maps sim-backward to HW-backward
         pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700
-        pwm[9] = (
-            -(ctrl[0]) * RAD_TO_PWM + 500
-        )  # FL_hip (ID 4): <500 In, >500 Out. -(ctrl) -> PWM↑
+        # Hip (ID4, >500=Out): -(ctrl) moves hip outward (PWM↑)
+        pwm[9] = -(ctrl[0]) * RAD_TO_PWM + 500
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
-        # Hiwonder GUI ID 9: <500 Up, >500 Down.
-        # Swing (ctrl[11] < 0): CN + ctrl[11] < CN -> PWM < 500 -> Foot UP ✅
-        # Stance (ctrl[11] > 0): CN + ctrl[11] > CN -> PWM > 500 -> Foot DOWN ✅
+        # Calf (ID9, <500=Up): rad_to_calf_pwm maps CN + ctrl[11] to correct PWM
         pwm[2] = rad_to_calf_pwm(CN["BR"] + ctrl[11], leg="BR")
-        # v64 hardware fix: BR_calf (servo 9) lags behind cmd by mean +12 PWM (right-side
-        # mechanical offset). Add +12 directly at PWM level to compensate. Clamp applied below.
-        pwm[2] += 12.0
-        # BR_thigh (ID 8): Commanded center 300. URDF +angle = backward.
-        # -(ctrl) maps sim-backward to HW-backward (PWM<300) for correct forward gait.
+
+        # Thigh (ID8, center=300): -(ctrl) maps sim-backward to HW-backward
         pwm[6] = -(ctrl[7]) * RAD_TO_PWM + 300
-        pwm[10] = (
-            -(ctrl[3]) * RAD_TO_PWM + 500
-        )  # BR_hip (ID 7): <500 In, >500 Out. -(ctrl) -> PWM↓
+        # Hip (ID7, >500=Out): -(ctrl) moves hip outward (PWM↓)
+        pwm[10] = -(ctrl[3]) * RAD_TO_PWM + 500
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
-        # Hiwonder GUI ID 12: <500 Up, >500 Down.
-        # CALF_SIGN[lb]=-1. During swing theta_calf<0 for lb → ctrl[9]=+0.273 (positive).
-        # BL LUT has negative slope: larger rad input → lower PWM output.
-        # CN[BL] + ctrl[9] = CN[BL] + 0.273 (larger rad) → lower PWM (<500) → UP ✅
-        # DO NOT USE -: CN[BL]-ctrl gives smaller rad → higher PWM (>500) → DOWN ❌
+        # Calf (ID12, >500=Up): BL LUT has pos slope, CN + ctrl[9] maps to correct PWM
         pwm[3] = rad_to_calf_pwm(CN["BL"] + ctrl[9], leg="BL")
-        # BL_thigh (ID 11): Commanded center 700. URDF +angle = backward.
-        # v82 fix (verified): Same reasoning as FL_thigh — ctrl[5]>0 during swing
-        # (ts=-1 flips theta), so -(ctrl[5]) → PWM<700 → FORWARD ✅
+        # Thigh (ID11, center=700): -(ctrl) maps sim-backward to HW-backward
         pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700
-        pwm[11] = (
-            +(ctrl[1]) * RAD_TO_PWM + 500
-        )  # BL_hip (ID 10): <500 Out, >500 In. +(ctrl) -> PWM↑
+        # Hip (ID10, <500=Out): +(ctrl) moves hip inward (PWM↑)
+        pwm[11] = +(ctrl[1]) * RAD_TO_PWM + 500
 
         # ── Per-servo hard limits from physical calibration (ROSPug 12-Servo Calibrator) ──
         # Source: physical end-stop sweep on real hardware, 2023-03-02.
@@ -2064,12 +2044,24 @@ class PugRLNode:
                 _decode_pmtg_action(self._prev_action)
             )
 
-            # Advance CPG (SUBSTEPS × DT_PHYS = DT_CTRL seconds of physics)
+            # Advance CPG (SUBSTEPS × DT_PHYS = DT_CTRL seconds of physics).
+            # CRITICAL: freeze CPG while in prepos (ctrl_policy=0, servos at neutral).
+            # If we let the CPG run during prepos, the phase drifts far from 0 before
+            # the first real command is issued — the ramp then sends violent mid-cycle
+            # jumps to neutral-positioned legs and topples the robot (v101 crash at step 41).
+            # Freeze by skipping the CPG step: theta_trot holds its last value (phase=0 at init).
+            _in_prepos = self._prepos_step < self._prepos_steps
             omega_blend = self._cpg_trot_native_omega
             self._cpg_trot.omega[:] = omega_blend
 
-            for _ in range(SUBSTEPS):
-                theta_trot = self._cpg_trot.step(DT_PHYS)
+            if not _in_prepos:
+                for _ in range(SUBSTEPS):
+                    theta_trot = self._cpg_trot.step(DT_PHYS)
+            else:
+                # Frozen during prepos: read current y without advancing.
+                # At startup y=0 (all phases=0), so ctrl_trot→neutral positions,
+                # matching the servo positions commanded by ctrl_policy=0.
+                theta_trot = self._cpg_trot.y.copy()
 
             ctrl_trot = self._cpg_to_joints(
                 theta_trot,
@@ -2160,6 +2152,15 @@ class PugRLNode:
             avg_12 = (thigh_offset_new[1] + thigh_offset_new[2]) / 2.0  # LB+RF
             thigh_offset_new[0] = thigh_offset_new[3] = avg_01
             thigh_offset_new[1] = thigh_offset_new[2] = avg_12
+
+            # ── Clip offset to ±50% of per-leg amplitude ──────────────────────
+            # v103: policy saturates offset (~0.15 rad) ≥ amplitude (~0.15 rad).
+            # When |offset| ≥ amp the oscillation centre crosses neutral and the
+            # stance leg sweeps FORWARD → robot walks backward.
+            # Clip to ±0.5*amp keeps propulsion direction correct.
+            for i in range(4):
+                max_off = 0.5 * thigh_amp_new[i]
+                thigh_offset_new[i] = np.clip(thigh_offset_new[i], -max_off, max_off)
 
             ctrl_trot_p = self._cpg_to_joints(
                 theta_trot,
@@ -2509,4 +2510,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v95 --
+# EOF - v104 --

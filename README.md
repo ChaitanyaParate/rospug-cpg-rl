@@ -21,8 +21,9 @@ The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4
 | Document | Description |
 |---|---|
 | **[README.md](README.md)** ← *you are here* | Top-level overview, architecture, hardware characterisation, run log table |
-| [hardware\_run\_log/README.md](hardware_run_log/README.md) | Full root-cause analyses for every hardware run (v2 to v70) |
-| [hardware\_run\_log/v70/README.md](hardware_run_log/v70/README.md) | **Best run (v70)** — 2 runs (55s + 88.5s), ONNX VE active, full analysis |
+| [hardware\_run\_log/README.md](hardware_run_log/README.md) | Full root-cause analyses for every hardware run (v2 to v103) |
+| [hardware\_run\_log/v70/README.md](hardware_run_log/v70/README.md) | **Historic best run (v70)** — ONNX VE active (Note: preceded major kinematics fixes) |
+| [hardware\_run\_log/v103/README.md](hardware_run_log/v103/README.md) | **Current stable baseline (v103)** — All thigh/calf inversions, symmetry, and offset dominance fixed. |
 | [hardware\_run\_log/v70/v70\_log\_analysis.md](hardware_run_log/v70/v70_log_analysis.md) | Deep-dive: first/second half, per-recovery before/after, quarter trends, servo health |
 | [hardware\_run\_log/v69/README.md](hardware_run_log/v69/README.md) | v69 run (66.9s) — baseline before VE + hip penalty, v69 vs v70 comparison |
 
@@ -531,7 +532,14 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v68/` | 1044 | 44.3s | 23.5 | **New Model (Run 44.3, fresh scratch) — Good leg movement, calf saturation.** Hip circling exploit eliminated (net_yaw_torque=−0.041, 0% hip saturation). Recovery 8.6% (↓ from 14.4%). However, calf logits pinned at ±1.0 clip for 73–97% of steps (calf_rf: 97.7%) — aggressive stance driving destabilising foot-strikes. **Fixes: `PMTG_CALF_AMP_MAX` reduced 0.80→0.65 rad; `saturation_frac` metric fixed to use raw ONNX output.** |
 | `hardware_run_log/v69/` | 1577 | 66.9s | 30 | **Baseline with hip penalty, no VE.** Saturation 67% (vs 49% in v70 — hip penalty working). Mean recovery interval 10.4s, Servo #8 (RF Calf) lowest span (max 92 vs 119–140). Roll/pitch actually *improve* in 2nd half (6.9°→6.3°). vel_est = nav filter output (not VE). See [`v69/README.md`](hardware_run_log/v69/README.md) for v69 vs v70 comparison. |
 | `hardware_run_log/v70/` RUN1 | 908 | 55.1s | 30 | **ONNX VE active.** 4 recoveries, mean interval 12.8s. Roll mean 4.89°. Action saturation 49% (↓ from 67%). Servo #10 (RB Hip) lowest span (max 92). OS stall max 86ms. |
-| `hardware_run_log/v70/` RUN2 | 1443 | **88.5s** | 30 | **BEST RUN TO DATE.** 7 recoveries, mean interval 11.7s. VelX improving in Q4. Saturation improving in 2nd half. 644ms OS stall in 2H — main culprit for late-run interval shortening (12.5→8.6s). See [`v70_log_analysis.md`](hardware_run_log/v70/v70_log_analysis.md). |
+| `hardware_run_log/v70/` RUN2 | 1443 | **88.5s** | 30 | **Historic best run.** 7 recoveries, mean interval 11.7s. See [`v70_log_analysis.md`](hardware_run_log/v70/v70_log_analysis.md). Note: This run preceded the discovery of massive kinematics and IMU unit bugs. |
+| `hardware_run_log/v71/` to `v91/` | — | — | 30 | **IMU Unit Bug & A-Frame Recovery:** Discovered IMU gyro was publishing raw `degrees/s` to the RL policy instead of `radians/s` (57x error, fixed in v90). Validated new A-frame stable recovery stance. |
+| `hardware_run_log/v92/` | — | — | 30 | **Thigh Direction Fix:** URDF vs hardware mathematical mapping completely overhauled. Left legs use `+ctrl` and right legs use `-ctrl` to ensure all thighs move forward on decreasing PWM. |
+| `hardware_run_log/v97/` | — | — | 30 | **The Strong CW Yaw:** Robot spinning due to massive `thigh_offset` imbalance (42 PWM). Fixed in v98 via diagonal symmetry averaging (LF+RB, LB+RF). |
+| `hardware_run_log/v100/` | — | — | 30 | **Calf Direction Inversion:** Calves were dragging (pushing down instead of up during swing). Audited and fixed all four calf signs against physical ground truth. |
+| `hardware_run_log/v101/` | — | — | 30 | **The Violent Jump:** Robot kicked violently on RL takeover. Root-caused to CPG timer running during `prepos` phase. Fixed by freezing CPG (`t=0`) until walking begins. |
+| `hardware_run_log/v102/` | — | — | 30 | **FR Calf Jammed:** FR_calf mechanically inverted compared to others. Jammed at limits. Fixed by inverting its specific `ctrl` mapping. |
+| `hardware_run_log/v103/` | — | — | 30 | **Backward Walk & Offset Dominance:** Stance legs sweeping forward because `thigh_offset` ≥ `thigh_amp`. Fixed by dynamically clipping `thigh_offset` to ±50% of amplitude. Forward walking restored! |
 
 
 
@@ -611,6 +619,12 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 > 16. **Front Leg Chassis Stall (v11):** Double-dipped thigh offset pushed physical servo horns into the 23° chassis plastic (PWM 795). Fixed by relying strictly on CPG math (v12).
 > 17. **Alpha Blending Misalignment:** Raw RL action `[-1, 1]` caused gait extrapolation. Remapped to `[0, 1]` to match Isaac Lab (v12).
 > 18. **Four-Bar Calf Dragging:** Linear radian scaling under-actuated the physical calves. Applied 2.0x multiplier to overcome mechanical disadvantage (v13).
+> 19. **57x Gyro Error (v90):** Hardware IMU published raw `degrees/s` instead of `radians/s` to the policy, causing massive over-reaction. Fixed via `math.radians()`.
+> 20. **Left/Right Thigh Kinematics (v92):** URDF sign conventions were fundamentally misaligned with physical servos. Proved all hardware thighs must decrease PWM to move forward.
+> 21. **Diagonal Offset Asymmetry (v97):** Unconstrained policy offsets caused 42-PWM left/right bias and strong CW turning. Fixed via `avg(LF,RB)` and `avg(LB,RF)`.
+> 22. **Calf Direction Inversion (v100):** CPG commanded UP but calves physically went DOWN. Remapped all four calf signs to ground truth slopes (two positive, two negative).
+> 23. **Prepos CPG Phase Lag (v101):** CPG time accumulator running during 2s `prepos` caused violent snap-jumps upon RL takeover. Fixed by freezing CPG timer at 0.0.
+> 24. **Thigh Offset Dominance (v103):** Offset > Amplitude caused stance legs to sweep forward, pushing the robot backward. Fixed by dynamically clipping offset to ±50% of amplitude.
 
 ### v23-v29 Run Root Cause Analysis (Explosive Startup & Neutral Stance Mirage)
 
