@@ -468,8 +468,7 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 > - `ID 9 (BR_calf)`: PWM < 500 = Up (away from ground), PWM > 500 = Down (toward ground)
 > - `ID 10 (BL_hip)`: PWM < 500 = Out, PWM > 500 = In
 > - `ID 11 (BL_thigh)`: PWM < 500 (or < 700) = Front (Forward), PWM > 500 (or > 700) = Back
-> - `ID 12 (BL_calf)`: PWM < 500 = Up (away from ground), PWM > 500 = Down (toward ground)
-> - *Notice*: FL Calf (ID 6) is the **only** calf where PWM > 500 is UP; for FR (ID 3), BR (ID 9), and BL (ID 12), PWM < 500 is UP.
+> - `ID 12 (BL_calf)`: PWM < 500 = Down (towards ground), PWM > 500 = Up (away from ground)
 
 ### IMU (Static, Flat Surface, n=250)
 
