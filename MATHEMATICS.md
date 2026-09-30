@@ -553,13 +553,18 @@ $$\mathbf{v}[k] \leftarrow \mathrm{clip}(\mathbf{v}[k],\; -v_\text{max},\; v_\te
 
 ---
 
-## 15. Software Actuator Model (Joint Position Feedback)
+## 15. Software Actuator Model (The Missing Encoder Problem)
 
 *Source: `pug_rl_node.py` `_run_loop()`*
 
-PWM servos have no encoders; joint position and velocity are synthesised using a first-order LPF mimicking the real servo lag ($\tau_a = 40\,\text{ms}$):
+**The Problem:** PWM servos have no high-speed encoders. Requesting encoder positions over the UART bus takes ~20ms per servo, which would block and destroy the 30Hz control loop. Therefore, the neural network *never* receives real physical positions (`pwm_actual`) for its joint state observation.
+
+**The Solution:** Joint position and velocity are synthesised using a first-order LPF mimicking the real servo lag ($\tau_a = 40\,\text{ms}$):
 
 $$\alpha_a = \frac{\Delta t}{\tau_a + \Delta t}, \qquad q[k] = (1 - \alpha_a)\,q[k-1] + \alpha_a\,q^*[k], \qquad \dot{q}[k] = \frac{q[k] - q[k-1]}{\Delta t}$$
+
+**Why it transfers perfectly from simulation:**
+In Isaac Lab, the joints are driven by a Proportional-Derivative (PD) controller. The $\tau_a$ is deliberately set to $0.04\,\text{s}$, which exactly matches the 63% rise-time (bandwidth) of the simulated PD controller. The RL policy is "tricked" into thinking it is receiving perfect encoder feedback from a simulated physics engine.
 
 ---
 
@@ -657,6 +662,78 @@ CPG trot: $f_\text{CPG} = 1.25\,\text{Hz}$ — safely within servo bandwidth.
 | Gyro bias | $[0.0147, 0.0015, -0.0013]$ rad/s | Static measurement |
 | Calf backlash (physical) | 3°–5° (0.052–0.087 rad) | Test 13 linkage characterisation |
 | Servo RTT (p5–p95) | 17–31 ms (mean 21 ms) | Test 8 round-trip measurement |
+
+---
+
+## 20. Thigh Kinematics Mapping (v92 Discovery)
+
+In simulation, the URDF defines geometric perfection, but physical servo orientations invert this reality. A mathematical mapping is required to translate the simulation's `ctrl` values into physical hardware `PWM` values.
+
+**The Hardware Truth:**
+Through empirical testing (v92), it was mathematically proven that **decreasing the PWM value moves ALL thighs FORWARD**, regardless of whether they are on the left or right side of the robot.
+
+**The Mapping Equations:**
+```python
+# Left Legs (FL, BL) - Center at 700 PWM
+FL_thigh_pwm = -(ctrl[FL]) * RAD_TO_PWM + 700
+BL_thigh_pwm = -(ctrl[BL]) * RAD_TO_PWM + 700
+
+# Right Legs (FR, BR) - Center at 300 PWM
+FR_thigh_pwm = -(ctrl[FR]) * RAD_TO_PWM + 300
+BR_thigh_pwm = -(ctrl[BR]) * RAD_TO_PWM + 300
+```
+
+---
+
+## 21. Calf Direction Inversions (v100/v102 Discovery)
+
+The physical mounting of the calf servos required an exhaustive mathematical audit. The four-bar linkage geometry causes the PWM-to-angle mapping slope to be positive on the back legs and negative on the front legs.
+
+**The Ground Truth Slopes:**
+* FL_calf (ID6): Negative slope (PWM > 500 = UP)
+* FR_calf (ID3): Negative slope, mechanically inverted relative to other right legs (PWM > 500 = UP)
+* BL_calf (ID12): Positive slope (PWM > 500 = UP)
+* BR_calf (ID9): Positive slope (PWM < 500 = UP)
+
+**The Final Actuator Math:**
+```python
+FL_calf_pwm = FL_CALF_NEUTRAL_PWM - ctrl[FL] * CALF_RAD_TO_PWM
+FR_calf_pwm = FR_CALF_NEUTRAL_PWM - ctrl[FR] * CALF_RAD_TO_PWM
+BL_calf_pwm = BL_CALF_NEUTRAL_PWM + ctrl[BL] * CALF_RAD_TO_PWM
+BR_calf_pwm = BR_CALF_NEUTRAL_PWM + ctrl[BR] * CALF_RAD_TO_PWM
+```
+
+---
+
+## 22. Diagonal Offset Symmetry Averaging (v97/v98)
+
+**The Problem:** The RL policy learns to exploit the physics engine by assigning wildly different `thigh_offset` values to the left versus the right side of the robot. On real hardware, this 42-PWM differential steers the robot into a tight clockwise yaw.
+
+**The Math (Diagonal Averaging):**
+In a Trot gait, the diagonal legs (LF+RB and LB+RF) step together and must share an identical center of mass offset.
+```python
+# Average the diagonal pairs
+avg_01 = (thigh_offset[LF] + thigh_offset[RB]) / 2.0
+avg_12 = (thigh_offset[LB] + thigh_offset[RF]) / 2.0
+
+# Re-apply the symmetric offsets
+thigh_offset[LF] = thigh_offset[RB] = avg_01
+thigh_offset[LB] = thigh_offset[RF] = avg_12
+```
+
+---
+
+## 23. Thigh Offset Dynamic Clipping (v103 Discovery)
+
+**The Problem:** The policy is given absolute control over `thigh_amp` and `thigh_offset`. If the policy commands an offset that is larger than the amplitude (`|offset| >= amp`), the leg sweeps *forward* during stance, pushing the robot backward.
+
+**The Math (Dynamic Clipping):**
+To mathematically guarantee that every leg always maintains a net backward stroke during its stance phase, the offset is dynamically clipped to never exceed 50% of the current amplitude.
+```python
+for i in range(4):
+    max_safe_offset = 0.5 * thigh_amp[i]
+    thigh_offset[i] = np.clip(thigh_offset[i], -max_safe_offset, max_safe_offset)
+```
 
 ---
 

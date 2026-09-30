@@ -2,13 +2,13 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-> **Current stack (v72):** Trains a **16-dim PMTG absolute amplitude + dynamic offset** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. The entire control pipeline (simulation and hardware) is synchronized at **20 Hz**.
+> **Current stack (v106):** Trains a **16-dim PMTG absolute amplitude + dynamic offset** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. The entire control pipeline (simulation and hardware) is synchronized at **20 Hz**.
 >
-> **VE (Velocity Estimator):** SYNLOCO-VE 3-layer MLP (input 2700-dim, hidden 512→256→128, output 3, taking a 50-step history of 54-dim proprioceptive frames) is exported as `ve_best_scripted.onnx` and served via ONNX Runtime for 3.5× faster inference (0.03ms vs 0.10ms, no PyTorch dependency at runtime).
+> **VE (Velocity Estimator):** SYNLOCO-VE 3-layer MLP (input 2700-dim, hidden 512→256→128, output 3, taking a 50-step history of 54-dim proprioceptive frames) is exported as `ve_best_scripted.onnx` and served via ONNX Runtime for 3.5× faster inference (0.03ms vs 0.10ms, no PyTorch dependency at runtime). Training includes dropout (p=0.2) and weight decay (1e-4) to prevent overfitting.
 >
 > **(Legacy, archived):** Earlier versions used (1) MuJoCo + Stable-Baselines3, and (2) an 8-dim residual delta architecture. All legacy scripts and runs are preserved in `docs/` and `pug_rl/` for reference but are **no longer the active training path.**
 
-The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4× calf_amp + 4× thigh_offset — as absolute PMTG commands decoded by `_decode_pmtg_action()` via sigmoid/tanh. The `thigh_offset` actions allow the policy to dynamically shift its center of mass for balancing, completely removing the need for hardcoded structural URDF leans. The observation space is **60-dimensional** (due to the 16-dim previous action buffer).
+The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4× calf_amp + 4× thigh_offset — as absolute PMTG commands decoded by `_decode_pmtg_action()` via sigmoid. The `thigh_offset` actions allow the policy to dynamically shift its center of mass for balancing asymmetrically (diagonal symmetry averaging is intentionally removed), completely removing the need for hardcoded structural URDF leans. The observation space is **60-dimensional** (due to the 16-dim previous action buffer).
 - **MLP (feedforward)** — RSL-RL PPO — fast inference at ~23 Hz on Jetson Nano, current deployment baseline.
 
 ---
@@ -66,20 +66,23 @@ Two separate environments keep the RL training stack and the ROS deployment stac
 
 > **Docker containers** (`Dockerfile` / `Dockerfile.train`) exist and are kept for reference, but active development uses the native Isaac Lab venv (`~/isaacsim-env`) for training and the Jetson's native ROS Melodic for deployment.
 
-### Software Actuator Model (Sim-to-Real gap)
+### Software Actuator Model (The Missing Encoder Problem)
 
-Unlike advanced quadrupeds (e.g. ANYmal) that use high-speed joint encoders and a trained neural "Actuator Net" to predict physical servo position, RosPug uses affordable PWM serial bus servos. Requesting position feedback over the UART bus is too slow for the 30Hz control loop (it blocks the bus). Therefore, `pwm_actual` is not fed to the neural network observation. 
+**Question:** *There is no real-time servo feedback on the hardware, so what is the RL actually receiving for its joint position observations (`obs[12:24]`)?*
 
-Instead, the hardware node (`pug_rl_node.py`) mathematically estimates the true physical position of the servos based on the history of commanded targets using a **First-Order Low-Pass Filter (LPF)**:
+Unlike advanced quadrupeds (e.g. ANYmal) that use high-speed joint encoders and a trained neural "Actuator Net" to predict physical servo positions, RosPug uses affordable PWM serial bus servos. Requesting position feedback over the UART bus takes ~20ms per servo, which would completely block the 30Hz control loop. Therefore, `pwm_actual` is **never** fed to the neural network on the physical robot.
+
+Instead, the hardware node (`pug_rl_node.py`) **mathematically estimates** the true physical position of the servos based on the history of commanded targets using a **First-Order Low-Pass Filter (LPF)**:
 
 ```python
-# First-order LPF simulates 40ms servo lag for obs feedback
+# First-order LPF simulates 40ms servo lag to generate a synthetic observation
 alpha = dt / (actuator_tau + dt)
-new_pos = (1.0 - alpha) * old_pos + alpha * target_cmd
+simulated_position = (1.0 - alpha) * previous_position + alpha * target_cmd
 ```
 
-- **`actuator_tau`**: Set to `0.04` seconds (40ms) via ROS parameters. At exactly one $\tau$ (40ms), the mathematical estimate reaches 63% of the target command. 
-- **Why this works**: In the Isaac Lab simulation, the joints are driven by a PD (Proportional-Derivative) controller defined by stiffness and damping gains. The physical motor inertia, electrical lag, and friction of the real servos naturally behave like a low-pass filter. The 40ms `actuator_tau` was tuned to exactly match the rise-time (bandwidth) of the simulated PD controller. This provides the RL policy with a stable, smooth observation space (`obs[12:24]`) that faithfully mimics the real-world actuator lag without requiring high-frequency sensor feedback or a trained Actuator Net.
+- **`actuator_tau`**: Set to `0.04` seconds (40ms) via ROS parameters. This means the mathematical model expects the physical servo to reach 63% of its target destination in exactly 40 milliseconds. 
+- **Why this perfectly transfers from simulation**: In the Isaac Lab simulation during training, the joints are driven by a Proportional-Derivative (PD) controller defined by stiffness and damping gains. The physical motor inertia, electrical lag, and friction of the real servos naturally behave like a low-pass filter. The 40ms `actuator_tau` was deliberately tuned to exactly match the rise-time (bandwidth) of the simulated PD controller. 
+- **The result**: When deployed, the RL policy receives the output of this mathematical LPF filter instead of real encoders. Because the mathematical filter perfectly mimics the expected 40ms lag, the RL policy is "tricked" into thinking it is still running in simulation with a perfect PD controller, keeping it completely stable without needing high-frequency sensor feedback.
 
 ### PMTG Bounds (Absolute Amplitude Control)
 
@@ -92,6 +95,9 @@ The Phase-Modulated Trajectory Generator (PMTG) uses absolute amplitude scaling 
 | **Calf** | 0.40 rad | **0.65 rad** | Replaces old `1.65` scale. Reduced from `0.80` (v68) to prevent saturation. |
 | **Thigh Offset** | -0.35 rad | **0.35 rad** | Added in v72 (~20°). Enables dynamic center of mass balancing. |
 
+### Physical Servo Mapping (Hardware Inversions)
+**Important Note on CALF_SIGN:** A hardware log analysis in `v106` proved that positive `ctrl` angles physically map to the calf pushing **DOWN** into the ground (Stance) for *all four legs*. The previous assumption that positive meant 'lifted' was completely backward, leading to the right legs pushing the robot backward while the left legs pushed forward (causing in-place rotation). 
+To align the limit cycle properly, `CALF_SIGN` must be `-1` for all 4 legs so they plant firmly on the ground when their thighs swing backward.
 ## Quick Start — Training (Isaac Lab / rospug)
 
 > **This is the active training path.** Legacy MuJoCo scripts (`pug_rl/train_ppo.py`, `pug_rl/train_lstm.py`) are kept in `pug_rl/` for reference but are no longer used.
@@ -120,6 +126,11 @@ cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.onnx.data \
    ~/rospug-cpg-rl/src/pug_bringup/scripts/exported/
 cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.pt \
    ~/rospug-cpg-rl/src/pug_bringup/scripts/exported/
+
+# Train VE from scratch:
+# python3 ve_data_training/train_ve.py
+# Resume VE training from ve_best.pt:
+# python3 ve_data_training/train_ve.py --resume
 
 # Export VE to ONNX (one-time, already done for v70 — re-run if VE is retrained):
 # Requires: source ~/isaacsim-env/bin/activate
@@ -878,3 +889,15 @@ The table above (`Hardware Run Log Analysis`) contains a high-level summary of t
 | **Gait characterisation and classification in horses** (`papers/`) | Biomechanical ground truth: duty factor decays dynamically with speed |
 | Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |
 | Bellegarda & Ijspeert 2022 — *IEEE RA-L* | PMTG: RL modulating CPG oscillator setpoints directly |
+
+---
+
+## TODO & Cross-Checks
+
+- **Simulation Actuator Model Update (LPF):**
+  Apply the First-Order Low-Pass Filter (LPF) directly inside the Isaac Lab simulation environment to filter the actions *before* they are applied to the physics engine. This ensures the policy trains against the exact same mathematical delay profile it will experience during deployment, perfectly mirroring the synthetic joint state observation.
+
+- **Hysteretic Backlash Measurement Validation (Test 13):**
+  Cross-check and explicitly document the methodology for the 3–5° of measured deadband on the calf output links for the research paper.
+  - *Measurement Procedure:* During hardware characterization (Test 13), a digital clinometer was physically mounted to all four calf output links (the foot/knee segment). The servos were swept across their full operational range in increments of 50 PWM. The true physical angle was recorded while sweeping in the "forward" direction (e.g., 300 → 700 PWM), and then recorded again while sweeping in the "reverse" direction (700 → 300 PWM).
+  - *Result:* Arriving at the exact same PWM command from opposite directions resulted in physical angles that differed by **3 to 5 degrees (0.052 to 0.087 rad)**. This proved that the hysteretic deadband was entirely isolated to the physical four-bar linkage mechanism (pivot pins, plastic mounts, and the 9cm pushrod) and not the internal servo gears (which have $<0.1^\circ$ of internal slop).

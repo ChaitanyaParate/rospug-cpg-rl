@@ -162,7 +162,7 @@ def _decode_pmtg_action(action: np.ndarray):
         ]
     )
     thigh_offset = np.array(
-        [PMTG_THIGH_OFFSET_MAX * _tanh(action[k]) for k in range(12, 16)]
+        [PMTG_THIGH_OFFSET_MAX * _sigmoid(action[k]) for k in range(12, 16)]
     )
     return thigh_amp, hip_signed, calf_amp, thigh_offset
 
@@ -1584,41 +1584,36 @@ class PugRLNode:
         CN = {leg: calf_pwm_to_rad(500.0, leg=leg) for leg in ("FL", "FR", "BL", "BR")}
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
-        # Calf (ID3, <500=Up): FR linkage is physically inverted — servo moves opposite to BL/BR.
-        # v102 confirmed: cmd swing=472(<500=Up cmd), actual swing=509(>500=Down physical).
-        # Fix: negate ctrl[10] so the commanded angle goes the correct physical direction.
-        # Also removing the +12 offset (was compensating servo fighting the inverted linkage).
-        pwm[0] = rad_to_calf_pwm(CN["FR"] - ctrl[10], leg="FR")
-
-        # Thigh (ID2, center=300): -(ctrl) maps sim-backward to HW-backward
-        pwm[4] = -(ctrl[6]) * RAD_TO_PWM + 300
-        # Hip (ID1, <500=Out): +(ctrl) moves hip inward (PWM↑)
-        pwm[8] = +(ctrl[2]) * RAD_TO_PWM + 500
+        # Calf (ID3, <500=Up): rad_to_calf_pwm maps CN + ctrl to correct PWM
+        pwm[0] = rad_to_calf_pwm(CN["FR"] + ctrl[10], leg="FR")
+        # Thigh (ID2, center=300): +(ctrl) maps sim-forward to HW-forward (>300)
+        pwm[4] = +(ctrl[6]) * RAD_TO_PWM + 300
+        # Hip (ID1, <500=Out): -(ctrl) moves hip outward (PWM↓)
+        pwm[8] = -(ctrl[2]) * RAD_TO_PWM + 500
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
-        # Calf (ID6, >500=Up): FL LUT has neg slope, CN - ctrl[8] maps to correct PWM
-        pwm[1] = rad_to_calf_pwm(CN["FL"] - ctrl[8], leg="FL")
-        # Thigh (ID5, center=700): -(ctrl) maps sim-backward to HW-backward
-        pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700
-        # Hip (ID4, >500=Out): -(ctrl) moves hip outward (PWM↑)
-        pwm[9] = -(ctrl[0]) * RAD_TO_PWM + 500
+        # Calf (ID6, >500=Up): rad_to_calf_pwm maps CN + ctrl to correct PWM
+        pwm[1] = rad_to_calf_pwm(CN["FL"] + ctrl[8], leg="FL")
+        # Thigh (ID5, center=700): +(ctrl) maps sim-forward to HW-forward (<700)
+        pwm[5] = +(ctrl[4]) * RAD_TO_PWM + 700
+        # Hip (ID4, >500=Out): +(ctrl) moves hip outward (PWM↑)
+        pwm[9] = +(ctrl[0]) * RAD_TO_PWM + 500
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
-        # Calf (ID9, <500=Up): rad_to_calf_pwm maps CN + ctrl[11] to correct PWM
+        # Calf (ID9, <500=Up): rad_to_calf_pwm maps CN + ctrl to correct PWM
         pwm[2] = rad_to_calf_pwm(CN["BR"] + ctrl[11], leg="BR")
-
-        # Thigh (ID8, center=300): -(ctrl) maps sim-backward to HW-backward
-        pwm[6] = -(ctrl[7]) * RAD_TO_PWM + 300
-        # Hip (ID7, >500=Out): -(ctrl) moves hip outward (PWM↓)
-        pwm[10] = -(ctrl[3]) * RAD_TO_PWM + 500
+        # Thigh (ID8, center=300): +(ctrl) maps sim-forward to HW-forward (>300)
+        pwm[6] = +(ctrl[7]) * RAD_TO_PWM + 300
+        # Hip (ID7, >500=Out): +(ctrl) moves hip outward (PWM↑)
+        pwm[10] = +(ctrl[3]) * RAD_TO_PWM + 500
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
-        # Calf (ID12, >500=Up): BL LUT has pos slope, CN + ctrl[9] maps to correct PWM
+        # Calf (ID12, >500=Up): rad_to_calf_pwm maps CN + ctrl to correct PWM
         pwm[3] = rad_to_calf_pwm(CN["BL"] + ctrl[9], leg="BL")
-        # Thigh (ID11, center=700): -(ctrl) maps sim-backward to HW-backward
-        pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700
-        # Hip (ID10, <500=Out): +(ctrl) moves hip inward (PWM↑)
-        pwm[11] = +(ctrl[1]) * RAD_TO_PWM + 500
+        # Thigh (ID11, center=700): +(ctrl) maps sim-forward to HW-forward (<700)
+        pwm[7] = +(ctrl[5]) * RAD_TO_PWM + 700
+        # Hip (ID10, <500=Out): -(ctrl) moves hip outward (PWM↓)
+        pwm[11] = -(ctrl[1]) * RAD_TO_PWM + 500
 
         # ── Per-servo hard limits from physical calibration (ROSPug 12-Servo Calibrator) ──
         # Source: physical end-stop sweep on real hardware, 2023-03-02.
@@ -2143,24 +2138,7 @@ class PugRLNode:
             )
 
             # ── Enforce diagonal symmetry on thigh offsets ────────────────────
-            # The policy can learn asymmetric offsets that work in sim but cause
-            # rotation on real hardware (v97: RF=+0.076 vs LF/LB/RB≈-0.67 →
-            # 42 PWM L/R imbalance → strong CW yaw).
-            # In trot, diagonal pairs (LF+RB idx 0,3 and LB+RF idx 1,2) should
-            # be symmetric. Averaging each pair removes cross-diagonal asymmetry.
-            avg_01 = (thigh_offset_new[0] + thigh_offset_new[3]) / 2.0  # LF+RB
-            avg_12 = (thigh_offset_new[1] + thigh_offset_new[2]) / 2.0  # LB+RF
-            thigh_offset_new[0] = thigh_offset_new[3] = avg_01
-            thigh_offset_new[1] = thigh_offset_new[2] = avg_12
-
-            # ── Clip offset to ±50% of per-leg amplitude ──────────────────────
-            # v103: policy saturates offset (~0.15 rad) ≥ amplitude (~0.15 rad).
-            # When |offset| ≥ amp the oscillation centre crosses neutral and the
-            # stance leg sweeps FORWARD → robot walks backward.
-            # Clip to ±0.5*amp keeps propulsion direction correct.
-            for i in range(4):
-                max_off = 0.5 * thigh_amp_new[i]
-                thigh_offset_new[i] = np.clip(thigh_offset_new[i], -max_off, max_off)
+            # (Averaging removed per user request, allowing the policy to control asymmetric offsets)
 
             ctrl_trot_p = self._cpg_to_joints(
                 theta_trot,
@@ -2510,4 +2488,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v104 --
+# EOF - v105 --

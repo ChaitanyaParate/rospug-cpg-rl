@@ -43,7 +43,7 @@ from torch.utils.data import Dataset, DataLoader, random_split
 from torch.optim.lr_scheduler import CosineAnnealingLR
 
 # Speedup: Enable TensorFloat-32 (TF32) on Ampere+ GPUs
-torch.set_float32_matmul_precision('high')
+torch.set_float32_matmul_precision("high")
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -54,7 +54,7 @@ OBS_DIM = 54  # 54-dim proprioception per step (obs[6:60] from Isaac Lab env)
 #   + prev_action(16) + cpg_phase(8)
 OUTPUT_DIM = 3  # vx, vy, vz
 
-DEFAULT_EPOCHS = 300
+DEFAULT_EPOCHS = 500
 DEFAULT_LR = 2e-3  # Scaled up for larger batch size
 DEFAULT_BATCH = 8192  # Increased for much faster throughput
 DEFAULT_VAL_SPLIT = 0.1
@@ -103,7 +103,7 @@ class VelocityEstimatorMLP(nn.Module):
     """
 
     def __init__(
-        self, input_dim: int, hidden_dims: list = None, output_dim: int = OUTPUT_DIM
+        self, input_dim: int, hidden_dims: list = None, output_dim: int = OUTPUT_DIM, dropout: float = 0.0
     ):
         super().__init__()
         if hidden_dims is None:
@@ -113,6 +113,8 @@ class VelocityEstimatorMLP(nn.Module):
         in_d = input_dim
         for h in hidden_dims:
             layers += [nn.Linear(in_d, h), nn.ELU()]
+            if dropout > 0.0:
+                layers.append(nn.Dropout(p=dropout))
             in_d = h
         layers.append(nn.Linear(in_d, output_dim))
         self.net = nn.Sequential(*layers)
@@ -177,10 +179,24 @@ def train(args):
     val_indices = val_ds.indices
 
     # Model
-    model = VelocityEstimatorMLP(input_dim=input_dim).to(device)
+    model = VelocityEstimatorMLP(input_dim=input_dim, dropout=args.dropout).to(device)
     print(f"Model params: {sum(p.numel() for p in model.parameters()):,}")
 
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
+    if args.resume:
+        ckpt_path = os.path.join(OUT_DIR, "ve_best.pt")
+        if os.path.exists(ckpt_path):
+            ckpt = torch.load(ckpt_path, map_location=device, weights_only=True)
+            if "model_state_dict" in ckpt:
+                model.load_state_dict(ckpt["model_state_dict"])
+            else:
+                model.load_state_dict(ckpt)
+            print(f"Resumed weights from {ckpt_path}")
+        else:
+            print(
+                f"WARNING: --resume specified but {ckpt_path} not found. Starting from scratch."
+            )
+
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
     scheduler = CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
     loss_fn = nn.MSELoss()
 
@@ -190,8 +206,12 @@ def train(args):
         # ── Train ──
         model.train()
         train_loss = 0.0
-        for X_batch, Y_batch in fast_dataloader(dataset, train_indices, args.batch, shuffle=True):
-            X_batch, Y_batch = X_batch.to(device, non_blocking=True), Y_batch.to(device, non_blocking=True)
+        for X_batch, Y_batch in fast_dataloader(
+            dataset, train_indices, args.batch, shuffle=True
+        ):
+            X_batch, Y_batch = X_batch.to(device, non_blocking=True), Y_batch.to(
+                device, non_blocking=True
+            )
             pred = model(X_batch)
             loss = loss_fn(pred, Y_batch)
             optimizer.zero_grad()
@@ -204,8 +224,12 @@ def train(args):
         model.eval()
         val_loss = 0.0
         with torch.no_grad():
-            for X_batch, Y_batch in fast_dataloader(dataset, val_indices, args.batch * 2, shuffle=False):
-                X_batch, Y_batch = X_batch.to(device, non_blocking=True), Y_batch.to(device, non_blocking=True)
+            for X_batch, Y_batch in fast_dataloader(
+                dataset, val_indices, args.batch * 2, shuffle=False
+            ):
+                X_batch, Y_batch = X_batch.to(device, non_blocking=True), Y_batch.to(
+                    device, non_blocking=True
+                )
                 pred = model(X_batch)
                 val_loss += loss_fn(pred, Y_batch).item() * X_batch.shape[0]
         val_loss /= n_val
@@ -316,10 +340,17 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=DEFAULT_LR)
     parser.add_argument("--batch", type=int, default=DEFAULT_BATCH)
     parser.add_argument("--val_split", type=float, default=DEFAULT_VAL_SPLIT)
+    parser.add_argument("--dropout", type=float, default=0.2, help="Dropout probability for regularization")
+    parser.add_argument("--weight_decay", type=float, default=1e-4, help="L2 regularization penalty")
     parser.add_argument(
         "--eval",
         action="store_true",
         help="Run evaluation on saved checkpoint instead of training",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume training from ve_best.pt if it exists",
     )
     args = parser.parse_args()
 
