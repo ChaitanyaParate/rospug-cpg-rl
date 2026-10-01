@@ -54,10 +54,10 @@ OBS_DIM = 54  # 54-dim proprioception per step (obs[6:60] from Isaac Lab env)
 #   + prev_action(16) + cpg_phase(8)
 OUTPUT_DIM = 3  # vx, vy, vz
 
-DEFAULT_EPOCHS = 500
+DEFAULT_EPOCHS = 600
 DEFAULT_LR = 2e-3  # Scaled up for larger batch size
 DEFAULT_BATCH = 8192  # Increased for much faster throughput
-DEFAULT_VAL_SPLIT = 0.1
+DEFAULT_VAL_SPLIT = 0.2
 HIDDEN_DIMS = [512, 256, 128]
 
 DEFAULT_DATA_DIR = os.path.join(SCRIPT_DIR, "ve_dataset")
@@ -103,9 +103,13 @@ class VelocityEstimatorMLP(nn.Module):
     """
 
     def __init__(
-        self, input_dim: int, hidden_dims: list = None, output_dim: int = OUTPUT_DIM, dropout: float = 0.0
+        self,
+        input_dim,
+        hidden_dims=None,
+        output_dim=OUTPUT_DIM,
+        dropout=0.0,
     ):
-        super().__init__()
+        super(VelocityEstimatorMLP, self).__init__()
         if hidden_dims is None:
             hidden_dims = HIDDEN_DIMS
 
@@ -196,7 +200,9 @@ def train(args):
                 f"WARNING: --resume specified but {ckpt_path} not found. Starting from scratch."
             )
 
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.lr, weight_decay=args.weight_decay)
+    optimizer = torch.optim.Adam(
+        model.parameters(), lr=args.lr, weight_decay=args.weight_decay
+    )
     scheduler = CosineAnnealingLR(optimizer, T_max=args.epochs, eta_min=1e-6)
     loss_fn = nn.MSELoss()
 
@@ -340,8 +346,15 @@ if __name__ == "__main__":
     parser.add_argument("--lr", type=float, default=DEFAULT_LR)
     parser.add_argument("--batch", type=int, default=DEFAULT_BATCH)
     parser.add_argument("--val_split", type=float, default=DEFAULT_VAL_SPLIT)
-    parser.add_argument("--dropout", type=float, default=0.2, help="Dropout probability for regularization")
-    parser.add_argument("--weight_decay", type=float, default=1e-4, help="L2 regularization penalty")
+    parser.add_argument(
+        "--dropout",
+        type=float,
+        default=0.2,
+        help="Dropout probability for regularization",
+    )
+    parser.add_argument(
+        "--weight_decay", type=float, default=1e-4, help="L2 regularization penalty"
+    )
     parser.add_argument(
         "--eval",
         action="store_true",

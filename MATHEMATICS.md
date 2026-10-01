@@ -132,7 +132,7 @@ $$q_\text{thigh}^{(\ell)} = s_t^{(\ell)}\,\left[(A_T + \Delta_\text{thigh}^{(\el
 
 | Symbol | Value | Description |
 |---|---|---|
-| $s_t^{(\ell)}$ | LF:−1, LB:−1, RF:+1, RB:+1 | `THIGH_SIGN` |
+| $s_t^{(\ell)}$ | LF:+1, LB:+1, RF:−1, RB:-1 | `THIGH_SIGN` |
 | $A_T$ | 0.125 rad | `THIGH_AMP` (base amplitude) |
 | $\delta_T$ | 0.0 | `FRONT_THIGH_OFFSET` (must stay 0; lean encoded in `init_state`) |
 
@@ -148,7 +148,7 @@ $$q_\text{calf}^{(\ell)} = s_c^{(\ell)}\cdot\max\!\left(A_C\,\theta_{\text{cpg,c
 
 | Symbol | Value | Description |
 |---|---|---|
-| $s_c^{(\ell)}$ | LF:−1, LB:−1, RF:+1, RB:+1 | `CALF_SIGN` |
+| $s_c^{(\ell)}$ | LF:+1, LB:+1, RF:−1, RB:-1 | `CALF_SIGN` |
 | $A_C$ | 0.56 rad (front) | `CALF_AMP` |
 | Rear trot boost | $\times 1.30$ | From `BACK_CALF_AMP = 1.30 × HW_CALF_SCALE` (v56: reduced from 1.65) |
 
@@ -559,7 +559,7 @@ $$\mathbf{v}[k] \leftarrow \mathrm{clip}(\mathbf{v}[k],\; -v_\text{max},\; v_\te
 
 **The Problem:** PWM servos have no high-speed encoders. Requesting encoder positions over the UART bus takes ~20ms per servo, which would block and destroy the 30Hz control loop. Therefore, the neural network *never* receives real physical positions (`pwm_actual`) for its joint state observation.
 
-**The Solution:** Joint position and velocity are synthesised using a first-order LPF mimicking the real servo lag ($\tau_a = 40\,\text{ms}$):
+**The Solution:** Joint position and velocity are synthesised using a Software Actuator Model. A physical servo with damping and inertia is modeled as a continuous first-order system with transfer function $H(s) = \frac{1}{\tau_a s + 1}$. Discretizing this via the Backward Euler method for a control loop of step size $\Delta t$ yields the exact Exponential Moving Average (EMA) used as our low-pass filter ($\tau_a = 40\,\text{ms}$):
 
 $$\alpha_a = \frac{\Delta t}{\tau_a + \Delta t}, \qquad q[k] = (1 - \alpha_a)\,q[k-1] + \alpha_a\,q^*[k], \qquad \dot{q}[k] = \frac{q[k] - q[k-1]}{\Delta t}$$
 

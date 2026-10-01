@@ -72,7 +72,9 @@ Two separate environments keep the RL training stack and the ROS deployment stac
 
 Unlike advanced quadrupeds (e.g. ANYmal) that use high-speed joint encoders and a trained neural "Actuator Net" to predict physical servo positions, RosPug uses affordable PWM serial bus servos. Requesting position feedback over the UART bus takes ~20ms per servo, which would completely block the 30Hz control loop. Therefore, `pwm_actual` is **never** fed to the neural network on the physical robot.
 
-Instead, the hardware node (`pug_rl_node.py`) **mathematically estimates** the true physical position of the servos based on the history of commanded targets using a **First-Order Low-Pass Filter (LPF)**:
+Instead, the hardware node (`pug_rl_node.py`) **mathematically estimates** the true physical position of the servos based on the history of commanded targets using a **Software Actuator Model**. 
+
+This model is derived from standard Control Theory. A perfect physical motor with inertia and damping is modeled as a continuous first-order system with the transfer function $H(s) = \frac{1}{\tau s + 1}$, where $\tau$ is the time constant. When discretized for a software control loop running at a specific frequency (step time $dt$) using the Backward Euler method, this results in the exact **Exponential Moving Average (EMA)** equation used in our code:
 
 ```python
 # First-order LPF simulates 40ms servo lag to generate a synthetic observation
@@ -98,6 +100,9 @@ The Phase-Modulated Trajectory Generator (PMTG) uses absolute amplitude scaling 
 ### Physical Servo Mapping (Hardware Inversions)
 **Important Note on CALF_SIGN:** A hardware log analysis in `v106` proved that positive `ctrl` angles physically map to the calf pushing **DOWN** into the ground (Stance) for *all four legs*. The previous assumption that positive meant 'lifted' was completely backward, leading to the right legs pushing the robot backward while the left legs pushed forward (causing in-place rotation). 
 To align the limit cycle properly, `CALF_SIGN` must be `-1` for all 4 legs so they plant firmly on the ground when their thighs swing backward.
+
+**Important Note on IMU Orientation:** A log analysis in `v107` revealed that the physical IMU board on the hardware is mounted **rotated 180° around the Z-axis** relative to standard ROS frames (meaning physical X points backwards, and Y points right). When the physical robot tilted Nose UP, the backward-facing IMU reported Positive Pitch (which corresponds to Nose DOWN in the simulation). The RL policy reacted to this fake "Nose DOWN" state by throwing all legs forward to catch itself, forcing a backward squat and creating a positive feedback loop that dropped the back knees to the ground. 
+To fix this, `pug_rl_node.py` explicitly inverts the `ax, ay, gx, gy` readings and their associated calibration biases immediately upon receiving them from `board.get_imu()`, perfectly aligning the IMU with the Isaac Lab simulation frame (`X=Forward, Y=Left`).
 ## Quick Start — Training (Isaac Lab / rospug)
 
 > **This is the active training path.** Legacy MuJoCo scripts (`pug_rl/train_ppo.py`, `pug_rl/train_lstm.py`) are kept in `pug_rl/` for reference but are no longer used.

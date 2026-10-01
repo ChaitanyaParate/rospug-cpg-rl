@@ -405,9 +405,9 @@ def calf_pwm_to_rad(pwm: float, leg: str = "FL") -> float:
 # Subtract these before computing roll/pitch to prevent steady-state drift.
 # Source: hw_characterisation.json test10_imu (run 2023-03-02, full static characterisation).
 # Re-measure after battery replacement or if robot is physically disassembled.
-IMU_GYRO_BIAS = np.array([0.0147, 0.0015, -0.0013])  # rad/s [x, y, z]
+IMU_GYRO_BIAS = np.array([-0.0147, -0.0015, -0.0013])  # rad/s [x, y, z] (X/Y inverted for ROS frame)
 IMU_ACCEL_BIAS = np.array(
-    [0.081, 0.730, 0.000]
+    [-0.081, -0.730, 0.000]
 )  # m/s²  [x, y, z] (z excluded: absorbed by gravity subtraction)
 
 # SYNLOCO-VE constants (must match train_ve.py / collect_ve_data.py)
@@ -1207,9 +1207,10 @@ class PugRLNode:
 
         q = msg.orientation
         la = msg.linear_acceleration
-        # Subtract measured sensor bias before any use
-        ax = la.x - IMU_ACCEL_BIAS[0]
-        ay = la.y - IMU_ACCEL_BIAS[1]
+        # The IMU board is mounted rotated 180 degrees around Z.
+        # Raw: X=Backwards, Y=Right. ROS requires: X=Forwards, Y=Left.
+        ax = -la.x - IMU_ACCEL_BIAS[0]
+        ay = -la.y - IMU_ACCEL_BIAS[1]
         az = la.z  # Z bias excluded — absorbed by gravity subtraction downstream
         self._accel_body[:] = [ax, ay, az]
 
@@ -1241,10 +1242,11 @@ class PugRLNode:
 
         av = msg.angular_velocity
         # Subtract measured gyro bias and apply 3-sample per-axis median filter.
+        # Flip X and Y to match ROS frame.
         raw_gyro = np.array(
             [
-                av.x - IMU_GYRO_BIAS[0],
-                av.y - IMU_GYRO_BIAS[1],
+                -av.x - IMU_GYRO_BIAS[0],
+                -av.y - IMU_GYRO_BIAS[1],
                 av.z - IMU_GYRO_BIAS[2],
             ]
         )
@@ -1269,6 +1271,11 @@ class PugRLNode:
             imu_data = self.board.get_imu()
             if imu_data is not None:
                 ax, ay, az, gx, gy, gz = imu_data
+                
+                # The IMU board is mounted rotated 180 degrees around Z.
+                # Flip X and Y axes to match ROS frame (X=Forwards, Y=Left).
+                ax, ay, gx, gy = -ax, -ay, -gx, -gy
+
                 # Subtract measured sensor biases before computing roll/pitch
                 ax -= IMU_ACCEL_BIAS[0]
                 ay -= IMU_ACCEL_BIAS[1]
