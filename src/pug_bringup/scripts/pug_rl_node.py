@@ -4,7 +4,7 @@
 pug_rl_node.py -- ROSpug Hardware RL Policy Deployment Node
 ============================================================
 Loads a trained PPO ONNX policy (Isaac Lab export) and drives the physical
-ROSpug 12-DOF quadruped at CTRL_HZ=30 Hz (matches Isaac Lab decimation=4
+ROSpug 12-DOF quadruped at CTRL_HZ=20 Hz (matches Isaac Lab decimation=4
 at 120 Hz physics rate). Also supports Gazebo simulation via _sim:=true.
 
 Hardware path (default):
@@ -107,7 +107,7 @@ _tanh = math.tanh
 # ── PMTG amplitude bounds (must match rospug_env_cfg.py) ─────────────────────
 PMTG_THIGH_AMP_MIN = 0.06  # rad (reverted from -0.175 to prevent backward marching)
 PMTG_THIGH_AMP_MAX = 0.35  # rad (20.05 deg) — hardware safe upper limit
-PMTG_THIGH_OFFSET_MAX = 0.35  # rad (20.05 deg) — matches sim. With -(ctrl) sign fix in
+PMTG_THIGH_OFFSET_MAX = 0.20  # rad (11.46 deg) — matches sim. With -(ctrl) sign fix in
 # _action_to_pwm, the policy's negative rear offsets now correctly map to forward on HW.
 PMTG_HIP_AMP_MAX = 0.20  # rad  (signed: tanh output range)
 PMTG_CALF_AMP_MIN = 0.40  # rad  (all legs)
@@ -131,13 +131,13 @@ def _decode_pmtg_action(action: np.ndarray):
     action[0:4]  = thigh_amp logits  → sigmoid → [THIGH_MIN, THIGH_MAX]
     action[4:8]  = hip_signed logits → tanh    → [-HIP_MAX,  +HIP_MAX]
     action[8:12] = calf_amp logits   → sigmoid → [CALF_MIN,  CALF_MAX_FRONT/REAR]
-    action[12:16]= thigh_offset logits → tanh → [-OFFSET_MAX, +OFFSET_MAX]
+    action[12:16]= thigh_offset logits → sigmoid → [0, +OFFSET_MAX]
 
     Returns:
         thigh_amp    (4,) ndarray in [PMTG_THIGH_AMP_MIN, PMTG_THIGH_AMP_MAX]
         hip_signed   (4,) ndarray in [-PMTG_HIP_AMP_MAX,  +PMTG_HIP_AMP_MAX]
         calf_amp     (4,) ndarray in [PMTG_CALF_AMP_MIN,  MAX_FRONT or MAX_REAR]
-        thigh_offset (4,) ndarray in [-PMTG_THIGH_OFFSET_MAX, +PMTG_THIGH_OFFSET_MAX]
+        thigh_offset (4,) ndarray in [0, +PMTG_THIGH_OFFSET_MAX]
     LEG ORDER: [lf=0, lb=1, rf=2, rb=3]
     """
     thigh_amp = np.array(
@@ -259,10 +259,7 @@ except ImportError:
     _TORCH_AVAILABLE = False
 
 # ── Constants (mirrors Isaac Lab rospug_env.py) ───────────────────────────────
-CTRL_HZ = 30  # Must match Isaac Lab decimation=4 @ 120Hz physics
-DT_CTRL = 1.0 / CTRL_HZ
 DT_PHYS = 0.001  # CPG integrates at 1 kHz for smooth oscillation
-SUBSTEPS = int(DT_CTRL / DT_PHYS)  # 33 physics steps per policy step
 
 # ── Action decode scales (must match rospug_env.py _pre_physics_step) ─────────
 # v51 analysis: rear hip actions saturating at -1.0 for lb/rb (mean=-0.94/-0.92),
@@ -271,10 +268,10 @@ SUBSTEPS = int(DT_CTRL / DT_PHYS)  # 33 physics steps per policy step
 # express full yaw correction at lower gain.
 THIGH_DELTA_SCALE = 0.12  # v52 fix: reduced from 0.15 (sat_frac was 0.71)
 HIP_DELTA_SCALE = 0.20  # v52 fix: reduced from 0.28 (lb/rb mean action=-0.94/-0.92)
-K_ROLL = 0.15  # v98 fix: was 0.8 — caused ±160 PWM hip cmds when roll reached ±48°
+K_ROLL = 0.8  # Restored to 0.8 to match simulation training environment
 # (K_ROLL=0.8 matches sim, but sim stays near-level; HW startup rolls cause runaway
 # hip saturation that blocks servos and grinds legs together).
-# 0.15 allows ±18 PWM roll correction, leaving room for policy hip contribution.
+# Restoring to 0.8 ensures sim-to-real parity.
 K_PITCH = 0.25  # IMU pitch compensation on thighs (open-loop stabilization)
 # Positive pitch (nose-down) → front thighs push back, rear forward
 
@@ -405,7 +402,9 @@ def calf_pwm_to_rad(pwm: float, leg: str = "FL") -> float:
 # Subtract these before computing roll/pitch to prevent steady-state drift.
 # Source: hw_characterisation.json test10_imu (run 2023-03-02, full static characterisation).
 # Re-measure after battery replacement or if robot is physically disassembled.
-IMU_GYRO_BIAS = np.array([-0.0147, -0.0015, -0.0013])  # rad/s [x, y, z] (X/Y inverted for ROS frame)
+IMU_GYRO_BIAS = np.array(
+    [-0.0147, -0.0015, -0.0013]
+)  # rad/s [x, y, z] (X/Y inverted for ROS frame)
 IMU_ACCEL_BIAS = np.array(
     [-0.081, -0.730, 0.000]
 )  # m/s²  [x, y, z] (z excluded: absorbed by gravity subtraction)
@@ -500,7 +499,9 @@ class PugRLNode:
         self.cmd_vx = 0.0
         self.cmd_vy = 0.0
         self.cmd_yaw = 0.0
-        self._ctrl_hz = int(rospy.get_param("~ctrl_hz", CTRL_HZ))
+        self._ctrl_hz = int(rospy.get_param("~ctrl_hz", 20))
+        self._dt_ctrl = 1.0 / self._ctrl_hz
+        self._substeps = int(self._dt_ctrl / DT_PHYS)
         ctrl_hz = self._ctrl_hz  # local alias for readability below
         self.recurrent = rospy.get_param("~recurrent", False)
         self.sim = rospy.get_param("~sim", False)
@@ -1015,9 +1016,9 @@ class PugRLNode:
         if self.sim:
             # Gazebo: run CPG warm-up so the physics engine settles
             rospy.loginfo("[pug_rl] CPG warm-up (0.5 s in simulation time) ...")
-            warm_control_steps = int(0.5 / DT_CTRL)
+            warm_control_steps = int(0.5 / self._dt_ctrl)
             for _ in range(warm_control_steps):
-                for _ in range(SUBSTEPS):
+                for _ in range(self._substeps):
                     theta_walk = self._cpg_walk.step(DT_PHYS)
                     self._cpg_trot.step(DT_PHYS)
                 ctrl = self._cpg_to_joints(
@@ -1147,10 +1148,10 @@ class PugRLNode:
 
             rospy.loginfo("[pug_rl] Stand complete — handing control to RL policy")
 
-            stand_steps = int(1.0 / DT_CTRL)
+            stand_steps = int(1.0 / self._dt_ctrl)
 
             # Also advance CPG in the background so it starts from a consistent phase
-            for _ in range(stand_steps * SUBSTEPS):
+            for _ in range(stand_steps * self._substeps):
                 self._cpg_trot.step(DT_PHYS)
                 self._cpg_walk.step(DT_PHYS)
 
@@ -1271,7 +1272,7 @@ class PugRLNode:
             imu_data = self.board.get_imu()
             if imu_data is not None:
                 ax, ay, az, gx, gy, gz = imu_data
-                
+
                 # The IMU board is mounted rotated 180 degrees around Z.
                 # Flip X and Y axes to match ROS frame (X=Forwards, Y=Left).
                 ax, ay, gx, gy = -ax, -ay, -gx, -gy
@@ -1353,11 +1354,8 @@ class PugRLNode:
             # Base offsets computed dynamically from forward velocity (Robilliard 2007)
             v = abs(self.cmd_vx)
             if gait_id == 1:
-                # v99/v100 fix: was 0.65-0.70. Reduced to 0.60-0.65 to give servo more
-                # swing time (was ground-locked at 67% duty). At 60% duty swing=40%
-                # of cycle = 320ms at 1.25Hz. v101 at 55% duty caused rotation
-                # (insufficient stance traction), so compromised to 0.60-0.65.
-                dynamic_duty_factor = max(0.60, min(0.65, 0.65 - 0.10 * v))
+                # Matches rospug_env.py trot duty factor scaling
+                dynamic_duty_factor = max(0.65, min(0.70, 0.70 - 0.10 * v))
             else:
                 dynamic_duty_factor = max(0.75, min(0.80, 0.80 - 0.10 * v))
 
@@ -1591,34 +1589,44 @@ class PugRLNode:
         CN = {leg: calf_pwm_to_rad(500.0, leg=leg) for leg in ("FL", "FR", "BL", "BR")}
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
-        # Calf (ID3, <500=Up): rad_to_calf_pwm maps CN + ctrl to correct PWM
-        pwm[0] = rad_to_calf_pwm(CN["FR"] + ctrl[10], leg="FR")
+        # Calf (ID3, <500=Up): negate ctrl because CALF_SIGN=-1 and CPG theta is
+        # negative during swing, producing positive ctrl during swing. We need
+        # positive ctrl → lower PWM → lift. So: CN - ctrl drives PWM < 500 = Up.
+        pwm[0] = rad_to_calf_pwm(CN["FR"] - ctrl[10], leg="FR")
         # Thigh (ID2, center=300): +(ctrl) maps sim-forward to HW-forward (>300)
         pwm[4] = +(ctrl[6]) * RAD_TO_PWM + 300
         # Hip (ID1, <500=Out): -(ctrl) moves hip outward (PWM↓)
         pwm[8] = -(ctrl[2]) * RAD_TO_PWM + 500
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
-        # Calf (ID6, >500=Up): rad_to_calf_pwm maps CN + ctrl to correct PWM
-        pwm[1] = rad_to_calf_pwm(CN["FL"] + ctrl[8], leg="FL")
-        # Thigh (ID5, center=700): +(ctrl) maps sim-forward to HW-forward (<700)
-        pwm[5] = +(ctrl[4]) * RAD_TO_PWM + 700
+        # Calf (ID6, >500=Up): FL LUT maps lower angle → higher PWM → UP.
+        # CN-ctrl during swing (ctrl>0): CN-ctrl < CN → lower angle → higher PWM → UP ✓
+        # CN-ctrl during stance (ctrl<0): CN-(-|x|)=CN+|x| → higher angle → lower PWM → DOWN ✓
+        # Same CN-ctrl convention as FR/BR. All four calves use CN-ctrl uniformly.
+        pwm[1] = rad_to_calf_pwm(CN["FL"] - ctrl[8], leg="FL")
+        # Thigh (ID5, center=700): negate ctrl for FL. THIGH_SIGN=-1 → ctrl is negative
+        # during stance (positive theta). +ctrl would drive PWM below 700 (forward) during
+        # stance, but propulsion requires PWM above 700 (backward). -ctrl fixes the phase:
+        # stance: -(negative)=positive → >700 → backward = propulsion ✓
+        # swing:  -(positive)=negative → <700 → forward = recovery ✓
+        pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700
         # Hip (ID4, >500=Out): +(ctrl) moves hip outward (PWM↑)
         pwm[9] = +(ctrl[0]) * RAD_TO_PWM + 500
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
-        # Calf (ID9, <500=Up): rad_to_calf_pwm maps CN + ctrl to correct PWM
-        pwm[2] = rad_to_calf_pwm(CN["BR"] + ctrl[11], leg="BR")
+        # Calf (ID9, <500=Up): negate ctrl — same convention as FR. Positive swing
+        # ctrl must drive PWM below 500 to lift the rear-right knee.
+        pwm[2] = rad_to_calf_pwm(CN["BR"] - ctrl[11], leg="BR")
         # Thigh (ID8, center=300): +(ctrl) maps sim-forward to HW-forward (>300)
         pwm[6] = +(ctrl[7]) * RAD_TO_PWM + 300
         # Hip (ID7, >500=Out): +(ctrl) moves hip outward (PWM↑)
         pwm[10] = +(ctrl[3]) * RAD_TO_PWM + 500
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
-        # Calf (ID12, >500=Up): rad_to_calf_pwm maps CN + ctrl to correct PWM
-        pwm[3] = rad_to_calf_pwm(CN["BL"] + ctrl[9], leg="BL")
-        # Thigh (ID11, center=700): +(ctrl) maps sim-forward to HW-forward (<700)
-        pwm[7] = +(ctrl[5]) * RAD_TO_PWM + 700
+        # Calf (ID12, >500=Up): use CN-ctrl uniformly. Same logic as FL above.
+        pwm[3] = rad_to_calf_pwm(CN["BL"] - ctrl[9], leg="BL")
+        # Thigh (ID11, center=700): negate ctrl for BL — same convention as FL.
+        pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700
         # Hip (ID10, <500=Out): -(ctrl) moves hip outward (PWM↓)
         pwm[11] = -(ctrl[1]) * RAD_TO_PWM + 500
 
@@ -1989,7 +1997,7 @@ class PugRLNode:
             # Bug Fix (Finding 2): measure gap between consecutive steps
             step_gap_ms = (t0 - t_last_step) * 1000.0
             t_last_step = t0
-            if step > 0 and step_gap_ms > 2.0 * DT_CTRL * 1000.0:
+            if step > 0 and step_gap_ms > 2.0 * self._dt_ctrl * 1000.0:
                 rospy.logwarn_throttle(
                     1.0,
                     f"[pug_rl] ⚠ LOOP STALL {step_gap_ms:.0f}ms at step {step}  "
@@ -2046,7 +2054,7 @@ class PugRLNode:
                 _decode_pmtg_action(self._prev_action)
             )
 
-            # Advance CPG (SUBSTEPS × DT_PHYS = DT_CTRL seconds of physics).
+            # Advance CPG (self._substeps × DT_PHYS = self._dt_ctrl seconds of physics).
             # CRITICAL: freeze CPG while in prepos (ctrl_policy=0, servos at neutral).
             # If we let the CPG run during prepos, the phase drifts far from 0 before
             # the first real command is issued — the ramp then sends violent mid-cycle
@@ -2057,7 +2065,7 @@ class PugRLNode:
             self._cpg_trot.omega[:] = omega_blend
 
             if not _in_prepos:
-                for _ in range(SUBSTEPS):
+                for _ in range(self._substeps):
                     theta_trot = self._cpg_trot.step(DT_PHYS)
             else:
                 # Frozen during prepos: read current y without advancing.
@@ -2118,7 +2126,7 @@ class PugRLNode:
 
             if self.open_loop:
                 inference_ms = 0.0
-                action = np.zeros(8, dtype=np.float32)
+                action = np.zeros(16, dtype=np.float32)
                 raw_action = action
             else:
                 # Policy inference — ONNX (Isaac Lab rsl_rl export)
@@ -2128,7 +2136,11 @@ class PugRLNode:
                     {self._input_name: obs_norm[None].astype(np.float32)},
                 )[0][0]
                 inference_ms = (time.time() - t_inf_start) * 1000.0
-                raw_action = np.clip(action, -1.0, 1.0)
+                # GPO transform: training applies beta_t * tanh(a / beta_t) in
+                # _pre_physics_step. At deploy time beta_t=1.0 (play mode), so this
+                # reduces to tanh(a). Hard clipping [-1,1] diverges from this at
+                # saturation — v111 shows 50% of steps saturated, making this material.
+                raw_action = np.tanh(action)
 
             # Apply Action EMA smoothing to prevent aggressive servo jitter
             action = (
@@ -2375,7 +2387,7 @@ class PugRLNode:
                 sep = "=" * 72
                 rospy.loginfo(f"[pug_rl] {sep}")
                 rospy.loginfo(
-                    f"[pug_rl] T={step/CTRL_HZ:.0f}s  step={step}  "
+                    f"[pug_rl] T={step/self._ctrl_hz:.0f}s  step={step}  "
                     f"GAIT={gait_name}  "
                     f"ω={omega_blend/(2*math.pi):.2f}Hz  inf={inference_ms:.1f}ms"
                 )
@@ -2495,4 +2507,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v105 --
+# EOF - v111 --

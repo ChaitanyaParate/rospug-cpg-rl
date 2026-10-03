@@ -6,13 +6,13 @@ collect_ve_data_isaac.py -- VE Dataset Collector (Isaac Lab)
 Rolls out the current PMTG policy inside Isaac Lab and collects
 proprioceptive history windows for training the SYNLOCO-VE velocity estimator.
 
-Feature vector per step (50-dim):
+Feature vector per step (54-dim):
   obs[6:9]   = angular velocity (clipped in env at ±5 rad/s during training)
   obs[9:12]  = projected gravity in body frame
   obs[12:24] = joint positions (relative to default)
   obs[24:36] = joint velocities
-  obs[36:48] = previous action (12-dim PMTG: thigh_amp + hip_signed + calf_amp)
-  obs[48:56] = CPG phase sin/cos x 4 thighs
+  obs[36:52] = previous action (16-dim PMTG: thigh_amp, hip, calf_amp, thigh_offset)
+  obs[52:60] = CPG phase sin/cos x 4 thighs
 
 Label (3-dim): root_lin_vel_b (clean, no noise) - ground truth vx, vy, vz
 

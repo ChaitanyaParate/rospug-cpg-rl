@@ -2,13 +2,13 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-> **Current stack (v106):** Trains a **16-dim PMTG absolute amplitude + dynamic offset** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. The entire control pipeline (simulation and hardware) is synchronized at **20 Hz**.
+> **Current stack (v111):** Trains a **16-dim PMTG absolute amplitude + dynamic offset** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. The entire control pipeline (simulation and hardware) is synchronized at **20 Hz**.
 >
 > **VE (Velocity Estimator):** SYNLOCO-VE 3-layer MLP (input 2700-dim, hidden 512→256→128, output 3, taking a 50-step history of 54-dim proprioceptive frames) is exported as `ve_best_scripted.onnx` and served via ONNX Runtime for 3.5× faster inference (0.03ms vs 0.10ms, no PyTorch dependency at runtime). Training includes dropout (p=0.2) and weight decay (1e-4) to prevent overfitting.
 >
 > **(Legacy, archived):** Earlier versions used (1) MuJoCo + Stable-Baselines3, and (2) an 8-dim residual delta architecture. All legacy scripts and runs are preserved in `docs/` and `pug_rl/` for reference but are **no longer the active training path.**
 
-The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4× calf_amp + 4× thigh_offset — as absolute PMTG commands decoded by `_decode_pmtg_action()` via sigmoid. The `thigh_offset` actions allow the policy to dynamically shift its center of mass for balancing asymmetrically (diagonal symmetry averaging is intentionally removed), completely removing the need for hardcoded structural URDF leans. The observation space is **60-dimensional** (due to the 16-dim previous action buffer).
+The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4× calf_amp + 4× thigh_offset — as absolute PMTG commands decoded by `_decode_pmtg_action()` via sigmoid to [0, 0.20]. The `thigh_offset` actions allow the policy to dynamically shift its center of mass for balancing asymmetrically (diagonal symmetry averaging is intentionally removed), completely removing the need for hardcoded structural URDF leans. The observation space is **60-dimensional** (due to the 16-dim previous action buffer).
 - **MLP (feedforward)** — RSL-RL PPO — fast inference at ~23 Hz on Jetson Nano, current deployment baseline.
 
 ---
@@ -21,9 +21,9 @@ The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4
 | Document | Description |
 |---|---|
 | **[README.md](README.md)** ← *you are here* | Top-level overview, architecture, hardware characterisation, run log table |
-| [hardware\_run\_log/README.md](hardware_run_log/README.md) | Full root-cause analyses for every hardware run (v2 to v103) |
+| [hardware\_run\_log/README.md](hardware_run_log/README.md) | Full root-cause analyses for every hardware run (v2 to v111) |
 | [hardware\_run\_log/v70/README.md](hardware_run_log/v70/README.md) | **Historic best run (v70)** — ONNX VE active (Note: preceded major kinematics fixes) |
-| [hardware\_run\_log/v103/README.md](hardware_run_log/v103/README.md) | **Current stable baseline (v103)** — All thigh/calf inversions, symmetry, and offset dominance fixed. |
+| [hardware\_run\_log/README.md](hardware_run_log/README.md) | **Current stable baseline (v111)** — All thigh/calf inversions, symmetry, and offset dominance fixed. |
 | [hardware\_run\_log/v70/v70\_log\_analysis.md](hardware_run_log/v70/v70_log_analysis.md) | Deep-dive: first/second half, per-recovery before/after, quarter trends, servo health |
 | [hardware\_run\_log/v69/README.md](hardware_run_log/v69/README.md) | v69 run (66.9s) — baseline before VE + hip penalty, v69 vs v70 comparison |
 
@@ -95,7 +95,7 @@ The Phase-Modulated Trajectory Generator (PMTG) uses absolute amplitude scaling 
 | **Hip** | 0.0 rad | **0.20 rad** | Replaces old `HIP_DELTA_SCALE`. Capped to prevent circling exploit. |
 | **Thigh** | 0.06 rad | **0.35 rad** | Reverted from -0.175 to prevent backward marching. |
 | **Calf** | 0.40 rad | **0.65 rad** | Replaces old `1.65` scale. Reduced from `0.80` (v68) to prevent saturation. |
-| **Thigh Offset** | -0.35 rad | **0.35 rad** | Added in v72 (~20°). Enables dynamic center of mass balancing. |
+| **Thigh Offset** | 0.0 rad | **0.20 rad** | Added in v72 (~11°). Enables dynamic center of mass balancing. |
 
 ### Physical Servo Mapping (Hardware Inversions)
 **Important Note on CALF_SIGN:** A hardware log analysis in `v106` proved that positive `ctrl` angles physically map to the calf pushing **DOWN** into the ground (Stance) for *all four legs*. The previous assumption that positive meant 'lifted' was completely backward, leading to the right legs pushing the robot backward while the left legs pushed forward (causing in-place rotation). 
@@ -113,14 +113,14 @@ source ~/isaacsim-env/bin/activate
 cd ~/rospug
 
 # Train from scratch (Run 36+ style)
-python scripts/rsl_rl/train.py --task RosPug-Direct-v0 --headless
+python scripts/rsl_rl/train.py --task Template-Rospug-Direct-v0 --headless
 
 # Resume from a specific checkpoint
-python scripts/rsl_rl/train.py --task RosPug-Direct-v0 --headless \
+python scripts/rsl_rl/train.py --task Template-Rospug-Direct-v0 --headless \
     --load_run 2026-09-08_10-50-53 --checkpoint model_4000.pt
 
 # Play / visualise a checkpoint
-python scripts/rsl_rl/play.py --task RosPug-Direct-v0 \
+python scripts/rsl_rl/play.py --task Template-Rospug-Direct-v0 \
     --load_run 2026-09-08_10-50-53 --checkpoint model_4000.pt
 
 # Export policy to ONNX (done automatically by play.py → logs/.../exported/)
@@ -139,7 +139,7 @@ cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.pt \
 
 # Export VE to ONNX (one-time, already done for v70 — re-run if VE is retrained):
 # Requires: source ~/isaacsim-env/bin/activate
-# python3 ve_data_training/export_ve_onnx.py
+# python3 export_ve_onnx.py
 # This generates ve_best_scripted.onnx from ve_best_scripted.pt.
 # Copy to Jetson:
 # scp src/pug_bringup/scripts/exported/ve_best_scripted.onnx \
@@ -217,7 +217,6 @@ If you intend to train or deploy in NVIDIA Isaac Sim, a standalone, physics-cali
 
 ```bash
 # Generate the Isaac Sim assets (no ROS installation required)
-python3 scripts/xacro_to_urdf.py --output isaac_sim_assets/pug.urdf --strip-gazebo
 
 # Copy the meshes into the asset folder
 mkdir -p isaac_sim_assets/meshes
@@ -292,7 +291,7 @@ The following constants at the top of `pug_rl_node.py` can be tuned to correct p
 ```python
 # ── Hardware Tuning Offsets (Radians) ─────────────────────
 # Positive = swing leg FORWARD, Negative = swing leg BACKWARD
-HW_THIGH_OFFSET_FRONT = 0.25   # Shift front thighs forward
+HW_THIGH_OFFSET_FRONT = 0.00   # Shift front thighs forward
 HW_THIGH_OFFSET_BACK  = 0.00   # Shift back thighs
 HW_CALF_OFFSET_FRONT  = 0.00
 HW_CALF_OFFSET_BACK   = 0.00
@@ -351,7 +350,7 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
     │           ├── policy.onnx         # ONNX policy (exported by play.py)
     │           ├── policy.onnx.data    # ONNX external data
     │           ├── policy.pt           # TorchScript policy (JIT export, kept for reference)
-    │           ├── obs_stats.npz       # Observation normaliser (mean + var, 56-dim, extracted manually)
+    │           ├── obs_stats.npz       # Observation normaliser (mean + var, 60-dim, extracted manually)
     │           └── ve_best_scripted.onnx  # VE model — ONNX export of ve_best_scripted.pt (3.5× faster, no PyTorch needed)
     ├── pug_description/                # URDF + meshes
     └── pug_driver/
@@ -379,7 +378,7 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 
 ## Hardware Characterisation — Key Measured Parameters
 
-> Full dataset: `src/pug_bringup/scripts/hw_characterisation.json`  
+> Full dataset (Source): `DATA/01_actuator_characterisation/hw_characterisation_all_tests.json`  
 > Full reference: `pug_rl/HW_CHARACTERISATION_README.md`  
 > All measurements are **unloaded (robot suspended)**. Loaded re-runs are the highest-priority remaining task.
 
@@ -387,12 +386,12 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 
 | Metric | Value | RL Impact |
 |--------|-------|-----------|
-| Mean RTT | **21.0 ms** | True observation delay |
-| RTT p5–p95 | **17–31 ms** | `ctrl_delay_range_ms` (calibrated in `rospug_env_cfg.py`) |
-| Effective observation rate | **46.9 Hz** | Cannot poll servos faster than this |
+| Mean RTT | **20.1 ms** | True observation delay |
+| RTT p5–p95 | **16.9–23.2 ms** | `ctrl_delay_range_ms` (calibrated in `rospug_env_cfg.py`) |
+| Effective observation rate | **49.0 Hz** | Cannot poll servos faster than this |
 | Command write rate (100 Hz, 12 servos) | ✅ **100.0 Hz** achieved | Policy can command at 100 Hz |
 | **Actual Closed-Loop Rate** | **~20–25 Hz** | MLP + telemetry drops rate to ~40–50ms step gaps |
-| Max RTT spike | 111.4 ms | Include in latency buffer; not a typical value |
+| Max RTT spike | 40.4 ms | Include in latency buffer; not a typical value |
 
 > ⚠️ **SDK Timing Bug (Fixed):** The Hiwonder SDK's `bus_servo_set_position` expects duration in **seconds** (it multiplies by 1000 internally). Passing millisecond values (e.g. 33) caused the STM32 to block the serial bus for 33 seconds, leading to immediate `STALE READ!` timeouts when trying to query servo positions. This was corrected in both `collect_actuator_data.py` and `pug_rl_node.py`.
 >
@@ -407,9 +406,9 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 | Metric | Hip | Thigh | Calf |
 |--------|-----|-------|------|
 | **-3 dB bandwidth (Bode)** | **5.5 Hz** | **5.5 Hz** | **5.5 Hz** |
-| Step rise time (large signal) | 120.3 ms | 78.4 ms | 100.7 ms |
-| Step settling time (2%) | 237.3 ms | 231.9 ms | 221.6 ms |
-| Internal Servo Backlash | 0.00021 rad | 0.00021 rad | 0.00168 rad |
+| Step rise time (large signal) | 79.4 ms | 119.8 ms | 80.2 ms |
+| Step settling time (2%) | 255.7 ms | 233.1 ms | 271.1 ms |
+| Internal Servo Backlash | 0.00419 rad | 0.00168 rad | 0.00147 rad |
 | External Output Play | N/A | N/A | **0.052–0.087 rad (3–5°)** |
 | Global MAE (Cubic Fits) | N/A (Linear) | N/A (Linear) | **0.0157 rad (0.90°)** |
 
@@ -468,9 +467,9 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | Servo IDs | Joints | Commanded Center (0 rad) | Encoder Readback (0 rad) | ctrl→PWM Direction | Physical Effect | Notes |
 |---|---|---|---|---|---|---|
 | 1 (FR_hip) | FR hip | **500** | **~395** | `-(ctrl)` → PWM↓ | PWM↑ moves front hips **Left** | Front hips are inverted vs back |
-| 4 (FL_hip) | FL hip | **500** | **~595** | `-(ctrl)` → PWM↑ | PWM↑ moves front hips **Left** | Front hips are inverted vs back |
+| 4 (FL_hip) | FL hip | **500** | **~595** | `+(ctrl)` → PWM↑ | PWM↑ moves front hips **Left** | Front hips are inverted vs back |
 | 7 (BR_hip) | BR hip | **500** | **~597** | `+(ctrl)` → PWM↑ | PWM↑ moves back hips **Right** | |
-| 10 (BL_hip) | BL hip | **500** | **~408** | `+(ctrl)` → PWM↓ | PWM↑ moves back hips **Right** | |
+| 10 (BL_hip) | BL hip | **500** | **~408** | `-(ctrl)` → PWM↓ | PWM↑ moves back hips **Right** | |
 
 
 > ⚠️ **Critical Physical Ground Truth:**
@@ -487,16 +486,16 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 > - `ID 11 (BL_thigh)`: PWM < 500 (or < 700) = Front (Forward), PWM > 500 (or > 700) = Back
 > - `ID 12 (BL_calf)`: PWM < 500 = Down (towards ground), PWM > 500 = Up (away from ground)
 
-### IMU (Static, Flat Surface, n=250)
+### IMU (Static, Flat Surface, n=249)
 
 | Axis | Gyro Bias (rad/s) | Gyro Noise σ | Accel Bias (m/s²) | Accel Noise σ |
 |------|-------------------|--------------|--------------------|---------------|
-| X (forward) | +0.01169 | 0.00229 | +0.046 | **0.238** |
-| Y (lateral / roll axis) | -0.00525 | **0.01423** | **+0.589** | 0.033 |
-| Z (vertical) | -0.00133 | 0.00261 | +0.052 (≈ g) | 0.162 |
+| X (forward) | +0.0147 | 0.0040 | +0.081 | 0.076 |
+| Y (lateral / roll axis) | +0.0015 | 0.0063 | +0.730 | 0.045 |
+| Z (vertical) | -0.0013 | 0.0081 | +9.854 (≈ g) | 0.041 |
 
-> ⚠️ Y-axis accel bias (+0.589 m/s²) and gyro noise (6× X/Z) are anomalously high — investigate before EKF integration.  
-> ⚠️ ROS driver hardcodes covariance at 0.0004; measured X-axis variance is **141× larger** (0.0566).  
+> ⚠️ Y-axis accel bias (+0.730 m/s²) is anomalously high — investigate before EKF integration.  
+> ⚠️ ROS driver hardcodes covariance at 0.0004; measured X-axis variance is **14× larger** (0.0058).  
 > ⚠️ `/ros_robot_controller/imu_raw` publishes empty quaternions (zeros). The `imu_filter` complementary filter in `driver.launch` is required to get valid orientation. The `pug_rl_node.py` contains an accelerometer-based fallback for the raw topic.
 
 ---
@@ -555,7 +554,7 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v100/` | — | — | 30 | **Calf Direction Inversion:** Calves were dragging (pushing down instead of up during swing). Audited and fixed all four calf signs against physical ground truth. |
 | `hardware_run_log/v101/` | — | — | 30 | **The Violent Jump:** Robot kicked violently on RL takeover. Root-caused to CPG timer running during `prepos` phase. Fixed by freezing CPG (`t=0`) until walking begins. |
 | `hardware_run_log/v102/` | — | — | 30 | **FR Calf Jammed:** FR_calf mechanically inverted compared to others. Jammed at limits. Fixed by inverting its specific `ctrl` mapping. |
-| `hardware_run_log/v103/` | — | — | 30 | **Backward Walk & Offset Dominance:** Stance legs sweeping forward because `thigh_offset` ≥ `thigh_amp`. Fixed by dynamically clipping `thigh_offset` to ±50% of amplitude. Forward walking restored! |
+| `hardware_run_log/v111/` | — | — | 20 | **Backward Walk & Offset Dominance:** Stance legs sweeping forward because `thigh_offset` ≥ `thigh_amp`. Fixed by dynamically clipping `thigh_offset` to ±50% of amplitude. Forward walking restored! |
 
 
 
@@ -640,7 +639,7 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 > 21. **Diagonal Offset Asymmetry (v97):** Unconstrained policy offsets caused 42-PWM left/right bias and strong CW turning. Fixed via `avg(LF,RB)` and `avg(LB,RF)`.
 > 22. **Calf Direction Inversion (v100):** CPG commanded UP but calves physically went DOWN. Remapped all four calf signs to ground truth slopes (two positive, two negative).
 > 23. **Prepos CPG Phase Lag (v101):** CPG time accumulator running during 2s `prepos` caused violent snap-jumps upon RL takeover. Fixed by freezing CPG timer at 0.0.
-> 24. **Thigh Offset Dominance (v103):** Offset > Amplitude caused stance legs to sweep forward, pushing the robot backward. Fixed by dynamically clipping offset to ±50% of amplitude.
+> 24. **Thigh Offset Dominance (v109):** Offset > Amplitude caused stance legs to sweep forward, pushing the robot backward. Fixed by dynamically clipping offset to ±50% of amplitude.
 
 ### v23-v29 Run Root Cause Analysis (Explosive Startup & Neutral Stance Mirage)
 
@@ -689,7 +688,7 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **SYNLOCO-VE — VE accuracy: MAE vx=1.29 cm/s, vy=1.17, vz=1.19** | ✅ Done |
 | **Hardware characterisation suite (17 tests, multi-joint Bode/Step/Backlash/IMU)** | ✅ Done |
 | **`hw_characterisation.json` — ground truth dataset for DR calibration** | ✅ Done |
-| **Hardware sync — `DR_LATENCY_RANGE` calibrated to 17–31 ms (Test 8)** | ✅ Done |
+| **Hardware sync — `DR_LATENCY_RANGE` calibrated to 17–23 ms (Test 8)** | ✅ Done |
 | **`CMD_VX_RANGE` capped to 0.40 m/s (5.5 Hz actuator bandwidth limit)** | ✅ Done |
 | **Phase 6 — HW-sync DR calibration (`mixed_phase6_hw_sync`)** | ✅ Done |
 | **Phase 7 — High-speed curriculum attempt (30% bias — caused collapse)** | ✅ Done |
@@ -706,7 +705,7 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **Checkpoint Bug Fix: SaveVecNormalizeCallback added to train_lstm.py** | ✅ Done |
 | **Learning Rate Decay: Linear schedule added to train_ppo.py and train_lstm.py to improve late-stage convergence** | ✅ Done |
 | **LSTM Phase 2, 3, & 4 — Symmetry recovery and fine-tuning on Kaggle** | ✅ Done |
-| **URDF → Isaac Sim pipeline (`scripts/xacro_to_urdf.py`, physics-calibrated)** | ✅ Done |
+| **URDF → Isaac Sim pipeline (physics-calibrated)** | ✅ Done |
 | **`isaac_sim_assets/` — validated URDF + 14 STL meshes for Isaac Sim import** | ✅ Done |
 | **Sim-to-Real Bug Fix: Actuator Data Collection kinematics corrected** | ✅ Done |
 | **Sim-to-Real Bug Fix: Joint Mapping, Ghost Actuator, and URDF Stand Pose fixed** | ✅ Done |
@@ -730,14 +729,14 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | Re-run Actuator Data Collection with fixed kinematics mapping | ✅ Done |
 | **`collect_actuator_data.py` kinematics fixed** — cubic polynomials match `_action_to_pwm` exactly | ✅ Done |
 | **`collect_actuator_data.py --convert-jsonl`** — converts hardware JSONL logs to ActuatorNet dataset | ✅ Done |
-| **Actuator dataset collected** — 9,042 steps (7,200 active sweeps + 979 trot + 863 walk) in `actuator_data/final_dataset/` | ✅ Done |
+| **Actuator dataset collected** — 9,042 steps (7,200 active sweeps + 979 trot + 863 walk) in `actuator_data/final_dataset/actuator_dataset_merged.json` | ✅ Done |
 | Retrain Actuator-Net on final dataset (all 3 combined files) | ✅ Done |
 | Retrain RL Policy (Stage 2) in Isaac Lab with corrected CALF_AMP=0.90 + ActuatorNet | ✅ Done |
 | **Sim-to-Real Bug Fix: GPO Beta Math Fix** — robust RL iteration calculation to prevent beta schedule collapse | ✅ Done |
 | **Sim-to-Real Bug Fix: Joint Pos Error Penalty** — explicit actuator tracking penalty (`rew_scale_joint_pos_err`) | ✅ Done |
 | **Migration to 16-dim absolute PMTG architecture** — replaced 8-dim residual offsets to resolve circling | ✅ Done |
 | **Sim-to-Real Bug Fix: Calf Diagonal Asymmetry** — `calf_diag_diff` added to penalty | ✅ Done |
-| Retrain at 50 Hz (match Jetson actual throughput) | 🔲 Next |
+| Retrain at 20 Hz (match Jetson actual throughput) | ✅ Done |
 | Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
 | Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | ✅ Done |
 | Loaded actuator dynamics (Tests 6, 7 on ground) | 🔲 Next |
@@ -745,7 +744,7 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **SYNLOCO-VE — VE switched from TorchScript → ONNX Runtime (3.5× speedup, 0.03ms)** | ✅ Done |
 | **Fix: `import torch` moved to module level** — eliminates rare 19ms GC spike in `_update_velocity` | ✅ Done |
 | **`ve_best_scripted.onnx` exported and deployed** — replaces `.pt` at runtime, no PyTorch needed | ✅ Done |
-| **`obs_stats.npz` regenerated** — extracted from current `policy.pt` obs_normalizer, 56-dim | ✅ Done |
+| **`obs_stats.npz` regenerated** — extracted from current `policy.pt` obs_normalizer, 60-dim | ✅ Done |
 | **v69 hardware run** — 66.9s, 6 recoveries, SYNLOCO-VE baseline established | ✅ Done |
 | **v70 hardware run** — 55.1s + **88.5s** (best ever), ONNX VE active, hip penalty confirmed working | ✅ Done |
 | **v69/v70 log READMEs** — full quantitative analysis, first/second half, before/after recovery, servo health | ✅ Done |
@@ -766,9 +765,9 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 ## Migration to Isaac Sim / Isaac Lab
 
 > **Decision date:** 29 August 2026  
-> **Status: Active migration** — CPG-RL LSTM architecture is being ported to Isaac Lab. MuJoCo training (`pug_env.py` + `pug_scene.xml`) remains in the repo as the validated reference baseline.
+> **Status: Migration complete** — The CPG-RL architecture has been fully ported to Isaac Lab using a 16-dim PMTG MLP stack running at 20 Hz. MuJoCo training (`pug_env.py` + `pug_scene.xml`) remains in the repo as a legacy reference baseline.
 
-After completing the MuJoCo-based training pipeline (Phases 1–8, LSTM Phase 1, 3 hardware runs), the decision was made to migrate RL training to **NVIDIA Isaac Sim** running **Isaac Lab** as the RL framework. The core **CPG-RL architecture and LSTM policy are completely unchanged** — only the physics backend and training infrastructure are being swapped.
+After completing the MuJoCo-based training pipeline, the decision was made to migrate RL training to **NVIDIA Isaac Sim** running **Isaac Lab** as the RL framework. The physics backend and training infrastructure were swapped, and the policy was upgraded to an MLP architecture operating in a 16-dimensional absolute amplitude space.
 
 ### Why Isaac Sim over MuJoCo MJX (GPU-Accelerated MuJoCo)
 
@@ -797,7 +796,7 @@ For legged locomotion, **contact physics is the dominant source of the sim-to-re
 Isaac Lab provides **native GPU environment vectorization** (up to thousands of parallel environments on a single GPU) with no JIT compilation step. Each parallel environment is a full physics simulation; there is no graph unrolling and no compile-time graph size explosion. Training environments launch in **seconds**, at higher environment count and full sensor fidelity than any JAX-based GPU pipeline.
 
 #### 3. First-Class URDF / USD Import Pipeline
-Isaac Sim ingests the `isaac_sim_assets/pug.urdf` directly (already generated and validated in this repo via `scripts/xacro_to_urdf.py`). The URDF is automatically converted to **USD (Universal Scene Description)**, NVIDIA's native asset format. This gives us:
+Isaac Sim ingests the `isaac_sim_assets/pug.urdf` directly (already generated and validated). The URDF is automatically converted to **USD (Universal Scene Description)**, NVIDIA's native asset format. This gives us:
 - Per-link physics material overrides
 - USD-native articulation with full joint drive API
 - Persistent asset caching — no per-run conversion overhead
@@ -823,11 +822,11 @@ While the core CPG and RL algorithms remain, several key architectural simplific
 | Component | Status |
 |---|---|
 | **CPG-RL Policy Architecture** | ✅ Unchanged — Coupled Hopf 12-oscillator CPG network |
-| **LSTM Policy** | ✅ Unchanged — `LSTM(512) → FC(256) → FC(128)` brain (though MLP is the current focus) |
-| **Action Space** | 🔄 **Changed (9D → 8D)** — Gait blending weight $\alpha$ removed. Uses 8× joint amplitude deltas. |
+| **Policy Network** | 🔄 **Changed** — Migrated to a feedforward MLP architecture for faster inference (~23 Hz) on the Jetson Nano. |
+| **Action Space** | 🔄 **Changed (9D → 16D)** — Migrated to a 16-dim PMTG absolute amplitude space + dynamic offsets, eliminating the need for residual delta clipping. |
 | **Gait Configuration** | 🔄 **Changed** — Walk oscillator removed. Trains exclusively on pure **Trot** to eliminate blend-state instability. |
-| **Actuator Model** | 🔄 **Changed** — Replaced naive first-order filter with **ActuatorNetMLP** trained on Jetson telemetry. |
-| **Observation Space** | 🔄 **Changed (53D → 52D)** — `prev_action` is now 8-dim due to the removal of gait blending. |
+| **Actuator Model** | 🔄 **Changed** — Simulation employs **ActuatorNetMLP** trained on Jetson telemetry, while hardware deployment uses a low-pass filter ($\tau = 0.04$\,s) to mitigate latency. |
+| **Observation Space** | 🔄 **Changed (53D → 60D)** — Expanded to 60 dimensions to accommodate the 16-dim previous action buffer. |
 | **Hardware Deployment** | ✅ Unchanged — Jetson Nano, `pug_rl_node.py`, ~20-25 Hz |
 | **Reward Function Structure** | ✅ Migrated — same core terms, recalibrated weights for Isaac Lab (added GPO bounding). |
 
@@ -835,7 +834,6 @@ While the core CPG and RL algorithms remain, several key architectural simplific
 
 ```bash
 # 1. Generate the physics-calibrated URDF asset
-python3 scripts/xacro_to_urdf.py --output isaac_sim_assets/pug.urdf --strip-gazebo
 
 # 2. Isaac Sim import: File → Import → URDF
 #    - Fix Base Link  : FALSE  (quadruped must be free-floating)
