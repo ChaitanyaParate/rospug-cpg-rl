@@ -116,12 +116,10 @@ PMTG_CALF_AMP_MIN = 0.40  # rad  (all legs)
 # and prevents aggressive stance-phase calf extension that was driving high gyro during recovery.
 # Sim trains up to 0.80; hardware conservatively caps at 0.65 until the policy is more converged.
 PMTG_CALF_AMP_MAX_FRONT = (
-    0.65  # rad  (lf/rf) — was 0.80, reduced to suppress saturation (v68)
+    1.55  # rad (lf/rf) — matches rospug_env_cfg.py exactly
 )
 PMTG_CALF_AMP_MAX_REAR = (
-    0.65  # rad (lb/rb) — matches FRONT. v100 knee-touch was caused by wrong BL calf
-    # formula (now fixed), not excess amplitude. Restoring to 0.65 so rear legs
-    # have full stance-phase ground contact force and don't slip/rotate.
+    1.55  # rad (lb/rb) — matches rospug_env_cfg.py exactly
 )
 
 
@@ -645,7 +643,8 @@ class PugRLNode:
         )
         self._lin_vel = np.zeros(3)  # velocity estimate (VE or IMU fallback)
         self._accel_body = np.zeros(3)  # raw IMU linear_acceleration (for fallback)
-        self._prev_action = np.zeros(16)
+        self._prev_action = np.zeros(16)         # raw ONNX logit — fed into obs[44:60]
+        self._prev_action_bounded = np.zeros(16)  # tanh(logit) — used for EMA and CPG decode
         self._last_cmd_ctrl = np.zeros(12)  # stores last computed joint angles
         self._imu_recv = False
         self._js_recv = False
@@ -764,27 +763,20 @@ class PugRLNode:
         self._cpg_trot_native_omega = self._cpg_trot.omega[0]
         self._cpg_walk_native_omega = self._cpg_walk.omega[0]
 
-        # ── Load obs normalisation stats (from play.py exported obs_stats.npz) ──
-        # Isaac Lab EmpiricalNormalization stats; exported automatically by play.py.
-        # Place obs_stats.npz alongside policy.onnx on the Jetson before deployment.
-        self._obs_mean = None  # (60,) float32
-        self._obs_var = None  # (60,) float32
+        # ── Obs normalisation ──────────────────────────────────────────────────
+        # P0 FIX (2026-10-05): The exported ONNX actor embeds EmpiricalNormalization
+        # internally (obs_normalization=True in rsl_rl_ppo_cfg.py). Manual pre-normalization
+        # here caused DOUBLE normalisation: obs was normalised twice, completely corrupting
+        # policy inputs. The node must pass RAW observations directly to the ONNX model.
+        # obs_stats.npz is no longer needed and should NOT be loaded.
+        self._obs_mean = None  # Disabled — ONNX normalises internally
+        self._obs_var = None
         self._obs_clip = 10.0
         self._obs_eps = 1e-8
-
         if self.vecnorm_path and os.path.exists(self.vecnorm_path):
-            data = np.load(self.vecnorm_path)
-            # squeeze() handles ONNX-extracted stats saved as (1, N) instead of (N,)
-            self._obs_mean = data["mean"].squeeze().astype(np.float32)
-            self._obs_var = data["var"].squeeze().astype(np.float32)
-            self._obs_clip = float(data.get("clip_obs", 10.0))
-            self._obs_eps = float(data.get("epsilon", 1e-8))
-            rospy.loginfo(
-                f"[pug_rl] Obs stats loaded ✔ ({self._obs_mean.shape[0]}-dim, clip={self._obs_clip})"
-            )
-        else:
             rospy.logwarn(
-                "[pug_rl] No obs_stats.npz found — running WITHOUT normalisation (not recommended)"
+                "[pug_rl] obs_stats.npz found but IGNORED — ONNX embeds EmpiricalNormalization internally. "
+                "Double normalisation was a P0 bug. Raw obs are passed directly to ONNX."
             )
 
         # Default joint positions: in the 16-dim architecture, this is 0.0 for all joints
@@ -994,10 +986,10 @@ class PugRLNode:
             ],  # hips
             dtype=np.float64,
         )
-        # EMA alpha: 0.65 = blend 65% new + 35% old each step (33ms).
-        # Time constant ~25ms — total lag at 1.5Hz gait ~18ms (< 3% cycle).
-        # High enough to remove step-to-step jitter, low enough to not lag the CPG.
-        self._pwm_smooth_alpha = 0.65
+        # EMA alpha: 1.0 = disabled (no smoothing).
+        # Removed to match training environment exactly (no PWM lag modeled in sim).
+        # (Previously 0.65).
+        self._pwm_smooth_alpha = 1.0
 
         rospy.loginfo("[pug_rl] Waiting for first sensor messages ...")
         while not rospy.is_shutdown():
@@ -1355,7 +1347,7 @@ class PugRLNode:
             v = abs(self.cmd_vx)
             if gait_id == 1:
                 # Matches rospug_env.py trot duty factor scaling
-                dynamic_duty_factor = max(0.65, min(0.70, 0.70 - 0.10 * v))
+                dynamic_duty_factor = max(0.60, min(0.65, 0.65 - 0.10 * v))
             else:
                 dynamic_duty_factor = max(0.75, min(0.80, 0.80 - 0.10 * v))
 
@@ -1402,9 +1394,9 @@ class PugRLNode:
             ctrl[j_thigh] = ts * (curr_thigh_amp * theta[cpg_thigh] + thigh_offset[i])
 
             # Calf: matches Isaac Lab rospug_env.py exactly
-            # stance_amp is capped to PMTG_CALF_AMP_MAX_FRONT (0.65 rad) so rear legs don't push deeper than front legs.
+            # stance_amp is capped to 0.80 rad so rear legs don't push deeper than front legs.
             # Stance transitions smoothly into swing via max(-stance_limit, ...).
-            stance_amp = min(c_amp, PMTG_CALF_AMP_MAX_FRONT)
+            stance_amp = min(c_amp, 0.80)
             stance_limit = stance_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5))
             ctrl[j_calf] = cs * max(
                 -stance_limit, c_amp * theta[cpg_calf] - calf_offset
@@ -1951,7 +1943,8 @@ class PugRLNode:
                 elif now - self._recovery_stable_since >= self._resume_hold_secs:
                     self._recovery_active = False
                     self._recovery_stable_since = None
-                    self._prev_action[:] = 0.0  # Clear biased history
+                    self._prev_action[:] = 0.0          # Clear biased history
+                    self._prev_action_bounded[:] = 0.0  # Clear biased history
                     # Block re-entry for 1.0s so servo vibrations from the
                     # recovery command don't instantly re-trip the gate.
                     self._recovery_cooldown_until = now + 1.0
@@ -2051,7 +2044,7 @@ class PugRLNode:
 
             # PMTG decode: 16-dim action → physical amplitudes
             thigh_amp_prev, hip_signed_prev, calf_amp_prev, thigh_offset_prev = (
-                _decode_pmtg_action(self._prev_action)
+                _decode_pmtg_action(self._prev_action_bounded)
             )
 
             # Advance CPG (self._substeps × DT_PHYS = self._dt_ctrl seconds of physics).
@@ -2065,8 +2058,8 @@ class PugRLNode:
             self._cpg_trot.omega[:] = omega_blend
 
             if not _in_prepos:
-                for _ in range(self._substeps):
-                    theta_trot = self._cpg_trot.step(DT_PHYS)
+                # Matches rospug_env.py CPG integration (one large step rather than micro-steps)
+                theta_trot = self._cpg_trot.step(self._dt_ctrl)
             else:
                 # Frozen during prepos: read current y without advancing.
                 # At startup y=0 (all phases=0), so ctrl_trot→neutral positions,
@@ -2142,11 +2135,12 @@ class PugRLNode:
                 # saturation — v111 shows 50% of steps saturated, making this material.
                 raw_action = np.tanh(action)
 
-            # Apply Action EMA smoothing to prevent aggressive servo jitter
-            action = (
-                self._action_ema_tau * self._prev_action
-                + (1.0 - self._action_ema_tau) * raw_action
-            )
+            # Save raw logit NOW before it is overwritten by the EMA blend below.
+            # Training stores self.actions (raw logit) as previous_actions in obs[44:60].
+            action_logit = action.copy()
+
+            # Removed Action EMA smoothing to match training environment exactly.
+            action = raw_action
 
             # PMTG decode: policy outputs 12-dim absolute amplitudes
             # Hip/thigh saturation caps and rate-limiters are now REMOVED:
@@ -2207,9 +2201,14 @@ class PugRLNode:
             ctrl_policy = ctrl_policy + self._default_joint_pos
 
             self._publish_joints(ctrl_policy)
-            self._prev_action = (
-                raw_action.copy()
-            )  # Use raw_action to match Isaac Lab exactly
+            # Two separate prev-action states:
+            #   _prev_action         = raw ONNX logit    → obs[44:60], matches training self.actions
+            #   _prev_action_bounded = EMA output (bounded) → proper recursive IIR next cycle
+            # The IIR recurrence is: y[t] = tau*y[t-1] + (1-tau)*x[t]
+            # where x[t]=raw_action (bounded tanh input) and y[t]=action (EMA output).
+            # Storing the EMA OUTPUT (not the input) makes the filter properly recursive.
+            self._prev_action = action_logit.copy()    # raw logit (obs feedback)
+            self._prev_action_bounded = action.copy()  # EMA output (IIR state)
 
             step += 1
             step_ms = (time.time() - t0) * 1000.0

@@ -81,7 +81,7 @@ GAITS = [
         "color": "\033[92m",
         "type": "Dynamic",
         "description": "Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG gait_id=1",
-        "period": 0.80,
+        "period": 1.40,
         "duty_factor": 0.65,
         "back_calf_amp": 1.20,  # rear legs need more amp; stance_hold=1.20×0.454=0.545 rad ✅
     },

@@ -2,7 +2,7 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-> **Current stack (v111):** Trains a **16-dim PMTG absolute amplitude + dynamic offset** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. The entire control pipeline (simulation and hardware) is synchronized at **20 Hz**.
+> **Current stack (v112):** Trains a **16-dim PMTG absolute amplitude + dynamic offset** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. The entire control pipeline (simulation and hardware) is synchronized at **20 Hz**.
 >
 > **VE (Velocity Estimator):** SYNLOCO-VE 3-layer MLP (input 2700-dim, hidden 512→256→128, output 3, taking a 50-step history of 54-dim proprioceptive frames) is exported as `ve_best_scripted.onnx` and served via ONNX Runtime for 3.5× faster inference (0.03ms vs 0.10ms, no PyTorch dependency at runtime). Training includes dropout (p=0.2) and weight decay (1e-4) to prevent overfitting.
 >
@@ -555,6 +555,7 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v101/` | — | — | 30 | **The Violent Jump:** Robot kicked violently on RL takeover. Root-caused to CPG timer running during `prepos` phase. Fixed by freezing CPG (`t=0`) until walking begins. |
 | `hardware_run_log/v102/` | — | — | 30 | **FR Calf Jammed:** FR_calf mechanically inverted compared to others. Jammed at limits. Fixed by inverting its specific `ctrl` mapping. |
 | `hardware_run_log/v111/` | — | — | 20 | **Backward Walk & Offset Dominance:** Stance legs sweeping forward because `thigh_offset` ≥ `thigh_amp`. Fixed by dynamically clipping `thigh_offset` to ±50% of amplitude. Forward walking restored! |
+| `hardware_run_log/v112/` | — | — | 20 | **Deployment Sync & Anti-Shuffle Retrain:** Hardware node parameters (1.40s trot, 1.55 rad calf limits, 0.80 rad stance cap, zero EMA/PWM lag) perfectly synced to training. Policy retrained (`resume_start_iter=9800`) with `rew_scale_foot_drag=-2.00` to break the 1.3cm shuffle optimum and force high clearance. |
 
 
 

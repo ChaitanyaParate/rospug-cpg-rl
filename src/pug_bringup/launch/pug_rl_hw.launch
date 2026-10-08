@@ -25,9 +25,9 @@
        Kept as a parameter for traceability and potential future soft-correction. -->
   <arg name="offsets_path"  default="$(find pug_bringup)/../../actuator_data/final_dataset/actuator_dataset_merged.json"/>
   <!-- ctrl_hz: Target control loop Hz.
-       Isaac Lab trains at 30 Hz (decimation=4 @ 120Hz physics).
-       Setting to 30 Hz explicitly matches the training loop rate. -->
-  <arg name="ctrl_hz"       default="30"/>
+       Isaac Lab trains at 20 Hz (decimation=6 @ 120Hz physics, dt=50ms).
+       Setting to 20 Hz explicitly matches the training loop rate. -->
+  <arg name="ctrl_hz"       default="20"/>
   <arg name="cmd_vx"        default="0.2"/>
   <arg name="cmd_vy"        default="0.0"/>
   <arg name="cmd_yaw"       default="0.0"/>
