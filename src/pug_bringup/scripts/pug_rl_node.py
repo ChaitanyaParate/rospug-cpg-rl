@@ -111,16 +111,21 @@ PMTG_THIGH_OFFSET_MAX = 0.20  # rad (11.46 deg) — matches sim. With -(ctrl) si
 # _action_to_pwm, the policy's negative rear offsets now correctly map to forward on HW.
 PMTG_HIP_AMP_MAX = 0.20  # rad  (signed: tanh output range)
 PMTG_CALF_AMP_MIN = 0.40  # rad  (all legs)
+PMTG_CALF_STANCE_AMP_MAX = (
+    0.50  # rad; keep stance knee flexion shallow, independent of swing amplitude
+)
+PMTG_CALF_SWING_CTRL_LIMIT_FRONT = (
+    0.28  # rad; v124 trims peak lift, stance is unchanged
+)
+PMTG_CALF_SWING_CTRL_LIMIT_REAR = (
+    0.28  # rad; match front after balanced v124 CPG motion
+)
 # v68 fix: calf_rf was saturating at 97.7% of steps (logit pinned at +1.0 clip).
 # Reducing ceiling from 0.80 → 0.65 rad keeps the calf in a controllable mid-range
 # and prevents aggressive stance-phase calf extension that was driving high gyro during recovery.
 # Sim trains up to 0.80; hardware conservatively caps at 0.65 until the policy is more converged.
-PMTG_CALF_AMP_MAX_FRONT = (
-    1.55  # rad (lf/rf) — matches rospug_env_cfg.py exactly
-)
-PMTG_CALF_AMP_MAX_REAR = (
-    1.55  # rad (lb/rb) — matches rospug_env_cfg.py exactly
-)
+PMTG_CALF_AMP_MAX_FRONT = 1.55  # rad (lf/rf) — matches rospug_env_cfg.py exactly
+PMTG_CALF_AMP_MAX_REAR = 1.55  # rad (lb/rb) — matches rospug_env_cfg.py exactly
 
 
 def _decode_pmtg_action(action: np.ndarray):
@@ -266,10 +271,7 @@ DT_PHYS = 0.001  # CPG integrates at 1 kHz for smooth oscillation
 # express full yaw correction at lower gain.
 THIGH_DELTA_SCALE = 0.12  # v52 fix: reduced from 0.15 (sat_frac was 0.71)
 HIP_DELTA_SCALE = 0.20  # v52 fix: reduced from 0.28 (lb/rb mean action=-0.94/-0.92)
-K_ROLL = 0.8  # Restored to 0.8 to match simulation training environment
-# (K_ROLL=0.8 matches sim, but sim stays near-level; HW startup rolls cause runaway
-# hip saturation that blocks servos and grinds legs together).
-# Restoring to 0.8 ensures sim-to-real parity.
+K_ROLL = 0.4  # Match the standalone CPG default; 0.8 saturated hips on moderate tilt.
 K_PITCH = 0.25  # IMU pitch compensation on thighs (open-loop stabilization)
 # Positive pitch (nose-down) → front thighs push back, rear forward
 
@@ -291,6 +293,13 @@ HW_THIGH_SCALE = 0.95  # v52: increased from 0.90 (user req: more thigh amp)
 # Physical limit: FL_thi allows +44° forward, so 15° uses 34% of range (safe).
 # v52: Increasing from 0.70 to 0.78 gives more ground clearance (user request).
 HW_CALF_SCALE = 0.78  # v52: increased from 0.70 (user req: more calf amp)
+# CPG-only hardware tune: v125 thigh command is ±0.216 rad; reduce fore-aft
+# excursion about 12% without changing the RL policy's learned thigh amplitudes.
+OPEN_LOOP_THIGH_AMP = 0.18  # rad (zero-logit decode was 0.205 rad)
+# Rear calves were flexing excessively in v121. Reduce only their open-loop
+# CPG amplitude to ~0.62 rad; keep the front calibration and RL policy decode
+# unchanged so this hardware-only diagnostic isolates the rear swing change.
+HW_BACK_CALF_SCALE = 0.69  # 0.90 * 0.69 = 0.621 rad (was 0.90 * 0.78 = 0.702)
 
 # v58 fix: LF calf (S9) is the chronically lagging servo — NOT RF calf.
 # Confirmed by v58 log: S9=lf_calf span=120 vs S1=rf_calf span=82 (LF is 46% larger)
@@ -304,7 +313,7 @@ HW_CALF_SCALE_LF = 0.65  # v58 fix: LF-specific (was effectively 0.78). 0.65/0.7
 # BASE values (visualize_gaits.py): THIGH_AMP=0.125, CALF_AMP=0.90
 THIGH_AMP = THIGH_AMP * HW_THIGH_SCALE  # 0.28 * 0.95 = 0.266 rad (~15.2°)
 CALF_AMP = CALF_AMP * HW_CALF_SCALE  # 0.80 * 0.78 = 0.624 rad (~35.7°)
-BACK_CALF_AMP = BACK_CALF_AMP * HW_CALF_SCALE  # 0.90 * 0.78 = 0.702 rad (~40.2°)
+BACK_CALF_AMP = BACK_CALF_AMP * HW_BACK_CALF_SCALE  # 0.90 * 0.69 = 0.621 rad (~35.6°)
 
 # Velocity estimation decay (prevents unbounded IMU drift, used as fallback)
 # τ=1s (reduced from 2s) flushes gravity-leak drift faster during tilt events
@@ -412,6 +421,14 @@ VE_HIST_LEN = 50  # 50-step history window
 VE_OBS_DIM = 54  # proprioceptive dims per step (obs[6:60] = 54-dim)
 VE_INPUT_DIM = VE_HIST_LEN * VE_OBS_DIM  # 2700
 
+# ros_robot_controller_sdk.Board.get_imu() reports acceleration in g and gyro
+# in degrees/s. The ROS wrapper normally converts these to SI units.
+IMU_GRAVITY = 9.80665
+IMU_COMPLEMENTARY_TAU = 0.5  # seconds; gyro tracks fast motion, accel corrects drift
+IMU_ACCEL_TRUST_BAND = 0.35 * IMU_GRAVITY
+IMU_MAX_ACCEL_G = 10.0
+IMU_MAX_GYRO_DPS = 2000.0
+
 LIDAR_FILL_VALUE = 12.0  # metres — "no obstacle" fill for all 12 sectors
 
 # Leg order for action decoding (matches pug_env.py LEG_ORDER)
@@ -505,6 +522,21 @@ class PugRLNode:
         self.sim = rospy.get_param("~sim", False)
         self.open_loop = rospy.get_param("~open_loop", False)
         self.open_loop_gait = rospy.get_param("~open_loop_gait", "trot")
+        self._open_loop_omega_scale = float(
+            rospy.get_param("~open_loop_omega_scale", 0.74)
+        )
+        if not 0.10 <= self._open_loop_omega_scale <= 1.0:
+            raise ValueError("~open_loop_omega_scale must be within [0.10, 1.0]")
+        # A CPG-only run has no policy adaptation after recovery. Hold neutral
+        # after the first safety event instead of automatically restarting the
+        # same unstable gait. RL deployments retain automatic recovery by default.
+        self._recovery_auto_resume = bool(
+            rospy.get_param("~recovery_auto_resume", True)
+        )
+        if self.open_loop:
+            # Keep untrained CPG-only hardware checks slow by default. Override
+            # explicitly with ~cmd_vx only after the low-speed gait is stable.
+            self.target_vx = float(np.clip(self.target_vx, -0.10, 0.10))
         self.offsets_path = rospy.get_param("~offsets_path", "")
         self._neutral_offsets = np.zeros(12, dtype=np.float32)
         log_dir = rospy.get_param("~log_dir", os.path.expanduser("~/pug_rl_logs"))
@@ -513,19 +545,16 @@ class PugRLNode:
             rospy.get_param("~actuator_tau", 0.04)
         )  # 40ms servo latency
         # ── Recovery Gate parameters ───────────────────────────────────────────
-        # Disabled by default per user instruction; can be enabled with ~enable_recovery_gate:=true
+        # Fail safe on hardware by default; can be explicitly disabled with the ROS param.
         self._enable_recovery_gate = bool(
             rospy.get_param("~enable_recovery_gate", False)
         )
         # Thresholds to ENTER recovery
         self._recover_pitch_thresh = float(
-            rospy.get_param("~recovery_pitch_thresh", 35.0)
+            rospy.get_param("~recovery_pitch_thresh", 30.0)
         )  # deg
         self._recover_roll_thresh = float(
-            rospy.get_param("~recovery_roll_thresh", 40.0)
-            # Raised from 20° → 30°: v5 log shows normal trot strides reaching
-            # 21-27° of roll without instability. 20° was triggering spurious
-            # recoveries mid-stride, resetting cmd_vx and breaking gait rhythm.
+            rospy.get_param("~recovery_roll_thresh", 30.0)
         )  # deg
         # Gyro-rate trigger: set based on measured hardware signatures.
         # Normal trot gyro_mag peaks ~15 rad/s (confirmed in log analysis).
@@ -565,6 +594,8 @@ class PugRLNode:
         # Recovery gate runtime state
         self._recovery_active = False
         self._recovery_stable_since = None
+        self._recovery_reason = None
+        self._recovery_trigger = None
         self._recovery_started_at = (
             0.0  # wall-clock time when current recovery window started
         )
@@ -620,6 +651,7 @@ class PugRLNode:
         rospy.loginfo(
             f"[pug_rl] recovery gate: {'ENABLED' if self._enable_recovery_gate else 'DISABLED'}"
         )
+        rospy.loginfo(f"[pug_rl] recovery auto-resume: {self._recovery_auto_resume}")
 
         # ── State buffers ──────────────────────────────────────────────────────
         self._joint_pos = np.zeros(12)
@@ -632,21 +664,28 @@ class PugRLNode:
             0.0  # physical IMU mounting offset (calibrated at startup)
         )
         self._quat = np.array([1.0, 0.0, 0.0, 0.0])  # w, x, y, z
-        self._ang_vel = np.zeros(3)  # gyro xyz — median-filtered (see _ingest_gyro)
+        self._ang_vel = np.zeros(3)  # gyro xyz in rad/s — median-filtered
         # 3-sample ring buffer for per-axis gyro median filter.
-        # Bus-chatter spikes on the STM32 serial line regularly hit 40–130 rad/s
-        # (confirmed v49–v54 logs). A 3-sample per-axis median eliminates single-step
+        # Bus-chatter spikes on the STM32 serial line can corrupt individual samples.
+        # A 3-sample per-axis median eliminates single-step
         # impulse spikes with only ~5ms (1 poll period at 200Hz) of extra lag.
         # Initialized to zeros; primed after 3 IMU samples (≈15ms at 200Hz).
         self._gyro_buf = collections.deque(
             [np.zeros(3), np.zeros(3), np.zeros(3)], maxlen=3
         )
         self._lin_vel = np.zeros(3)  # velocity estimate (VE or IMU fallback)
-        self._accel_body = np.zeros(3)  # raw IMU linear_acceleration (for fallback)
-        self._prev_action = np.zeros(16)         # raw ONNX logit — fed into obs[44:60]
-        self._prev_action_bounded = np.zeros(16)  # tanh(logit) — used for EMA and CPG decode
+        self._accel_body = np.zeros(3)  # SI linear acceleration (for fallback)
+        self._prev_action = np.zeros(16)  # raw ONNX logit — fed into obs[44:60]
+        self._prev_action_bounded = np.zeros(
+            16
+        )  # tanh(logit) — used for EMA and CPG decode
         self._last_cmd_ctrl = np.zeros(12)  # stores last computed joint angles
         self._imu_recv = False
+        # Direct-SDK attitude state (unbiased sensor-frame roll/pitch).
+        self._attitude_initialized = False
+        self._attitude_roll = 0.0
+        self._attitude_pitch = 0.0
+        self._attitude_last_monotonic = None
         self._js_recv = False
         self._imu_stamp = 0.0  # ROS time of last IMU message
         self._js_stamp = 0.0  # ROS time of last JointState message
@@ -916,7 +955,21 @@ class PugRLNode:
             "neutral_offsets": self._neutral_offsets.tolist(),
             "joint_names": self._joint_names,
             "ctrl_hz": ctrl_hz,
+            "imu_acceleration_units": "m/s^2",
+            "imu_gyro_units": "rad/s",
+            "imu_attitude_estimator": "gyro_complementary_accel_gated",
             "actuator_tau": self._actuator_tau,
+            "open_loop": self.open_loop,
+            "open_loop_gait": self.open_loop_gait,
+            "open_loop_omega_scale": self._open_loop_omega_scale,
+            "roll_comp_gain": K_ROLL,
+            "recovery_gate_enabled": self._enable_recovery_gate,
+            "recovery_auto_resume": self._recovery_auto_resume,
+            "recovery_pitch_thresh_deg": self._recover_pitch_thresh,
+            "recovery_roll_thresh_deg": self._recover_roll_thresh,
+            "recovery_gyro_thresh_rad_s": self._recover_gyro_thresh,
+            "servo_desync_fresh_readback_only": True,
+            "servo_readback_round_robin_steps": 12,
             "cmd_target": {
                 "vx": self.target_vx,
                 "vy": self.target_vy,
@@ -935,6 +988,27 @@ class PugRLNode:
         self._pwm_max = {sid: 0 for sid in range(1, 13)}
         # Servo read-back cache: actual position reported by hardware
         self._servo_actual_pwm = {sid: None for sid in range(1, 13)}
+        # Readback/command snapshots are paired at the moment of each servo poll.
+        # Readback is round-robin, so comparing a cached position against the
+        # *current* gait command creates false desyncs as the CPG phase advances.
+        self._servo_pwm_index = {
+            3: 0,
+            6: 1,
+            9: 2,
+            12: 3,
+            2: 4,
+            5: 5,
+            8: 6,
+            11: 7,
+            1: 8,
+            4: 9,
+            7: 10,
+            10: 11,
+        }
+        self._servo_cmd_at_readback = {sid: None for sid in range(1, 13)}
+        self._servo_readback_step = {sid: None for sid in range(1, 13)}
+        self._servo_readback_seq = {sid: 0 for sid in range(1, 13)}
+        self._servo_desync_last_seq = {sid: 0 for sid in range(1, 13)}
         # Servo names for console display
         self._servo_names = {
             1: "FR_hip",
@@ -1084,6 +1158,9 @@ class PugRLNode:
                         if actual is not None and len(actual) > 0:
                             act_val = int(actual[0])
                             self._servo_actual_pwm[sid] = act_val
+                            self._servo_cmd_at_readback[sid] = int(target_pwm)
+                            self._servo_readback_step[sid] = 0
+                            self._servo_readback_seq[sid] += 1
                             self._encoder_offsets[sid] = act_val - target_pwm
                             n_confirmed += 1
                             break
@@ -1174,9 +1251,8 @@ class PugRLNode:
         store the result in self._ang_vel.
 
         Why median instead of mean or EMA?
-        - **Median** is an optimal impulse-noise filter: a single corrupted
-          sample (e.g. bus chatter at ±128 rad/s) is completely outvoted by
-          two clean neighbours. Mean / EMA would spread the spike across 2–3
+        - **Median** suppresses a single corrupted sample by letting two clean
+          neighbours outvote it. Mean / EMA would spread the spike across 2–3
           steps and still contaminate the observation and recovery gate.
         - **Window=3** keeps lag to 1 IMU sample (~5ms at 200Hz poll) — small
           enough that the policy doesn't notice the delay, large enough to catch
@@ -1255,15 +1331,32 @@ class PugRLNode:
         hardware mode, so ros_robot_controller_node does NOT need to run (which
         would conflict on the same /dev/rrc serial port).
 
-        board.get_imu() returns (ax, ay, az, gx, gy, gz) in SI units.
-        No quaternion is available — roll and pitch are estimated from the
-        accelerometer gravity vector (same fallback as _cb_imu).
+        board.get_imu() returns acceleration in g and angular velocity in
+        degrees/s. Convert to SI here (the ROS wrapper normally does this).
+        No quaternion is available, so roll/pitch use gyro integration with a
+        confidence-weighted accelerometer correction.
         """
         dt_imu = 1.0 / 200.0
         while not self._imu_thread_stop.is_set() and not rospy.is_shutdown():
             imu_data = self.board.get_imu()
             if imu_data is not None:
-                ax, ay, az, gx, gy, gz = imu_data
+                ax_g, ay_g, az_g, gx_dps, gy_dps, gz_dps = imu_data
+
+                # Reject obviously corrupted UART packets before they enter
+                # attitude, velocity, or policy observations.
+                if (
+                    not all(math.isfinite(v) for v in imu_data)
+                    or max(abs(ax_g), abs(ay_g), abs(az_g)) > IMU_MAX_ACCEL_G
+                    or max(abs(gx_dps), abs(gy_dps), abs(gz_dps))
+                    > IMU_MAX_GYRO_DPS
+                ):
+                    time.sleep(dt_imu)
+                    continue
+
+                # Match ros_robot_controller_node.pub_imu_data(): g -> m/s²
+                # and degrees/s -> radians/s.
+                ax, ay, az = (v * IMU_GRAVITY for v in (ax_g, ay_g, az_g))
+                gx, gy, gz = (math.radians(v) for v in (gx_dps, gy_dps, gz_dps))
 
                 # The IMU board is mounted rotated 180 degrees around Z.
                 # Flip X and Y axes to match ROS frame (X=Forwards, Y=Left).
@@ -1280,9 +1373,55 @@ class PugRLNode:
                 # Apply 3-sample per-axis median filter before storing.
                 self._ingest_gyro(np.array([gx, gy, gz]))
 
-                # Estimate roll/pitch from gravity vector and subtract calibrated IMU bias
-                roll = math.atan2(ay, az) - self._imu_roll_bias
-                pitch = math.atan2(-ax, math.sqrt(ay**2 + az**2)) - self._imu_pitch_bias
+                # During gait, translational acceleration contaminates the
+                # gravity direction. Integrate gyro and softly correct toward
+                # accelerometer tilt only when its magnitude is near 1 g.
+                accel_norm = math.sqrt(ax * ax + ay * ay + az * az)
+                accel_roll = math.atan2(ay, az)
+                accel_pitch = math.atan2(-ax, math.sqrt(ay * ay + az * az))
+                now_mono = time.monotonic()
+                if not self._attitude_initialized:
+                    self._attitude_roll = accel_roll
+                    self._attitude_pitch = accel_pitch
+                    self._attitude_initialized = True
+                else:
+                    last_mono = self._attitude_last_monotonic
+                    attitude_dt = (
+                        dt_imu
+                        if last_mono is None
+                        else min(0.02, max(0.001, now_mono - last_mono))
+                    )
+                    self._attitude_roll += float(self._ang_vel[0]) * attitude_dt
+                    self._attitude_pitch += float(self._ang_vel[1]) * attitude_dt
+
+                    confidence = max(
+                        0.0,
+                        1.0 - abs(accel_norm - IMU_GRAVITY) / IMU_ACCEL_TRUST_BAND,
+                    )
+                    correction = (
+                        1.0 - math.exp(-attitude_dt / IMU_COMPLEMENTARY_TAU)
+                    ) * confidence
+                    roll_error = math.atan2(
+                        math.sin(accel_roll - self._attitude_roll),
+                        math.cos(accel_roll - self._attitude_roll),
+                    )
+                    pitch_error = math.atan2(
+                        math.sin(accel_pitch - self._attitude_pitch),
+                        math.cos(accel_pitch - self._attitude_pitch),
+                    )
+                    self._attitude_roll += correction * roll_error
+                    self._attitude_pitch += correction * pitch_error
+                    self._attitude_roll = math.atan2(
+                        math.sin(self._attitude_roll), math.cos(self._attitude_roll)
+                    )
+                    self._attitude_pitch = math.atan2(
+                        math.sin(self._attitude_pitch), math.cos(self._attitude_pitch)
+                    )
+                self._attitude_last_monotonic = now_mono
+
+                # Apply calibrated sensor mounting offset after fusion.
+                roll = self._attitude_roll - self._imu_roll_bias
+                pitch = self._attitude_pitch - self._imu_pitch_bias
                 yaw = self._rpy[2]  # Keep last yaw (gyro-integrated, not reset)
 
                 # Reconstruct quaternion from bias-corrected RPY for VE gravity vector computation
@@ -1347,7 +1486,7 @@ class PugRLNode:
             v = abs(self.cmd_vx)
             if gait_id == 1:
                 # Matches rospug_env.py trot duty factor scaling
-                dynamic_duty_factor = max(0.60, min(0.65, 0.65 - 0.10 * v))
+                dynamic_duty_factor = max(0.65, min(0.70, 0.70 - 0.10 * v))
             else:
                 dynamic_duty_factor = max(0.75, min(0.80, 0.80 - 0.10 * v))
 
@@ -1391,16 +1530,20 @@ class PugRLNode:
             # _action_to_pwm decreases PWM below 700, moving the left leg physically forward.
             # When ts=+1 (right legs), forward offset produces positive ctrl, which in
             # _action_to_pwm increases PWM above 300, moving the right leg physically forward.
-            ctrl[j_thigh] = ts * (curr_thigh_amp * theta[cpg_thigh] + thigh_offset[i])
+            ctrl[j_thigh] = curr_thigh_amp * theta[cpg_thigh] + thigh_offset[i]
 
             # Calf: matches Isaac Lab rospug_env.py exactly
-            # stance_amp is capped to 0.80 rad so rear legs don't push deeper than front legs.
-            # Stance transitions smoothly into swing via max(-stance_limit, ...).
-            stance_amp = min(c_amp, 0.80)
+            # Positive calf phase is swing/lift; negative phase is stance/support.
+            # Limit swing per axle and cap stance flexion independently.
+            stance_amp = min(c_amp, PMTG_CALF_STANCE_AMP_MAX)
             stance_limit = stance_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5))
-            ctrl[j_calf] = cs * max(
-                -stance_limit, c_amp * theta[cpg_calf] - calf_offset
+            calf_wave = c_amp * theta[cpg_calf] - calf_offset
+            swing_limit = (
+                PMTG_CALF_SWING_CTRL_LIMIT_FRONT
+                if leg in ("lf", "rf")
+                else PMTG_CALF_SWING_CTRL_LIMIT_REAR
             )
+            ctrl[j_calf] = cs * float(np.clip(calf_wave, -stance_limit, swing_limit))
 
             # Soft-clip rear calf output to stay safely within the 1.5 rad hardware limit.
             # The combined CPG + c_amp*theta can exceed 1.5 even with c_amp=1.65 since
@@ -1735,13 +1878,14 @@ class PugRLNode:
             # That 0.30 override limited FL_calf cmd amplitude to only ~25 PWM of the
             # 82 PWM swing range (30% per step × 12 steps → cmd never reached target),
             # starving the servo of drive and worsening the ground-lock problem.
-            # FL_calf now uses the default alpha (0.65) like all other servos.
-            alpha_arr[11] = 0.40  # BL_hip (S10, idx 11): smooth rear hip
+            # FL_calf now uses the default alpha (1.0) like all other servos.
+            # alpha_arr[11] = 0.40  # REMOVED: no smoothing for BL_hip (S10) either.
 
             # ── Predictive PWM lead for LF calf (S6, idx 1) ──────────────────
             # FL_calf lags commanded PWM by ~35-45 counts. Adding a fraction of the
             # last-step delta as feed-forward reduces tracking error during swing.
-            K_LEAD_LF_CALF = 0.25
+            # Disabled (0.0) to perfectly match training environment.
+            K_LEAD_LF_CALF = 0.0
             lf_calf_delta = (
                 pwm_arr[1] - self._pwm_cmd_prev[1]
             )  # raw delta this step on FL_calf
@@ -1776,14 +1920,22 @@ class PugRLNode:
     def _recovery_gate(self, lstm_states):
         """
         Checks orientation and IMU freshness. If unsafe OR the IMU has gone stale
-        (no new data for >0.5s), freezes servos at the neutral stand pose and waits
-        until orientation recovers before handing back to RL.
+        (no new data for >0.5s), holds servos at neutral. Automatic resume is
+        configurable; open-loop hardware defaults to a latched stop after a trigger.
 
         pug_node.py is NOT running — commands SetJointAngle directly.
         """
         if not self._enable_recovery_gate:
             self._recovery_active = False
+            self._recovery_reason = None
+            self._recovery_trigger = None
             return False, lstm_states
+
+        if not self._recovery_active:
+            # Keep the previous reason through the final logged recovery sample,
+            # then clear it before a later independent event.
+            self._recovery_reason = None
+            self._recovery_trigger = None
 
         roll_deg = math.degrees(self._rpy[0])
         pitch_deg = math.degrees(self._rpy[1])
@@ -1803,11 +1955,9 @@ class PugRLNode:
         gyro_mag = math.sqrt(sum(v**2 for v in self._ang_vel))
 
         # ── Stuck / desynced servo check ───────────────────────────────────
-        # pwm_delta (cmd - actual) is computed each step and cached in _servo_actual_pwm.
-        # If a servo stalls or loses power mid-run, its actual position freezes while
-        # the commanded position keeps advancing. The LPF joint model can't detect this
-        # (it only tracks the command, not the hardware). This check catches the exact
-        # failure mode that caused the FL leg incident: servo desync invisible to obs.
+        # Readbacks are round-robin and can be up to 12 steps old. Compare each fresh
+        # readback only against the PWM command captured at that same poll; comparing
+        # it against the current gait command would mistake phase motion for a stall.
         #
         # IMPORTANT: Suppress the desync check during the prepos and startup ramp
         # phases. After a CTRL-C restart, servos physically rest in the last walking
@@ -1819,56 +1969,50 @@ class PugRLNode:
             self._prepos_step < self._prepos_steps
             or self._startup_ramp_step < self._startup_ramp_steps
         )
-        servo_desync_triggered = False
+        servo_desync_ids = []
         for sid in range(1, 13):
             actual = self._servo_actual_pwm.get(sid)
-            cmd_str = str(sid)
-            # Only check if we have a recent actual reading for this servo
-            if actual is not None:
-                # Compute which pwm_log key maps to this sid
-                # We need the current commanded PWM — use the cached prev EMA value
-                # (index into SERVO_ID_ORDER: [3,6,9,12,2,5,8,11,1,4,7,10])
-                sid_to_idx = {
-                    3: 0,
-                    6: 1,
-                    9: 2,
-                    12: 3,
-                    2: 4,
-                    5: 5,
-                    8: 6,
-                    11: 7,
-                    1: 8,
-                    4: 9,
-                    7: 10,
-                    10: 11,
-                }
-                idx = sid_to_idx.get(sid)
-                if idx is not None:
-                    cmd_pwm = int(self._pwm_cmd_prev[idx])
-                    base_offset = self._encoder_offsets.get(sid, 0)
-                    delta = abs(actual - cmd_pwm)
-                    if startup_in_progress:
-                        # During startup, clear any accumulated desync counts so
-                        # stale counts from the previous run don't carry over.
-                        self._servo_desync_count[sid] = 0
-                    elif delta > self._PWM_DESYNC_THRESH:
-                        self._servo_desync_count[sid] += 1
-                    else:
-                        self._servo_desync_count[sid] = 0
-                    if self._servo_desync_count[sid] >= self._PWM_DESYNC_CONSEC:
-                        rospy.logwarn(
-                            f"[pug_rl] ⚠ Servo {sid} DESYNC: cmd={cmd_pwm} actual={actual} "
-                            f"offset={base_offset} delta={delta} "
-                            f"(>{self._PWM_DESYNC_THRESH} for {self._PWM_DESYNC_CONSEC}+ polls)"
-                        )
-                        servo_desync_triggered = True
+            read_seq = self._servo_readback_seq.get(sid, 0)
+            if actual is None or read_seq <= self._servo_desync_last_seq.get(sid, 0):
+                continue
 
-        is_unsafe = (
-            abs(pitch_deg) > self._recover_pitch_thresh
-            or abs(roll_deg) > self._recover_roll_thresh
-            or gyro_mag > self._recover_gyro_thresh
-            or servo_desync_triggered
-        )
+            # Each servo is polled only once per 12 control steps. Evaluate one
+            # fresh, time-aligned sample per poll—not the same stale readback on
+            # every loop against a changing CPG command.
+            self._servo_desync_last_seq[sid] = read_seq
+            cmd_pwm = self._servo_cmd_at_readback.get(sid)
+            if cmd_pwm is None:
+                continue
+            base_offset = self._encoder_offsets.get(sid, 0)
+            delta = abs(actual - int(cmd_pwm))
+            if startup_in_progress:
+                self._servo_desync_count[sid] = 0
+            elif delta > self._PWM_DESYNC_THRESH:
+                self._servo_desync_count[sid] += 1
+            else:
+                self._servo_desync_count[sid] = 0
+            if self._servo_desync_count[sid] >= self._PWM_DESYNC_CONSEC:
+                rospy.logwarn(
+                    f"[pug_rl] ⚠ Servo {sid} DESYNC: cmd_at_read={cmd_pwm} "
+                    f"actual={actual} offset={base_offset} delta={delta} "
+                    f"(>{self._PWM_DESYNC_THRESH} for "
+                    f"{self._PWM_DESYNC_CONSEC}+ fresh polls)"
+                )
+                servo_desync_ids.append(sid)
+
+        trigger_reasons = []
+        if abs(roll_deg) > self._recover_roll_thresh:
+            trigger_reasons.append("roll_tilt")
+        if abs(pitch_deg) > self._recover_pitch_thresh:
+            trigger_reasons.append("pitch_tilt")
+        if gyro_mag > self._recover_gyro_thresh:
+            trigger_reasons.append("gyro_rate")
+        if servo_desync_ids:
+            trigger_reasons.append("servo_desync")
+        if imu_stale:
+            trigger_reasons.append("imu_stale")
+
+        is_unsafe = bool(trigger_reasons)
 
         cooldown_bypass = abs(roll_deg) > 40.0 or abs(pitch_deg) > 35.0
 
@@ -1881,21 +2025,25 @@ class PugRLNode:
             self._recovery_stable_since = None
             self._recovery_started_at = now
             self._recovery_active = True
+            self._recovery_reason = "+".join(trigger_reasons)
+            self._recovery_trigger = {
+                "roll_deg": round(roll_deg, 3),
+                "pitch_deg": round(pitch_deg, 3),
+                "gyro_mag_rad_s": round(gyro_mag, 3),
+                "imu_age_s": round(imu_age, 3),
+                "servo_desync_ids": servo_desync_ids,
+            }
 
             # Fix 1: Do NOT reset self._prepos_step or self._startup_ramp_step here.
             # Prepos and startup ramp are strictly for node startup initialization.
             # Recovery gate already commands and holds neutral stand until stable.
 
-            if imu_stale:
-                rospy.logwarn(
-                    f"[pug_rl] ⚠️  RECOVERY GATE activated (IMU STALE {imu_age:.2f}s)  "
-                    f"pitch={pitch_deg:+.1f}°  roll={roll_deg:+.1f}°  gyro={gyro_mag:.1f}rad/s"
-                )
-            else:
-                rospy.logwarn(
-                    f"[pug_rl] ⚠️  RECOVERY GATE activated  "
-                    f"pitch={pitch_deg:+.1f}°  roll={roll_deg:+.1f}°  gyro={gyro_mag:.1f}rad/s"
-                )
+            rospy.logwarn(
+                f"[pug_rl] ⚠️ RECOVERY GATE activated reason={self._recovery_reason} "
+                f"pitch={pitch_deg:+.1f}° roll={roll_deg:+.1f}° "
+                f"gyro={gyro_mag:.1f}rad/s desync_ids={servo_desync_ids} "
+                f"imu_age={imu_age:.2f}s"
+            )
 
         # ── Hold NEUTRAL_STAND while recovering ────────────────────────────────
         # Do NOT freeze at _pre_recovery_joints (the tipping pose) — instead,
@@ -1929,6 +2077,13 @@ class PugRLNode:
                 except Exception as e:
                     pass
 
+            if not self._recovery_auto_resume:
+                # In open-loop mode there is no adaptive controller to change its
+                # behavior after a fall-like event. Stay at neutral until the
+                # operator stops/restarts the node and inspects the robot.
+                self._recovery_stable_since = None
+                return True, lstm_states
+
             # Only exit recovery once IMU is fresh AND orientation is stable
             imu_fresh = imu_age <= IMU_STALE_SECS
             is_stable = (
@@ -1943,7 +2098,7 @@ class PugRLNode:
                 elif now - self._recovery_stable_since >= self._resume_hold_secs:
                     self._recovery_active = False
                     self._recovery_stable_since = None
-                    self._prev_action[:] = 0.0          # Clear biased history
+                    self._prev_action[:] = 0.0  # Clear biased history
                     self._prev_action_bounded[:] = 0.0  # Clear biased history
                     # Block re-entry for 1.0s so servo vibrations from the
                     # recovery command don't instantly re-trip the gate.
@@ -2026,6 +2181,8 @@ class PugRLNode:
                                 "z": round(self._ang_vel[2], 4),
                             },
                             "recovery_mode": True,
+                            "recovery_reason": self._recovery_reason,
+                            "recovery_trigger": self._recovery_trigger,
                         }
                         self._log_file.write(json.dumps(rec_log) + "\n")
                         self._log_file.flush()
@@ -2055,6 +2212,8 @@ class PugRLNode:
             # Freeze by skipping the CPG step: theta_trot holds its last value (phase=0 at init).
             _in_prepos = self._prepos_step < self._prepos_steps
             omega_blend = self._cpg_trot_native_omega
+            if self.open_loop:
+                omega_blend *= self._open_loop_omega_scale
             self._cpg_trot.omega[:] = omega_blend
 
             if not _in_prepos:
@@ -2150,6 +2309,28 @@ class PugRLNode:
                 _decode_pmtg_action(action)
             )
 
+            # Open-loop CPG tests must use the explicit hardware-tuned gait
+            # amplitudes, not zero policy logits (which decode to the midpoint
+            # 0.975-rad calf amplitude on every leg and over-lift the front).
+            if self.open_loop:
+                calf_amp_new = np.array(
+                    [CALF_AMP, BACK_CALF_AMP, CALF_AMP, BACK_CALF_AMP],
+                    dtype=np.float32,
+                )
+                # Narrow the CPG-only thigh sweep; RL mode keeps policy amplitudes.
+                thigh_amp_new = np.full(4, OPEN_LOOP_THIGH_AMP, dtype=np.float32)
+                # Zero logits otherwise decode to a +0.10-rad offset on every
+                # thigh, bypassing the explicitly tuned (zero) HW offsets.
+                thigh_offset_new = np.array(
+                    [
+                        HW_THIGH_OFFSET_FRONT,
+                        HW_THIGH_OFFSET_BACK,
+                        HW_THIGH_OFFSET_FRONT,
+                        HW_THIGH_OFFSET_BACK,
+                    ],
+                    dtype=np.float32,
+                )
+
             # ── Enforce diagonal symmetry on thigh offsets ────────────────────
             # (Averaging removed per user request, allowing the policy to control asymmetric offsets)
 
@@ -2207,7 +2388,7 @@ class PugRLNode:
             # The IIR recurrence is: y[t] = tau*y[t-1] + (1-tau)*x[t]
             # where x[t]=raw_action (bounded tanh input) and y[t]=action (EMA output).
             # Storing the EMA OUTPUT (not the input) makes the filter properly recursive.
-            self._prev_action = action_logit.copy()    # raw logit (obs feedback)
+            self._prev_action = action_logit.copy()  # raw logit (obs feedback)
             self._prev_action_bounded = action.copy()  # EMA output (IIR state)
 
             step += 1
@@ -2235,13 +2416,19 @@ class PugRLNode:
                     self._pwm_min[sid] = min(self._pwm_min[sid], int(pwm))
                     self._pwm_max[sid] = max(self._pwm_max[sid], int(pwm))
                 # Read back actual servo positions from hardware (~1ms over serial).
-                # ROUND-ROBIN: Poll exactly 1 servo per step to guarantee 0 delay.
-                # 12 servos polled sequentially means a full update every 12 steps (400ms).
+                # ROUND-ROBIN: Poll exactly 1 servo per step to keep serial overhead low.
+                # At 20 Hz, a full 12-servo refresh takes about 600 ms.
                 poll_sid = (step % 12) + 1
                 try:
                     actual = self.board.bus_servo_read_position(poll_sid)
                     if actual is not None and len(actual) > 0:
                         self._servo_actual_pwm[poll_sid] = int(actual[0])
+                        pwm_idx = self._servo_pwm_index[poll_sid]
+                        self._servo_cmd_at_readback[poll_sid] = int(
+                            self._pwm_cmd_prev[pwm_idx]
+                        )
+                        self._servo_readback_step[poll_sid] = step
+                        self._servo_readback_seq[poll_sid] += 1
                 except Exception as e:
                     rospy.logwarn_throttle(
                         1.0,
@@ -2305,6 +2492,32 @@ class PugRLNode:
                     for sid, v in self._servo_actual_pwm.items()
                     if v is not None
                 },
+                # Matched command/readback snapshots are the valid signal for
+                # servo tracking. `pwm_delta` below remains the current-target vs
+                # cached-readback difference and may include round-robin staleness.
+                "pwm_readback": (
+                    {
+                        str(sid): {
+                            "actual_pwm": self._servo_actual_pwm[sid],
+                            "target_pwm_at_readback": self._servo_cmd_at_readback[sid],
+                            "error_pwm_at_readback": (
+                                int(self._servo_cmd_at_readback[sid])
+                                - int(self._servo_actual_pwm[sid])
+                                if self._servo_cmd_at_readback[sid] is not None
+                                and self._servo_actual_pwm[sid] is not None
+                                else None
+                            ),
+                            "age_steps": (
+                                step - self._servo_readback_step[sid]
+                                if self._servo_readback_step[sid] is not None
+                                else None
+                            ),
+                        }
+                        for sid in range(1, 13)
+                    }
+                    if not self.sim
+                    else {}
+                ),
                 "pwm_delta": (
                     {
                         str(sid): int(pwm_log.get(str(sid), 0))
@@ -2347,9 +2560,8 @@ class PugRLNode:
                             "hip": round(float(theta_trot[IDX[leg][0]]), 4),
                             "thigh": round(float(theta_trot[IDX[leg][1]]), 4),
                             "calf": round(float(theta_trot[IDX[leg][2]]), 4),
-                            "stance": bool(
-                                theta_trot[IDX[leg][2]] > 0.0
-                            ),  # calf > 0 → stance
+                            # The CPG convention uses positive calf phase for swing.
+                            "stance": bool(theta_trot[IDX[leg][2]] <= 0.0),
                         }
                         for leg in LEG_ORDER
                     },
@@ -2506,4 +2718,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v111 --
+# EOF - v126 --

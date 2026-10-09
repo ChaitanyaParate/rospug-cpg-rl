@@ -14,8 +14,9 @@
   <!-- Usage:
        roslaunch pug_bringup pug_rl_hw.launch
        roslaunch pug_bringup pug_rl_hw.launch open_loop:=true
+       roslaunch pug_bringup pug_rl_hw.launch open_loop:=true open_loop_omega_scale:=0.74
        roslaunch pug_bringup pug_rl_hw.launch model_path:=/abs/path/to/policy.onnx
-       roslaunch pug_bringup pug_rl_hw.launch enable_recovery_gate:=false
+       roslaunch pug_bringup pug_rl_hw.launch enable_recovery_gate:=true (supervised safety test)
   -->
 
   <arg name="model_path"    default="$(find pug_bringup)/scripts/exported/policy.onnx"/>
@@ -39,7 +40,9 @@
   <arg name="open_loop"     default="false"/>
   <!-- Open Loop Gait: 'trot' or 'walk' (only used if open_loop is true) -->
   <arg name="open_loop_gait" default="trot"/>
-  <!-- Recovery Gate: Disabled by default to avoid false triggers during locomotion -->
+  <!-- CPG speed scale for open-loop hardware testing; ignored in RL mode. -->
+  <arg name="open_loop_omega_scale" default="0.74"/>
+  <!-- Recovery gate is opt-in; enable explicitly for supervised safety testing. -->
   <arg name="enable_recovery_gate" default="false"/>
 
   <!-- RL inference node - owns Board() serial connection directly.
@@ -60,6 +63,7 @@
     <param name="action_ema_tau" value="$(arg action_ema_tau)"/>
     <param name="open_loop"     value="$(arg open_loop)"/>
     <param name="open_loop_gait" value="$(arg open_loop_gait)"/>
+    <param name="open_loop_omega_scale" value="$(arg open_loop_omega_scale)"/>
     <param name="enable_recovery_gate" value="$(arg enable_recovery_gate)"/>
     <!-- Startup ramp: linearly scale CPG from 0→100% over N steps.
          At ctrl_hz=20: 40 steps = 2s ramp. -->
@@ -72,8 +76,8 @@
          while the chassis is still settling. Tune up if false-triggering on bumpy surfaces. -->
     <param name="prepos_imu_roll_deg"  value="5.0"/>
     <param name="prepos_imu_pitch_deg" value="4.0"/>
-    <param name="recovery_pitch_thresh" value="35.0"/>
-    <param name="recovery_roll_thresh"  value="40.0"/>
+    <param name="recovery_pitch_thresh" value="30.0"/>
+    <param name="recovery_roll_thresh"  value="30.0"/>
     <!-- recovery_gyro_thresh: set high (200 rad/s) because bus chatter causes IMU spikes
          up to ~140 rad/s without any physical fall. Setting below 150 would false-trigger
          on every bus-contention event. Real fall gyro is typically <30 rad/s sustained. -->

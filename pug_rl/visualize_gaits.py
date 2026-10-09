@@ -56,10 +56,10 @@ JOINT_IDX = {
 HIP_SIGN = {"lf": +1, "lb": -1, "rf": +1, "rb": -1}  # Front/Back grouping
 THIGH_SIGN = {"lf": -1, "lb": -1, "rf": +1, "rb": +1}
 CALF_SIGN = {
-    "lf": -1,
-    "lb": -1,
-    "rf": -1,
-    "rb": -1,
+    "lf": 1,
+    "lb": 1,
+    "rf": 1,
+    "rb": 1,
 }  # CPG: -1 for all legs ensures they push down during the backward swing.
 
 # Physical output scaling (applied to the unit CPG output)
@@ -68,6 +68,9 @@ THIGH_AMP = (
     0.28  # Increased for natural fore-aft swing visibility (RL policy uses 0.35)
 )
 CALF_AMP = 0.80  # Front legs: MuJoCo test ctrl=-0.8 → Z=0.077m ✅
+CALF_STANCE_AMP_MAX = 0.50  # Keep stance flexion shallow; swing lift remains independently generated.
+CALF_SWING_LIMIT_FRONT = 0.60  # rad; conservative front-lift bound
+CALF_SWING_LIMIT_REAR = 0.70  # rad; conservative rear-lift bound
 BACK_CALF_AMP = (
     0.90  # Rear legs: slightly higher than front for geometry, but not aggressive
 )
@@ -82,7 +85,7 @@ GAITS = [
         "type": "Dynamic",
         "description": "Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG gait_id=1",
         "period": 1.40,
-        "duty_factor": 0.65,
+        "duty_factor": 0.70,
         "back_calf_amp": 1.20,  # rear legs need more amp; stance_hold=1.20×0.454=0.545 rad ✅
     },
     {
@@ -502,13 +505,18 @@ class GaitVisualizer:
                 swing_magnitude = max(0.0, c_amp * abs(theta[i_calf]) - calf_offset_leg)
                 if swing_magnitude > 0.0 and theta[i_calf] > 0.0:
                     # Swing phase (positive half-cycle for all legs in their natural CPG phase)
-                    ctrl[i_calf] = cs * swing_magnitude
+                    swing_limit = (
+                        CALF_SWING_LIMIT_FRONT
+                        if leg in ("lf", "rf")
+                        else CALF_SWING_LIMIT_REAR
+                    )
+                    ctrl[i_calf] = cs * min(swing_magnitude, swing_limit)
                 else:
                     # Stance phase: hold a fixed bent position to support body weight
-                    # Cap stance at CALF_AMP to prevent over-extension / backward ground reaction
+                    # Cap stance flexion independently of swing amplitude to protect knee clearance.
                     stance_cmd = min(
                         calf_offset_leg,
-                        CALF_AMP * math.sin(math.pi * (duty_factor - 0.5)),
+                        CALF_STANCE_AMP_MAX * math.sin(math.pi * (duty_factor - 0.5)),
                     )
                     ctrl[i_calf] = cs * (-stance_cmd)
 
