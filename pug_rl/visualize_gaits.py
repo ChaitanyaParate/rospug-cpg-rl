@@ -47,12 +47,10 @@ JOINT_IDX = {
     "rb": (3, 7, 11),
 }
 
-# Sign conventions (verified against foot_scan and polynomial LUT slopes):
-#   THIGH: negative → forward for LF/LB; positive → forward for RF/RB
-#   CALF : positive ctrl → foot PUSHES DOWN (towards ground) for ALL legs.
-#          (This was previously documented backwards!)
-#          The physical servo inversion (Left calves: PWM↑=up; Right calves: PWM↑=down)
-#          is handled in _action_to_pwm via CN+ctrl for Left legs, CN-ctrl for Right legs.
+# Simulation-side joint sign conventions. The standalone visualizer writes these
+# commands directly to its simulation joints. The RL hardware node uses
+# hardware-semantic commands instead: thigh PWM polarity and calf polarity/nonlinearity
+# are converted in _action_to_pwm() using the side-specific thigh mapping and calf LUTs.
 HIP_SIGN = {"lf": +1, "lb": -1, "rf": +1, "rb": -1}  # Front/Back grouping
 THIGH_SIGN = {"lf": -1, "lb": -1, "rf": +1, "rb": +1}
 CALF_SIGN = {
@@ -60,7 +58,7 @@ CALF_SIGN = {
     "lb": 1,
     "rf": 1,
     "rb": 1,
-}  # CPG: -1 for all legs ensures they push down during the backward swing.
+}  # Isaac/visualizer sign; the deployment path intentionally uses +1 and lets calf LUTs map hardware.
 
 # Physical output scaling (applied to the unit CPG output)
 HIP_AMP = 0.00  # rad lateral hip CoM shift (disabled)
@@ -84,8 +82,8 @@ GAITS = [
         "color": "\033[92m",
         "type": "Dynamic",
         "description": "Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG gait_id=1",
-        "period": 1.40,
-        "duty_factor": 0.70,
+        "period": 1.90,  # Match the stable ~1.9 s hardware CPG-only gait.
+        "duty_factor": 0.75,  # 75% support, 25% swing (shorter swing window)
         "back_calf_amp": 1.20,  # rear legs need more amp; stance_hold=1.20×0.454=0.545 rad ✅
     },
     {
@@ -517,6 +515,7 @@ class GaitVisualizer:
                     stance_cmd = min(
                         calf_offset_leg,
                         CALF_STANCE_AMP_MAX * math.sin(math.pi * (duty_factor - 0.5)),
+                        0.28,  # preserve previous stance-flexion ceiling
                     )
                     ctrl[i_calf] = cs * (-stance_cmd)
 

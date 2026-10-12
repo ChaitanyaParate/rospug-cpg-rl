@@ -2,14 +2,14 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-> **Current stack (v112):** Trains a **16-dim PMTG absolute amplitude + dynamic offset** PPO policy on top of a Hopf-oscillator CPG prior in **Isaac Lab / Isaac Sim** (Ubuntu 24.04, CUDA), then transfers to hardware via a ROS Melodic node on the Jetson Nano. The entire control pipeline (simulation and hardware) is synchronized at **20 Hz**.
+> **Current code baseline (2026-10):** The **16-dim PMTG absolute-amplitude + dynamic-offset** PPO policy uses a Hopf-oscillator CPG in Isaac Lab and is deployed as ONNX through the ROS hardware node. Training and deployment run at **20 Hz** with a **1.90 s trot period** and duty schedule `clamp(0.75 - 0.10·|vx|, 0.70, 0.75)`. Training uses a **2.5 cm** foot-clearance target and `resume_start_iter=0` for fresh runs. After retraining, export and validate a new ONNX actor before deployment. See the training repository README for staged domain-randomization details.
 >
 > **VE (Velocity Estimator):** SYNLOCO-VE 3-layer MLP (input 2700-dim, hidden 512→256→128, output 3, taking a 50-step history of 54-dim proprioceptive frames) is exported as `ve_best_scripted.onnx` and served via ONNX Runtime for 3.5× faster inference (0.03ms vs 0.10ms, no PyTorch dependency at runtime). Training includes dropout (p=0.2) and weight decay (1e-4) to prevent overfitting.
 >
 > **(Legacy, archived):** Earlier versions used (1) MuJoCo + Stable-Baselines3, and (2) an 8-dim residual delta architecture. All legacy scripts and runs are preserved in `docs/` and `pug_rl/` for reference but are **no longer the active training path.**
 
-The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4× calf_amp + 4× thigh_offset — as absolute PMTG commands decoded by `_decode_pmtg_action()` via sigmoid to [0, 0.20]. The `thigh_offset` actions allow the policy to dynamically shift its center of mass for balancing asymmetrically (diagonal symmetry averaging is intentionally removed), completely removing the need for hardcoded structural URDF leans. The observation space is **60-dimensional** (due to the 16-dim previous action buffer).
-- **MLP (feedforward)** — RSL-RL PPO — fast inference at ~23 Hz on Jetson Nano, current deployment baseline.
+The policy uses a **16-dim action space** — 4× thigh amplitude, 4× signed hip command, 4× calf amplitude, and 4× thigh offset — decoded with the same bounded sigmoid/tanh transforms in training and deployment. The observation space is **60-dimensional**. Thigh commands use Isaac's mirrored joint-local signs in simulation; hardware commands use a common forward-positive convention, with left/right PWM polarity handled in `_action_to_pwm()`. Calf signs likewise differ by coordinate layer: Isaac uses `CALF_SIGN`, while deployment uses the calibrated per-leg cubic PWM maps.
+- **MLP (feedforward)** — RSL-RL PPO — deployed on the 20 Hz hardware control loop.
 
 ---
 
@@ -21,9 +21,8 @@ The policy uses a **16-dim action space** — 4× thigh_amp + 4× hip_signed + 4
 | Document | Description |
 |---|---|
 | **[README.md](README.md)** ← *you are here* | Top-level overview, architecture, hardware characterisation, run log table |
-| [hardware\_run\_log/README.md](hardware_run_log/README.md) | Full root-cause analyses for every hardware run (v2 to v111) |
+| [hardware\_run\_log/README.md](hardware_run_log/README.md) | Historical root-cause analyses; run settings are snapshots, not the active control specification |
 | [hardware\_run\_log/v70/README.md](hardware_run_log/v70/README.md) | **Historic best run (v70)** — ONNX VE active (Note: preceded major kinematics fixes) |
-| [hardware\_run\_log/README.md](hardware_run_log/README.md) | **Current stable baseline (v111)** — All thigh/calf inversions, symmetry, and offset dominance fixed. |
 | [hardware\_run\_log/v70/v70\_log\_analysis.md](hardware_run_log/v70/v70_log_analysis.md) | Deep-dive: first/second half, per-recovery before/after, quarter trends, servo health |
 | [hardware\_run\_log/v69/README.md](hardware_run_log/v69/README.md) | v69 run (66.9s) — baseline before VE + hip penalty, v69 vs v70 comparison |
 
@@ -70,11 +69,11 @@ Two separate environments keep the RL training stack and the ROS deployment stac
 
 **Question:** *There is no real-time servo feedback on the hardware, so what is the RL actually receiving for its joint position observations (`obs[12:24]`)?*
 
-Unlike advanced quadrupeds (e.g. ANYmal) that use high-speed joint encoders and a trained neural "Actuator Net" to predict physical servo positions, RosPug uses affordable PWM serial bus servos. Requesting position feedback over the UART bus takes ~20ms per servo, which would completely block the 30Hz control loop. Therefore, `pwm_actual` is **never** fed to the neural network on the physical robot.
+Unlike advanced quadrupeds (e.g. ANYmal) that use high-speed joint encoders and a trained neural "Actuator Net" to predict physical servo positions, RosPug uses affordable PWM serial bus servos. Servo readback is not used as a policy observation; the deployed actor receives the policy observation vector assembled by the node. The active launch control rate is 20 Hz.
 
 Instead, the hardware node (`pug_rl_node.py`) **mathematically estimates** the true physical position of the servos based on the history of commanded targets using a **Software Actuator Model**. 
 
-This model is derived from standard Control Theory. A perfect physical motor with inertia and damping is modeled as a continuous first-order system with the transfer function $H(s) = \frac{1}{\tau s + 1}$, where $\tau$ is the time constant. When discretized for a software control loop running at a specific frequency (step time $dt$) using the Backward Euler method, this results in the exact **Exponential Moving Average (EMA)** equation used in our code:
+This model is derived from standard Control Theory. A perfect physical motor with inertia and damping is modeled as a continuous first-order system with the transfer function $H(s) = \frac{1}{\tau s + 1}$, where $\tau$ is the time constant. When discretized for a software control loop running at a specific frequency (step time $dt$) using the Backward Euler method, this results in the **Exponential Moving Average (EMA)** equation used by the software actuator model in the observation path:
 
 ```python
 # First-order LPF simulates 40ms servo lag to generate a synthetic observation
@@ -94,15 +93,13 @@ The Phase-Modulated Trajectory Generator (PMTG) uses absolute amplitude scaling 
 |---|---|---|---|
 | **Hip** | 0.0 rad | **0.20 rad** | Replaces old `HIP_DELTA_SCALE`. Capped to prevent circling exploit. |
 | **Thigh** | 0.06 rad | **0.35 rad** | Reverted from -0.175 to prevent backward marching. |
-| **Calf** | 0.40 rad | **0.65 rad** | Replaces old `1.65` scale. Reduced from `0.80` (v68) to prevent saturation. |
+| **Calf** | 0.40 rad | **1.55 rad** | Policy amplitude bounds; independent stance and swing command clamps further constrain actual joint targets. |
 | **Thigh Offset** | 0.0 rad | **0.20 rad** | Added in v72 (~11°). Enables dynamic center of mass balancing. |
 
 ### Physical Servo Mapping (Hardware Inversions)
-**Important Note on CALF_SIGN:** A hardware log analysis in `v106` proved that positive `ctrl` angles physically map to the calf pushing **DOWN** into the ground (Stance) for *all four legs*. The previous assumption that positive meant 'lifted' was completely backward, leading to the right legs pushing the robot backward while the left legs pushed forward (causing in-place rotation). 
-To align the limit cycle properly, `CALF_SIGN` must be `-1` for all 4 legs so they plant firmly on the ground when their thighs swing backward.
+**Sign convention:** Do not copy sign constants blindly between simulation and hardware. Isaac applies mirrored `THIGH_SIGN` and `CALF_SIGN` values in joint-local coordinates. Deployment uses a shared hardware-semantic thigh command (positive means forward); left/right thigh PWM polarity is converted in `_action_to_pwm()`. For calves, deployment uses positive CPG command signs and the per-leg cubic calibration to represent each servo/linkage's direction and nonlinear response. The cubic calibration—not Isaac's sign table—is authoritative for hardware PWM.
 
-**Important Note on IMU Orientation:** A log analysis in `v107` revealed that the physical IMU board on the hardware is mounted **rotated 180° around the Z-axis** relative to standard ROS frames (meaning physical X points backwards, and Y points right). When the physical robot tilted Nose UP, the backward-facing IMU reported Positive Pitch (which corresponds to Nose DOWN in the simulation). The RL policy reacted to this fake "Nose DOWN" state by throwing all legs forward to catch itself, forcing a backward squat and creating a positive feedback loop that dropped the back knees to the ground. 
-To fix this, `pug_rl_node.py` explicitly inverts the `ax, ay, gx, gy` readings and their associated calibration biases immediately upon receiving them from `board.get_imu()`, perfectly aligning the IMU with the Isaac Lab simulation frame (`X=Forward, Y=Left`).
+**IMU units and attitude:** The hardware node converts direct SDK accelerometer readings from g to m/s² and gyroscope readings from degrees/s to radians/s before estimating attitude and building observations. Sensor-axis/frame handling is explicit in the node; validate the resulting roll/pitch direction on the assembled robot before hardware operation. Historical v107 notes describe an earlier IMU path and are not the current conversion specification.
 ## Quick Start — Training (Isaac Lab / rospug)
 
 > **This is the active training path.** Legacy MuJoCo scripts (`pug_rl/train_ppo.py`, `pug_rl/train_lstm.py`) are kept in `pug_rl/` for reference but are no longer used.
@@ -145,18 +142,8 @@ cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.pt \
 # scp src/pug_bringup/scripts/exported/ve_best_scripted.onnx \
 #     hiwonder@<jetson-ip>:/home/hiwonder/pug/src/pug_bringup/scripts/exported/
 
-# obs_stats.npz is NOT auto-exported by play.py — extract manually:
-python3 << 'EOF'
-import torch, numpy as np
-CKPT = "logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/model_4000.pt"
-ckpt = torch.load(CKPT, map_location='cpu', weights_only=False)
-actor = ckpt['actor_state_dict']
-np.savez(
-    "../rospug-cpg-rl/src/pug_bringup/scripts/exported/obs_stats.npz",
-    mean=actor['obs_normalizer._mean'].numpy().astype('float32').squeeze(),
-    var=actor['obs_normalizer._var'].numpy().astype('float32').squeeze(),
-)
-EOF
+# Exported actor ONNX embeds EmpiricalNormalization. Deployment passes raw
+# observations directly; do not apply obs_stats.npz a second time.
 
 # Launch TensorBoard
 tensorboard --logdir logs/rsl_rl --host 0.0.0.0 --port 6006
@@ -350,7 +337,7 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
     │           ├── policy.onnx         # ONNX policy (exported by play.py)
     │           ├── policy.onnx.data    # ONNX external data
     │           ├── policy.pt           # TorchScript policy (JIT export, kept for reference)
-    │           ├── obs_stats.npz       # Observation normaliser (mean + var, 60-dim, extracted manually)
+    │           ├── obs_stats.npz       # Legacy/diagnostic stats; current ONNX normalizes internally
     │           └── ve_best_scripted.onnx  # VE model — ONNX export of ve_best_scripted.pt (3.5× faster, no PyTorch needed)
     ├── pug_description/                # URDF + meshes
     └── pug_driver/
@@ -555,7 +542,7 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v101/` | — | — | 30 | **The Violent Jump:** Robot kicked violently on RL takeover. Root-caused to CPG timer running during `prepos` phase. Fixed by freezing CPG (`t=0`) until walking begins. |
 | `hardware_run_log/v102/` | — | — | 30 | **FR Calf Jammed:** FR_calf mechanically inverted compared to others. Jammed at limits. Fixed by inverting its specific `ctrl` mapping. |
 | `hardware_run_log/v111/` | — | — | 20 | **Backward Walk & Offset Dominance:** Stance legs sweeping forward because `thigh_offset` ≥ `thigh_amp`. Fixed by dynamically clipping `thigh_offset` to ±50% of amplitude. Forward walking restored! |
-| `hardware_run_log/v112/` | — | — | 20 | **Deployment Sync & Anti-Shuffle Retrain:** Hardware node parameters (1.40s trot, 1.55 rad calf limits, 0.80 rad stance cap, zero EMA/PWM lag) perfectly synced to training. Policy retrained (`resume_start_iter=9800`) with `rew_scale_foot_drag=-2.00` to break the 1.3cm shuffle optimum and force high clearance. |
+| `hardware_run_log/v112/` | — | — | 20 | **Historical v112 setup:** The logged 1.40 s period and `resume_start_iter=9800` describe that run only; they are superseded by the current 1.90 s baseline and fresh-run offset 0. |
 
 
 

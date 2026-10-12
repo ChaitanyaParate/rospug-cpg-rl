@@ -1,8 +1,10 @@
 # ROSpug RL — Technical Reference
 
+> **Legacy documentation:** This README describes the archived MuJoCo/SB3 stack and older 30–50 Hz assumptions. It is not the active RSL-RL/Isaac Lab training or ROS hardware-deployment specification. For the current 20 Hz, 1.90 s-trot, 16-action PMTG baseline, see the repository root `README.md` and `/home/chaitanya/rospug/README.md`.
+>
 > Detailed documentation for the MuJoCo simulation, CPG controller, IMU stabilisation, multi-gait blending, and RL pipeline design.
 >
-> **Status: Phase 8 complete (MLP). LSTM Phase 1 foundation training done (500k steps, deployed on hardware). 3 successful physical hardware runs completed (~96s total). Key sim-to-real gaps identified and patched (IMU fallback, quaternion fix, 50 Hz retrain pending).**
+> **Archived status:** Phase summaries and hardware run history below describe former MuJoCo/SB3 and LSTM workflows. Their deployment rates, observation-normalization instructions, and run status do not describe the active Isaac Lab/RSL-RL ONNX path.
 
 ---
 
@@ -600,12 +602,12 @@ docker compose run --rm -w /root/pug_ws rospug_train \
 
 ## Sim-to-Real Transfer (Deployment)
 
-**Status: Active — 3 hardware runs completed.**
+**Historical status:** This section documents the legacy SB3/LSTM deployment flow.
 
 - Connect to physical robot via WiFi (`HW*`, pw: `hiwonder`)
 - Servo conversion is handled by `_action_to_pwm()` in `pug_rl_node.py`: radians → PWM using `RAD_TO_PWM = 1000/4.1888` with per-joint mechanical offsets (±45° on thighs, sign flips on calf/hip)
 - Hardware mode is activated with `_sim:=false` (default). Gazebo mode uses `_sim:=true`.
-- **[CRITICAL] Observation Normalisation Required**: The policy was trained with VecNormalize (running mean/variance, `clip_obs=10.0`, `epsilon=1e-8`). Deploying without these stats causes immediate policy collapse, as the LSTM receives raw un-normalized observations that are completely out of distribution. **You MUST copy `obs_stats.npz` to the Jetson and pass it to the node** via `--obs-stats obs_stats.npz`. `SaveVecNormalizeCallback` in `train_lstm.py` exports this file (containing `mean`, `var`, `clip_obs`, `epsilon`) alongside `best_model.zip` on every new best checkpoint. Verify before each hardware run by printing the loaded mean/var on startup and confirming it broadly matches the scale of a sim observation log.
+- **Legacy normalization note:** The old SB3/LSTM models required external VecNormalize statistics. The current Isaac Lab ONNX actor embeds `EmpiricalNormalization`; pass raw observations and do not apply `obs_stats.npz` a second time.
 
 ### Physical Tuning Offsets
 
@@ -661,7 +663,7 @@ If zero-shot transfer via Domain Randomization is insufficient, we will implemen
 
 **Fix applied in `pug_rl_node.py`:** When quaternion is all-zeros, roll and pitch are estimated from `atan2(accel)` and a valid quaternion is reconstructed from those angles (using ZYX Euler → quaternion). Both `_rpy` and `_quat` are now updated, so `_build_ve_frame()` receives a correct gravity vector.
 
-### 7. Control frequency mismatch (100 Hz configured, ~50 Hz achieved) 🔲 Pending
+### 7. Historical control-frequency mismatch (100 Hz configured, ~50 Hz achieved)
 
 **Root cause:** LSTM inference takes ~14 ms on the Jetson. With 10 ms budgeted per step at 100 Hz, the loop overruns every step, settling at ~49 Hz. The CPG phase advances at double speed relative to what the policy expects.
 

@@ -107,8 +107,7 @@ _tanh = math.tanh
 # ── PMTG amplitude bounds (must match rospug_env_cfg.py) ─────────────────────
 PMTG_THIGH_AMP_MIN = 0.06  # rad (reverted from -0.175 to prevent backward marching)
 PMTG_THIGH_AMP_MAX = 0.35  # rad (20.05 deg) — hardware safe upper limit
-PMTG_THIGH_OFFSET_MAX = 0.20  # rad (11.46 deg) — matches sim. With -(ctrl) sign fix in
-# _action_to_pwm, the policy's negative rear offsets now correctly map to forward on HW.
+PMTG_THIGH_OFFSET_MAX = 0.20  # rad (11.46 deg) — matches simulation bounds.
 PMTG_HIP_AMP_MAX = 0.20  # rad  (signed: tanh output range)
 PMTG_CALF_AMP_MIN = 0.40  # rad  (all legs)
 PMTG_CALF_STANCE_AMP_MAX = (
@@ -120,21 +119,20 @@ PMTG_CALF_SWING_CTRL_LIMIT_FRONT = (
 PMTG_CALF_SWING_CTRL_LIMIT_REAR = (
     0.28  # rad; match front after balanced v124 CPG motion
 )
-# v68 fix: calf_rf was saturating at 97.7% of steps (logit pinned at +1.0 clip).
-# Reducing ceiling from 0.80 → 0.65 rad keeps the calf in a controllable mid-range
-# and prevents aggressive stance-phase calf extension that was driving high gyro during recovery.
-# Sim trains up to 0.80; hardware conservatively caps at 0.65 until the policy is more converged.
+# Policy amplitude bounds match Isaac Lab. Stance and swing command clamps below
+# independently limit the physical trajectory; do not conflate amplitude bounds
+# with per-step joint command limits.
 PMTG_CALF_AMP_MAX_FRONT = 1.55  # rad (lf/rf) — matches rospug_env_cfg.py exactly
 PMTG_CALF_AMP_MAX_REAR = 1.55  # rad (lb/rb) — matches rospug_env_cfg.py exactly
 
 
 def _decode_pmtg_action(action: np.ndarray):
-    """Decode 12-dim PMTG policy output to physical amplitude arrays.
+    """Decode the 16-dim PMTG policy output into four per-leg parameter arrays.
 
     action[0:4]  = thigh_amp logits  → sigmoid → [THIGH_MIN, THIGH_MAX]
     action[4:8]  = hip_signed logits → tanh    → [-HIP_MAX,  +HIP_MAX]
     action[8:12] = calf_amp logits   → sigmoid → [CALF_MIN,  CALF_MAX_FRONT/REAR]
-    action[12:16]= thigh_offset logits → sigmoid → [0, +OFFSET_MAX]
+    action[12:16] = thigh_offset     → sigmoid → [0, THIGH_OFFSET_MAX]
 
     Returns:
         thigh_amp    (4,) ndarray in [PMTG_THIGH_AMP_MIN, PMTG_THIGH_AMP_MAX]
@@ -226,7 +224,6 @@ from visualize_gaits import (
     IDX,
     JOINT_IDX,
     HIP_SIGN,
-    THIGH_SIGN,
     CALF_SIGN,
     HIP_AMP,
     THIGH_AMP,
@@ -503,7 +500,6 @@ class PugRLNode:
 
         # ── Parameters ────────────────────────────────────────────────────────
         self.model_path = rospy.get_param("~model_path")
-        self.vecnorm_path = rospy.get_param("~vecnorm_path", "")
         self.ve_model_path = rospy.get_param(
             "~ve_model_path",
             "/home/hiwonder/pug/src/pug_bringup/scripts/exported/ve_best_scripted.onnx",
@@ -523,7 +519,7 @@ class PugRLNode:
         self.open_loop = rospy.get_param("~open_loop", False)
         self.open_loop_gait = rospy.get_param("~open_loop_gait", "trot")
         self._open_loop_omega_scale = float(
-            rospy.get_param("~open_loop_omega_scale", 0.74)
+            rospy.get_param("~open_loop_omega_scale", 1.0)
         )
         if not 0.10 <= self._open_loop_omega_scale <= 1.0:
             raise ValueError("~open_loop_omega_scale must be within [0.10, 1.0]")
@@ -638,7 +634,6 @@ class PugRLNode:
         self._rec_last_t = None
 
         rospy.loginfo(f"[pug_rl] model     : {self.model_path}")
-        rospy.loginfo(f"[pug_rl] vecnorm   : {self.vecnorm_path or '(none)'}")
         rospy.loginfo(
             f"[pug_rl] ve_model  : {self.ve_model_path or '(none — IMU fallback)'}"
         )
@@ -690,12 +685,6 @@ class PugRLNode:
         self._imu_stamp = 0.0  # ROS time of last IMU message
         self._js_stamp = 0.0  # ROS time of last JointState message
 
-        # ── Action EMA (smooths aggressive RL policy output at 30 Hz) ─────────
-        # tau = 0.60 gives a decent smoothing without excessive phase delay.
-        self._action_ema_tau = float(
-            rospy.get_param("~action_ema_tau", rospy.get_param("~alpha_ema_tau", 0.60))
-        )
-
         # ── Startup pre-positioning phase ─────────────────────────────────────
         # Before the amplitude ramp begins, spend N steps commanding all joints
         # to zero (neutral/500 PWM). This drives calves from their stale startup
@@ -705,11 +694,11 @@ class PugRLNode:
 
         # ── Startup amplitude ramp ─────────────────────────────────────────────
         # Linearly scale CPG amplitude from 0 → 100% over the first
-        # STARTUP_RAMP_STEPS control steps (~2s at 30 Hz). This prevents the
+        # STARTUP_RAMP_STEPS control steps (~2s at the 20 Hz launch default). This prevents the
         # cold-start transient (CPG jumping into middle of oscillation) from
         # commanding a large PWM step on Step 1 and destabilizing the robot.
         self._startup_ramp_step = 0
-        self._startup_ramp_steps = int(rospy.get_param("~startup_ramp_steps", 60))
+        self._startup_ramp_steps = int(rospy.get_param("~startup_ramp_steps", 40))
 
         # ── IMU stability gate for startup phases ──────────────────────────────
         # Pre-pos and ramp counters only advance when the robot is sufficiently
@@ -727,7 +716,7 @@ class PugRLNode:
 
         # ── Load ONNX Policy (Isaac Lab rsl_rl export) ──────────────────────────────
         # play.py exports policy.onnx to logs/.../exported/policy.onnx automatically.
-        # Copy that file + obs_stats.npz to the Jetson before deployment.
+        # Copy the ONNX policy (including its embedded observation normalizer) to the Jetson.
         if not self.open_loop:
             rospy.loginfo(f"[pug_rl] Loading ONNX policy from: {self.model_path}")
             self._sess = ort.InferenceSession(
@@ -812,12 +801,6 @@ class PugRLNode:
         self._obs_var = None
         self._obs_clip = 10.0
         self._obs_eps = 1e-8
-        if self.vecnorm_path and os.path.exists(self.vecnorm_path):
-            rospy.logwarn(
-                "[pug_rl] obs_stats.npz found but IGNORED — ONNX embeds EmpiricalNormalization internally. "
-                "Double normalisation was a P0 bug. Raw obs are passed directly to ONNX."
-            )
-
         # Default joint positions: in the 16-dim architecture, this is 0.0 for all joints
         # because the policy dynamically handles structural leans via `thigh_offset`.
         self._default_joint_pos = np.zeros(12, dtype=np.float32)
@@ -962,6 +945,7 @@ class PugRLNode:
             "open_loop": self.open_loop,
             "open_loop_gait": self.open_loop_gait,
             "open_loop_omega_scale": self._open_loop_omega_scale,
+            "trot_period_s": 2.0 * math.pi / float(self._cpg_trot_native_omega),
             "roll_comp_gain": K_ROLL,
             "recovery_gate_enabled": self._enable_recovery_gate,
             "recovery_auto_resume": self._recovery_auto_resume,
@@ -1347,8 +1331,7 @@ class PugRLNode:
                 if (
                     not all(math.isfinite(v) for v in imu_data)
                     or max(abs(ax_g), abs(ay_g), abs(az_g)) > IMU_MAX_ACCEL_G
-                    or max(abs(gx_dps), abs(gy_dps), abs(gz_dps))
-                    > IMU_MAX_GYRO_DPS
+                    or max(abs(gx_dps), abs(gy_dps), abs(gz_dps)) > IMU_MAX_GYRO_DPS
                 ):
                     time.sleep(dt_imu)
                     continue
@@ -1439,7 +1422,7 @@ class PugRLNode:
                 self._imu_recv = True
             time.sleep(dt_imu)
 
-    # ── CPG → joint commands (mirrors pug_env._cpg_to_joints) ────────────────
+    # ── CPG → hardware-semantic joint commands ───────────────────────────────
 
     def _cpg_to_joints(
         self,
@@ -1457,8 +1440,10 @@ class PugRLNode:
           - theta is READ using IDX (leg-ordered: lf=0..2, lb=3..5, rf=6..8, rb=9..11)
           - ctrl is WRITTEN using JOINT_IDX (type-ordered: hips=0..3, thighs=4..7, calves=8..11)
 
-        This exactly mirrors rospug_env.py._cpg_to_joints() which reads from IDX
-        (cpg_hip/cpg_thigh/cpg_calf) and writes to dynamic_joint_idx (= JOINT_IDX).
+        The phase/order contract mirrors training, but joint signs are expressed
+        in hardware-semantic coordinates here. Isaac applies THIGH_SIGN/CALF_SIGN
+        for mirrored joint-local axes; hardware sign conversion is handled by
+        _action_to_pwm (thigh PWM polarity) and the per-leg calf LUTs.
 
         BUG HISTORY (v1-v8): ctrl was written AND read with IDX (leg-ordered) but
         _action_to_pwm expected type-ordered input. This caused garbled cross-leg
@@ -1469,11 +1454,10 @@ class PugRLNode:
         for i, leg in enumerate(LEG_ORDER):
             # READ: CPG phase indices (IDX, leg-ordered, matches MuJoCo/CPG internal state)
             cpg_hip, cpg_thigh, cpg_calf = IDX[leg]
-            # WRITE: joint target indices (JOINT_IDX, type-ordered, matches Isaac Lab & _action_to_pwm)
+            # WRITE: joint target indices (JOINT_IDX, type-ordered, consumed by _action_to_pwm)
             j_hip, j_thigh, j_calf = JOINT_IDX[leg]
 
             hs = HIP_SIGN[leg]
-            ts = THIGH_SIGN[leg]
             cs = CALF_SIGN[leg]
 
             # PMTG: policy directly outputs absolute amplitudes (no residual delta)
@@ -1485,8 +1469,8 @@ class PugRLNode:
             # Base offsets computed dynamically from forward velocity (Robilliard 2007)
             v = abs(self.cmd_vx)
             if gait_id == 1:
-                # Matches rospug_env.py trot duty factor scaling
-                dynamic_duty_factor = max(0.65, min(0.70, 0.70 - 0.10 * v))
+                # Longer support / shorter swing; matches Isaac Lab training.
+                dynamic_duty_factor = max(0.70, min(0.75, 0.75 - 0.10 * v))
             else:
                 dynamic_duty_factor = max(0.75, min(0.80, 0.80 - 0.10 * v))
 
@@ -1519,24 +1503,21 @@ class PugRLNode:
                 )
             )  # hip_signed drives lateral swing
 
-            # PMTG 16-dim thigh mapping:
-            # Physical Ground Truth (README.md lines 459-463 & official Hiwonder GUI):
-            #   - Right thighs (FR=rf, BR=rb): Commanded center 300. PWM increase (>300) = forward.
-            #   - Left thighs (FL=lf, BL=lb):  Commanded center 700. PWM decrease (<700) = forward.
-            # In Isaac Lab rospug_env.py:
-            #   ctrl[:, j_thigh] = ts * (curr_thigh_amp * theta[:, cpg_thigh] + curr_thigh_offset)
-            # ts distributes to BOTH the dynamic oscillation and the static thigh_offset.
-            # When ts=-1 (left legs), forward offset produces negative ctrl, which in
-            # _action_to_pwm decreases PWM below 700, moving the left leg physically forward.
-            # When ts=+1 (right legs), forward offset produces positive ctrl, which in
-            # _action_to_pwm increases PWM above 300, moving the right leg physically forward.
+            # Thigh command uses one shared hardware-semantic sign: positive is
+            # forward for both sides. _action_to_pwm maps this to PWM >300 on the
+            # right and PWM <700 on the left. Isaac instead multiplies by
+            # THIGH_SIGN because its mirrored joints use opposite local axes.
             ctrl[j_thigh] = curr_thigh_amp * theta[cpg_thigh] + thigh_offset[i]
 
-            # Calf: matches Isaac Lab rospug_env.py exactly
-            # Positive calf phase is swing/lift; negative phase is stance/support.
-            # Limit swing per axle and cap stance flexion independently.
+            # Same calf trajectory expression as Isaac; the sign convention differs
+            # intentionally because hardware polarity/nonlinearity is handled by LUTs.
+            # Positive phase is the swing/lift half-cycle; cap stance and swing separately.
             stance_amp = min(c_amp, PMTG_CALF_STANCE_AMP_MAX)
-            stance_limit = stance_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5))
+            # Preserve the previous stance-angle ceiling while the higher duty
+            # factor shortens swing. This avoids increasing knee flexion on support.
+            stance_limit = min(
+                stance_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5)), 0.28
+            )
             calf_wave = c_amp * theta[cpg_calf] - calf_offset
             swing_limit = (
                 PMTG_CALF_SWING_CTRL_LIMIT_FRONT
@@ -1724,9 +1705,9 @@ class PugRLNode:
         CN = {leg: calf_pwm_to_rad(500.0, leg=leg) for leg in ("FL", "FR", "BL", "BR")}
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
-        # Calf (ID3, <500=Up): negate ctrl because CALF_SIGN=-1 and CPG theta is
-        # negative during swing, producing positive ctrl during swing. We need
-        # positive ctrl → lower PWM → lift. So: CN - ctrl drives PWM < 500 = Up.
+        # Calf: convert the hardware-semantic command through the FR cubic
+        # calibration. Do not apply Isaac's CALF_SIGN here; each calibrated LUT
+        # carries the physical servo/linkage direction and nonlinear response.
         pwm[0] = rad_to_calf_pwm(CN["FR"] - ctrl[10], leg="FR")
         # Thigh (ID2, center=300): +(ctrl) maps sim-forward to HW-forward (>300)
         pwm[4] = +(ctrl[6]) * RAD_TO_PWM + 300
@@ -1734,23 +1715,17 @@ class PugRLNode:
         pwm[8] = -(ctrl[2]) * RAD_TO_PWM + 500
 
         # FL=lf: hip=ctrl[0], thigh=ctrl[4], calf=ctrl[8]
-        # Calf (ID6, >500=Up): FL LUT maps lower angle → higher PWM → UP.
-        # CN-ctrl during swing (ctrl>0): CN-ctrl < CN → lower angle → higher PWM → UP ✓
-        # CN-ctrl during stance (ctrl<0): CN-(-|x|)=CN+|x| → higher angle → lower PWM → DOWN ✓
-        # Same CN-ctrl convention as FR/BR. All four calves use CN-ctrl uniformly.
+        # FL cubic calibration converts command angle to its measured
+        # direction/nonlinear PWM response; this may differ from the right-side LUT.
         pwm[1] = rad_to_calf_pwm(CN["FL"] - ctrl[8], leg="FL")
-        # Thigh (ID5, center=700): negate ctrl for FL. THIGH_SIGN=-1 → ctrl is negative
-        # during stance (positive theta). +ctrl would drive PWM below 700 (forward) during
-        # stance, but propulsion requires PWM above 700 (backward). -ctrl fixes the phase:
-        # stance: -(negative)=positive → >700 → backward = propulsion ✓
-        # swing:  -(positive)=negative → <700 → forward = recovery ✓
+        # Left thigh: positive hardware-semantic ctrl maps to PWM <700 (forward);
+        # the polarity conversion is performed here, not in the hardware CPG mapping.
         pwm[5] = -(ctrl[4]) * RAD_TO_PWM + 700
         # Hip (ID4, >500=Out): +(ctrl) moves hip outward (PWM↑)
         pwm[9] = +(ctrl[0]) * RAD_TO_PWM + 500
 
         # BR=rb: hip=ctrl[3], thigh=ctrl[7], calf=ctrl[11]
-        # Calf (ID9, <500=Up): negate ctrl — same convention as FR. Positive swing
-        # ctrl must drive PWM below 500 to lift the rear-right knee.
+        # BR calf: use its own measured cubic mapping, including physical polarity.
         pwm[2] = rad_to_calf_pwm(CN["BR"] - ctrl[11], leg="BR")
         # Thigh (ID8, center=300): +(ctrl) maps sim-forward to HW-forward (>300)
         pwm[6] = +(ctrl[7]) * RAD_TO_PWM + 300
@@ -1758,9 +1733,9 @@ class PugRLNode:
         pwm[10] = +(ctrl[3]) * RAD_TO_PWM + 500
 
         # BL=lb: hip=ctrl[1], thigh=ctrl[5], calf=ctrl[9]
-        # Calf (ID12, >500=Up): use CN-ctrl uniformly. Same logic as FL above.
+        # BL calf: use its own measured cubic mapping, including physical polarity.
         pwm[3] = rad_to_calf_pwm(CN["BL"] - ctrl[9], leg="BL")
-        # Thigh (ID11, center=700): negate ctrl for BL — same convention as FL.
+        # Left thigh: same hardware-semantic polarity conversion as FL.
         pwm[7] = -(ctrl[5]) * RAD_TO_PWM + 700
         # Hip (ID10, <500=Out): -(ctrl) moves hip outward (PWM↓)
         pwm[11] = -(ctrl[1]) * RAD_TO_PWM + 500
@@ -2301,7 +2276,7 @@ class PugRLNode:
             # Removed Action EMA smoothing to match training environment exactly.
             action = raw_action
 
-            # PMTG decode: policy outputs 12-dim absolute amplitudes
+            # PMTG decode: policy outputs 16 parameters (absolute amplitudes/offsets)
             # Hip/thigh saturation caps and rate-limiters are now REMOVED:
             # the sigmoid/tanh bounds in _decode_pmtg_action() provide natural
             # soft clamping. The policy cannot produce an out-of-range amplitude.
@@ -2718,4 +2693,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v126 --
+# EOF - v127--

@@ -14,13 +14,12 @@
   <!-- Usage:
        roslaunch pug_bringup pug_rl_hw.launch
        roslaunch pug_bringup pug_rl_hw.launch open_loop:=true
-       roslaunch pug_bringup pug_rl_hw.launch open_loop:=true open_loop_omega_scale:=0.74
+       roslaunch pug_bringup pug_rl_hw.launch open_loop:=true
        roslaunch pug_bringup pug_rl_hw.launch model_path:=/abs/path/to/policy.onnx
        roslaunch pug_bringup pug_rl_hw.launch enable_recovery_gate:=true (supervised safety test)
   -->
 
   <arg name="model_path"    default="$(find pug_bringup)/scripts/exported/policy.onnx"/>
-  <arg name="vecnorm_path"  default="$(find pug_bringup)/scripts/exported/obs_stats.npz"/>
   <arg name="ve_model_path" default="$(find pug_bringup)/scripts/exported/ve_best_scripted.onnx"/>
   <!-- offsets_path: intentionally unused on HW (calibration baked into _action_to_pwm).
        Kept as a parameter for traceability and potential future soft-correction. -->
@@ -34,14 +33,12 @@
   <arg name="cmd_yaw"       default="0.0"/>
   <!-- ONNX policy is MLP, not recurrent -->
   <arg name="recurrent"     default="false"/>
-  <!-- Action EMA smoothing tau (0.60 gives smooth transitions without excessive phase delay) -->
-  <arg name="action_ema_tau" default="0.60"/>
   <!-- Open Loop: Set to true to bypass RL policy and run purely on CPG -->
   <arg name="open_loop"     default="false"/>
   <!-- Open Loop Gait: 'trot' or 'walk' (only used if open_loop is true) -->
   <arg name="open_loop_gait" default="trot"/>
   <!-- CPG speed scale for open-loop hardware testing; ignored in RL mode. -->
-  <arg name="open_loop_omega_scale" default="0.74"/>
+  <arg name="open_loop_omega_scale" default="1.0"/>
   <!-- Recovery gate is opt-in; enable explicitly for supervised safety testing. -->
   <arg name="enable_recovery_gate" default="false"/>
 
@@ -52,7 +49,6 @@
   <node name="pug_rl" pkg="pug_bringup" type="pug_rl_node.py"
         output="screen" launch-prefix="$(env HOME)/rl_venv/bin/python">
     <param name="model_path"    value="$(arg model_path)"/>
-    <param name="vecnorm_path"  value="$(arg vecnorm_path)"/>
     <param name="ve_model_path" value="$(arg ve_model_path)"/>
     <param name="offsets_path"  value="$(arg offsets_path)"/>
     <param name="ctrl_hz"       value="$(arg ctrl_hz)"/>
@@ -60,7 +56,6 @@
     <param name="cmd_vy"        value="$(arg cmd_vy)"/>
     <param name="cmd_yaw"       value="$(arg cmd_yaw)"/>
     <param name="recurrent"     value="$(arg recurrent)"/>
-    <param name="action_ema_tau" value="$(arg action_ema_tau)"/>
     <param name="open_loop"     value="$(arg open_loop)"/>
     <param name="open_loop_gait" value="$(arg open_loop_gait)"/>
     <param name="open_loop_omega_scale" value="$(arg open_loop_omega_scale)"/>
