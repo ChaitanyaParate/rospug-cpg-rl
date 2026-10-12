@@ -268,7 +268,7 @@ DT_PHYS = 0.001  # CPG integrates at 1 kHz for smooth oscillation
 # express full yaw correction at lower gain.
 THIGH_DELTA_SCALE = 0.12  # v52 fix: reduced from 0.15 (sat_frac was 0.71)
 HIP_DELTA_SCALE = 0.20  # v52 fix: reduced from 0.28 (lb/rb mean action=-0.94/-0.92)
-K_ROLL = 0.4  # Match the standalone CPG default; 0.8 saturated hips on moderate tilt.
+K_ROLL = 0.0  # Controlled ablation test: disabled roll compensation (was 0.4) to isolate whether roll feedback biases hip splay/tuck.
 K_PITCH = 0.25  # IMU pitch compensation on thighs (open-loop stabilization)
 # Positive pitch (nose-down) → front thighs push back, rear forward
 
@@ -540,6 +540,7 @@ class PugRLNode:
         self._actuator_tau = float(
             rospy.get_param("~actuator_tau", 0.04)
         )  # 40ms servo latency
+        self._k_roll = float(rospy.get_param("~k_roll", K_ROLL))
         # ── Recovery Gate parameters ───────────────────────────────────────────
         # Fail safe on hardware by default; can be explicitly disabled with the ROS param.
         self._enable_recovery_gate = bool(
@@ -946,7 +947,7 @@ class PugRLNode:
             "open_loop_gait": self.open_loop_gait,
             "open_loop_omega_scale": self._open_loop_omega_scale,
             "trot_period_s": 2.0 * math.pi / float(self._cpg_trot_native_omega),
-            "roll_comp_gain": K_ROLL,
+            "roll_comp_gain": self._k_roll,
             "recovery_gate_enabled": self._enable_recovery_gate,
             "recovery_auto_resume": self._recovery_auto_resume,
             "recovery_pitch_thresh_deg": self._recover_pitch_thresh,
@@ -1491,9 +1492,9 @@ class PugRLNode:
 
             # Roll compensation (matches visualize_gaits.py & rospug_env.py)
             if leg in ["lf", "lb"]:
-                hip_base += K_ROLL * roll
+                hip_base += self._k_roll * roll
             else:
-                hip_base -= K_ROLL * roll
+                hip_base -= self._k_roll * roll
 
             ctrl[j_hip] = float(
                 np.clip(
@@ -1748,9 +1749,9 @@ class PugRLNode:
         _BUF = 30  # PWM safety buffer
         PWM_LO = [
             310 + _BUF,  # FR_calf  (ID3):  physical lo=310
-            340 + _BUF,  # FL_calf  (ID6):  physical lo=340
+            480,  # FL_calf  (ID6):  clamped to 480 PWM (towards ground limit)
             315 + _BUF,  # BR_calf  (ID9):  physical lo=315
-            325 + _BUF,  # BL_calf  (ID12): physical lo=325
+            480,  # BL_calf  (ID12): clamped to 480 PWM (towards ground limit)
             100 + _BUF,  # FR_thigh (ID2):  physical lo=100
             230 + _BUF,  # FL_thigh (ID5):  physical lo=230
             0 + _BUF,  # BR_thigh (ID8):  physical lo=0
@@ -1761,9 +1762,9 @@ class PugRLNode:
             435 + _BUF,  # BL_hip   (ID10): physical lo=435
         ]
         PWM_HI = [
-            720 - _BUF,  # FR_calf  (ID3):  physical hi=720
+            520,  # FR_calf  (ID3):  clamped to 520 PWM (towards ground limit)
             690 - _BUF,  # FL_calf  (ID6):  physical hi=690
-            680 - _BUF,  # BR_calf  (ID9):  physical hi=680
+            520,  # BR_calf  (ID9):  clamped to 520 PWM (towards ground limit)
             650 - _BUF,  # BL_calf  (ID12): physical hi=650
             800 - _BUF,  # FR_thigh (ID2):  physical hi=800
             885 - _BUF,  # FL_thigh (ID5):  physical hi=885
@@ -2693,4 +2694,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v127--
+# EOF - v130--

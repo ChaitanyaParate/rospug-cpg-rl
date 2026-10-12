@@ -472,6 +472,10 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 > - `ID 10 (BL_hip)`: PWM < 500 = Out, PWM > 500 = In
 > - `ID 11 (BL_thigh)`: PWM < 500 (or < 700) = Front (Forward), PWM > 500 (or > 700) = Back
 > - `ID 12 (BL_calf)`: PWM < 500 = Down (towards ground), PWM > 500 = Up (away from ground)
+>
+> ⚠️ **Calf Ground-Extension Clamping Limits (v129+):**
+> - `ID 3 (FR_calf)` and `ID 9 (BR_calf)`: Upper limit clamped to **520 PWM** (downward extension towards ground capped at +20 counts from neutral 500).
+> - `ID 6 (FL_calf)` and `ID 12 (BL_calf)`: Lower limit clamped to **480 PWM** (downward extension towards ground capped at -20 counts from neutral 500).
 
 ### IMU (Static, Flat Surface, n=249)
 
@@ -543,6 +547,10 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v102/` | — | — | 30 | **FR Calf Jammed:** FR_calf mechanically inverted compared to others. Jammed at limits. Fixed by inverting its specific `ctrl` mapping. |
 | `hardware_run_log/v111/` | — | — | 20 | **Backward Walk & Offset Dominance:** Stance legs sweeping forward because `thigh_offset` ≥ `thigh_amp`. Fixed by dynamically clipping `thigh_offset` to ±50% of amplitude. Forward walking restored! |
 | `hardware_run_log/v112/` | — | — | 20 | **Historical v112 setup:** The logged 1.40 s period and `resume_start_iter=9800` describe that run only; they are superseded by the current 1.90 s baseline and fresh-run offset 0. |
+| `hardware_run_log/v113/` to `v126/` | — | — | 20 | **Kinematics & Filter Parity Sync:** Corrected visualizer calf polarity convention; removed unmodeled `alpha_arr[11]` BL hip filter and `K_LEAD_LF_CALF` predictive lead to mirror training; synchronized trot period to 1.90 s and dynamic duty factor to [0.70, 0.75]. |
+| `hardware_run_log/v127_cpg_only/` | 626 | 31.3s | 20 | **Unified Hardware-Semantic Thighs & 0.28 rad Stance Cap:** Open-loop CPG diagnostic run ([video: 2026-10-12.mp4](hardware_run_log/v127_cpg_only/2026-10-12.mp4)). Verified shared forward-positive coordinate semantics for both flanks; delegated side-specific PWM polarity to `_action_to_pwm`. Stance depth ceiling capped at 0.28 rad. |
+| `hardware_run_log/v128/` | 540 | 28.0s | 20 | **RL Policy Deployment:** Fresh policy evaluation with unified coordinates. Robust forward walking achieved; isolated back-right (BR) knee ground contact. Log confirmed good forward stride with persistent right-leaning tilt (+7.16° mean roll) and BR calf servo lag (+18 PWM mean readback error). |
+| `hardware_run_log/v129/` | 476 | 24.6s | 20 | **Roll Compensation Ablation (`K_ROLL = 0.0`) & Calf Extension Clamping:** Controlled ablation test isolating the roll-feedback hypothesis (`roll_comp_gain: 0.0`). Confirmed body roll (+9.6° mean, 23.3° peak) was not caused by roll feedback gain. Applied symmetrical calf ground-extension limits (ID 3/9 upper clamp 520 PWM, ID 6/12 lower clamp 480 PWM). |
 
 
 
