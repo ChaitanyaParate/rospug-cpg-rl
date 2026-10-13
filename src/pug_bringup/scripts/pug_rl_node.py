@@ -1750,7 +1750,7 @@ class PugRLNode:
         PWM_LO = [
             310 + _BUF,  # FR_calf  (ID3):  physical lo=310
             480,  # FL_calf  (ID6):  clamped to 480 PWM (towards ground limit)
-            315 + _BUF,  # BR_calf  (ID9):  physical lo=315
+            470,  # BR_calf  (ID9):  clamped to 470 PWM (swing lift limit)
             480,  # BL_calf  (ID12): clamped to 480 PWM (towards ground limit)
             100 + _BUF,  # FR_thigh (ID2):  physical lo=100
             230 + _BUF,  # FL_thigh (ID5):  physical lo=230
@@ -1765,7 +1765,7 @@ class PugRLNode:
             520,  # FR_calf  (ID3):  clamped to 520 PWM (towards ground limit)
             690 - _BUF,  # FL_calf  (ID6):  physical hi=690
             520,  # BR_calf  (ID9):  clamped to 520 PWM (towards ground limit)
-            650 - _BUF,  # BL_calf  (ID12): physical hi=650
+            530,  # BL_calf  (ID12): clamped to 530 PWM (swing lift limit)
             800 - _BUF,  # FR_thigh (ID2):  physical hi=800
             885 - _BUF,  # FL_thigh (ID5):  physical hi=885
             790 - _BUF,  # BR_thigh (ID8):  physical hi=790
@@ -2694,4 +2694,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v130--
+# EOF - v131--

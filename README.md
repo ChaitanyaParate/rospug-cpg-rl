@@ -473,9 +473,11 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 > - `ID 11 (BL_thigh)`: PWM < 500 (or < 700) = Front (Forward), PWM > 500 (or > 700) = Back
 > - `ID 12 (BL_calf)`: PWM < 500 = Down (towards ground), PWM > 500 = Up (away from ground)
 >
-> ⚠️ **Calf Ground-Extension Clamping Limits (v129+):**
-> - `ID 3 (FR_calf)` and `ID 9 (BR_calf)`: Upper limit clamped to **520 PWM** (downward extension towards ground capped at +20 counts from neutral 500).
-> - `ID 6 (FL_calf)` and `ID 12 (BL_calf)`: Lower limit clamped to **480 PWM** (downward extension towards ground capped at -20 counts from neutral 500).
+> ⚠️ **Calf Clamping Limits (v130+):**
+> - `ID 3 (FR_calf)`: Upper limit clamped to **520 PWM** (downward extension towards ground capped at +20 counts from neutral 500).
+> - `ID 6 (FL_calf)`: Lower limit clamped to **480 PWM** (downward extension towards ground capped at -20 counts from neutral 500).
+> - `ID 9 (BR_calf)`: Clamped to **[470, 520] PWM** (swing lift capped at -30 counts, ground extension capped at +20 counts from neutral 500).
+> - `ID 12 (BL_calf)`: Clamped to **[480, 530] PWM** (ground extension capped at -20 counts, swing lift capped at +30 counts from neutral 500).
 
 ### IMU (Static, Flat Surface, n=249)
 
@@ -551,6 +553,8 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v127_cpg_only/` | 626 | 31.3s | 20 | **Unified Hardware-Semantic Thighs & 0.28 rad Stance Cap:** Open-loop CPG diagnostic run ([video: 2026-10-12.mp4](hardware_run_log/v127_cpg_only/2026-10-12.mp4)). Verified shared forward-positive coordinate semantics for both flanks; delegated side-specific PWM polarity to `_action_to_pwm`. Stance depth ceiling capped at 0.28 rad. |
 | `hardware_run_log/v128/` | 540 | 28.0s | 20 | **RL Policy Deployment:** Fresh policy evaluation with unified coordinates. Robust forward walking achieved; isolated back-right (BR) knee ground contact. Log confirmed good forward stride with persistent right-leaning tilt (+7.16° mean roll) and BR calf servo lag (+18 PWM mean readback error). |
 | `hardware_run_log/v129/` | 476 | 24.6s | 20 | **Roll Compensation Ablation (`K_ROLL = 0.0`) & Calf Extension Clamping:** Controlled ablation test isolating the roll-feedback hypothesis (`roll_comp_gain: 0.0`). Confirmed body roll (+9.6° mean, 23.3° peak) was not caused by roll feedback gain. Applied symmetrical calf ground-extension limits (ID 3/9 upper clamp 520 PWM, ID 6/12 lower clamp 480 PWM). |
+| `hardware_run_log/v130/` | 1143 | 60.1s | 20 | **Ground-Extension Clamping Validation (60s continuous):** Tested 520 PWM (ID 3/9) and 480 PWM (ID 6/12) ground-extension caps. Zero recovery events in 60.1s; pitch leveled to +0.51° mean (no tilt spikes); roll peak dropped to 15.7°; BR servo lag dropped from +18 to +9.7 PWM. Added symmetrical swing-lift limits (ID 9 min 470 PWM, ID 12 max 530 PWM). |
+| `hardware_run_log/v131/` | 940 | 49.7s | 20 | **Breakthrough Straight-Line Stride:** Evaluated symmetric rear calf clamping (ID 9 [470, 520], ID 12 [480, 530]). Robot walks almost completely straight: mean yaw rate dropped to +0.014 rad/s (~0.8°/s); mean roll dropped to +2.50° (peak 7.4°); mean pitch leveled to -0.18° (std 2.65°); zero recovery events. BR servo tracking error dropped to +5.2 PWM. |
 
 
 
