@@ -5,6 +5,8 @@
 > Detailed documentation for the MuJoCo simulation, CPG controller, IMU stabilisation, multi-gait blending, and RL pipeline design.
 >
 > **Archived status:** Phase summaries and hardware run history below describe former MuJoCo/SB3 and LSTM workflows. Their deployment rates, observation-normalization instructions, and run status do not describe the active Isaac Lab/RSL-RL ONNX path.
+>
+> **Current-code pointer (2026-10-13):** The active Isaac Lab CPG uses per-servo modeled calf command bounds, a small calf-excursion regularizer, and foot-tip slip shaping based on estimated near-ground contact. The clearance reward is not explicitly gated by commanded CPG swing, and the contact estimate is not a contact-sensor measurement. This README remains a historical MuJoCo/SB3 reference; consult the repository root README and `/home/chaitanya/rospug/README.md` for current training/deployment instructions. A fresh Isaac Lab run and staged validation are required before deployment.
 
 ---
 

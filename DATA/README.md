@@ -1,8 +1,9 @@
 # DATA — ROSPug CPG-RL Paper Dataset Index
 
-> Organised: 2026-09-09 | Last updated: 2026-09-27
+> Organised: 2026-09-09 | Last updated: 2026-10-13
 > All data here is traceable to a specific file and git commit.
 > **Symlinked files** (model checkpoints, TFEvents) point into ~/rospug/logs/ — do not move that directory.
+> **Current-training note (2026-10-13):** This index and its per-run summaries are historical records. The latest Isaac Lab CPG update removes fixed stance/swing behavior clamps, models calibrated physical-safe calf command bounds, adds a small neutral-relative calf-excursion penalty, and adds foot-tip slip shaping using a geometric near-ground estimate. The clearance reward is not explicitly CPG-phase-gated. No checkpoint from this revision has yet been validated. New geometry-derived clearance/slip metrics are not directly comparable with archived runs and are not contact-sensor or hardware measurements. See the [deployment project README](../README.md) and [training README](../../rospug/README.md) for current specifications; do not rewrite archived run summaries as if they used the new environment.
 
 ---
 
@@ -346,4 +347,3 @@ Perf/collection_time, Perf/learning_time (+ /time variants)
 
 > These are from the ARCHIVED MuJoCo/SB3 stack (9-dim action space, different architecture).
 > Use for historical training curve plots ONLY — not comparable to current Isaac Lab runs.
-

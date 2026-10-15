@@ -2,6 +2,8 @@
 
 This directory contains the data collection and training scripts for the SYNLOCO-VE neural velocity estimator, which replaces the need for a hardware motion capture system or unreliable IMU double-integration on the physical robot.
 
+> **Deployment artifact status (2026-10-13):** The deployment working tree currently has deletions for `src/pug_bringup/scripts/exported/ve_best_scripted.onnx` and `.onnx.data` (the files remain in repository history). The ROS node falls back to its IMU-based velocity estimate when the configured ONNX path is missing. Before relying on this pending deletion, confirm the desired artifact is present on the target robot and check its startup log; do not claim ONNX VE was used unless the log confirms it.
+
 ## Overview
 
 The velocity estimator is a 3-layer MLP (`512 -> 256 -> 128` with ELU activations) that predicts the robot's base linear velocity (`vx, vy, vz`) directly from a history window of proprioceptive observations (IMU + joint states).

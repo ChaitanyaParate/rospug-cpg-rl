@@ -2,9 +2,15 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-> **Current code baseline (2026-10):** The **16-dim PMTG absolute-amplitude + dynamic-offset** PPO policy uses a Hopf-oscillator CPG in Isaac Lab and is deployed as ONNX through the ROS hardware node. Training and deployment run at **20 Hz** with a **1.90 s trot period** and duty schedule `clamp(0.75 - 0.10·|vx|, 0.70, 0.75)`. Training uses a **2.5 cm** foot-clearance target and `resume_start_iter=0` for fresh runs. After retraining, export and validate a new ONNX actor before deployment. See the training repository README for staged domain-randomization details.
+> **Current code baseline (2026-10-15):** The **16-dim PMTG absolute-amplitude + dynamic-offset** PPO policy uses a Hopf-oscillator CPG in Isaac Lab. Training and deployment are configured for **20 Hz**, a **1.90 s trot period**, and duty schedule `clamp(0.75 - 0.10·|vx|, 0.70, 0.75)`. Following the hardware **v131 breakthrough** (50s continuous straight-line walking with zero recoveries), the training environment was revised (Run 48):
+> 1. **Decoupled velocity tracking**: Forward tracking ($X_{\text{body}}$, $w=+6.0$, $\sigma^2=0.05$) is decoupled from a linear L1 lateral drift penalty ($Y_{\text{body}}$, $w=-3.0$), directly suppressing crabbing maneuvers.
+> 2. **Anti-circling & stride symmetry**: Left-vs-Right thigh asymmetry ($w=-2.0$), hip lateral balance ($w=-1.5$), and diagonal trot synchronization ($w=-1.5$) prevent pivot-peg turning exploits.
+> 3. **Calibrated anti-spin & landing grace**: Recalibrated $w_{\text{yaw}} = -3.0$ with a 12-step ($0.60\,\text{s}$) landing grace period on `max_yaw_rate = 2.5 rad/s` spin safety termination.
+> 4. **Distal foot-tip kinematics & soft contact gate**: Model-based foot-tip velocity with dual-sigmoid near-ground contact estimate and logarithmic slip penalty ($w=-2.00$ log1p), plus commanded calf excursion penalty ($w=-0.05$).
+> 5. **Safety limits**: Artificial CPG waveform clamps were removed in simulation in favor of per-servo calibrated physical limits; narrow v130+ deployment PWM clamps (`ID 9 [470, 520]`, `ID 12 [480, 530]`) remain separate interim hardware constraints.
+> 6. **Retraining**: Requires fresh training from scratch (`resume_start_iter = 0`, Run 48); prior checkpoints (e.g. `model_3500.pt`) predate these dynamics. See [the Isaac Lab training README](../rospug/README.md) for full training and diagnostic details.
 >
-> **VE (Velocity Estimator):** SYNLOCO-VE 3-layer MLP (input 2700-dim, hidden 512→256→128, output 3, taking a 50-step history of 54-dim proprioceptive frames) is exported as `ve_best_scripted.onnx` and served via ONNX Runtime for 3.5× faster inference (0.03ms vs 0.10ms, no PyTorch dependency at runtime). Training includes dropout (p=0.2) and weight decay (1e-4) to prevent overfitting.
+> **VE (Velocity Estimator):** The node can load the SYNLOCO-VE ONNX model (2700 inputs from 50 frames × 54 proprioceptive values; 512→256→128 MLP). In this working tree, `src/pug_bringup/scripts/exported/ve_best_scripted.onnx` and its `.onnx.data` companion are deleted in the pending diff (they remain in repository history). The node falls back to its IMU-based estimate if the configured model path is missing. Confirm the model exists on the target robot and check startup logs before a hardware run. Do not assume ONNX VE is active from repository documentation alone.
 >
 > **(Legacy, archived):** Earlier versions used (1) MuJoCo + Stable-Baselines3, and (2) an 8-dim residual delta architecture. All legacy scripts and runs are preserved in `docs/` and `pug_rl/` for reference but are **no longer the active training path.**
 
@@ -93,8 +99,23 @@ The Phase-Modulated Trajectory Generator (PMTG) uses absolute amplitude scaling 
 |---|---|---|---|
 | **Hip** | 0.0 rad | **0.20 rad** | Replaces old `HIP_DELTA_SCALE`. Capped to prevent circling exploit. |
 | **Thigh** | 0.06 rad | **0.35 rad** | Reverted from -0.175 to prevent backward marching. |
-| **Calf** | 0.40 rad | **1.55 rad** | Policy amplitude bounds; independent stance and swing command clamps further constrain actual joint targets. |
+| **Calf** | 0.40 rad | **1.55 rad** | Policy amplitude range; training output is limited by measured physical-safe per-servo command bounds, not the old fixed stance/swing waveform caps. Deployment also applies its own interim PWM clamps. |
 | **Thigh Offset** | 0.0 rad | **0.20 rad** | Added in v72 (~11°). Enables dynamic center of mass balancing. |
+
+The calibrated training calf command ranges (relative to each neutral, measured from the cubic PWM/angle fits and physical end-stops with a 30-PWM margin) are LF `[-0.5960, +0.4583]`, RF `[-0.7847, +0.6002]`, LB `[-0.4408, +0.5199]`, and RB `[-0.5401, +0.6100]` rad. These are actuator safety limits, not preferred gait amplitudes.
+
+### Interim Deployment Calf PWM Clamps (v130+)
+
+The current hardware behavior clamps, as reported for v130+, are narrower and asymmetric:
+
+| Servo | Reported PWM range | Directional meaning |
+|---|---:|---|
+| FR calf, ID 3 | upper limit 520 | Higher PWM extends down toward ground |
+| FL calf, ID 6 | lower limit 480 | Lower PWM extends down toward ground |
+| BR calf, ID 9 | 470–520 | Lower PWM lifts; higher PWM extends down |
+| BL calf, ID 12 | 480–530 | Lower PWM extends down; higher PWM lifts |
+
+Keep these as a deployment safety/behavior constraint until hardware validation is complete; do not treat them as the policy's learned target range. The training simulation instead models the calibrated physical-safe envelope and adds a contact-gated foot-slip penalty so the policy can learn a less-sliding gait without those narrow manual caps. Confirm the limits against the actual node before hardware use; archived run notes are not a live specification.
 
 ### Physical Servo Mapping (Hardware Inversions)
 **Sign convention:** Do not copy sign constants blindly between simulation and hardware. Isaac applies mirrored `THIGH_SIGN` and `CALF_SIGN` values in joint-local coordinates. Deployment uses a shared hardware-semantic thigh command (positive means forward); left/right thigh PWM polarity is converted in `_action_to_pwm()`. For calves, deployment uses positive CPG command signs and the per-leg cubic calibration to represent each servo/linkage's direction and nonlinear response. The cubic calibration—not Isaac's sign table—is authoritative for hardware PWM.
@@ -746,18 +767,17 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **`ve_best_scripted.onnx` exported and deployed** — replaces `.pt` at runtime, no PyTorch needed | ✅ Done |
 | **`obs_stats.npz` regenerated** — extracted from current `policy.pt` obs_normalizer, 60-dim | ✅ Done |
 | **v69 hardware run** — 66.9s, 6 recoveries, SYNLOCO-VE baseline established | ✅ Done |
-| **v70 hardware run** — 55.1s + **88.5s** (best ever), ONNX VE active, hip penalty confirmed working | ✅ Done |
-| **v69/v70 log READMEs** — full quantitative analysis, first/second half, before/after recovery, servo health | ✅ Done |
-| Investigate IMU Y-axis anomalous accel bias (+0.589 m/s²) and gyro noise | 🔲 Next |
-| Retrain with mixed heading/lateral commands to fix zero-variance `vy`/`yaw` in `obs_stats.npz` | 🔲 Next |
-| **M1 Open-Loop Tracking Experiment** — Global cubic MAE **0.666°** vs 32.4° linear (97.9% improvement) across all 4 calves | ✅ Done |
-| **Inspect Servo #10 (RB Hip)** — consistently 10–15% lower PWM span than other hips across v69 and v70 | 🔲 Next |
-| **Relax gyro recovery threshold** — late-run false positives at gyro >70 rad/s with roll <5°; raise to ~85 rad/s | 🔲 Next |
-| **OS stall fix (Jetson)** — 644ms preemption in v70 RUN2; set `isolcpus` or `nice -20` for RL node | 🔲 Next |
+| **v70 hardware run** — 55.1s + **88.5s**, ONNX VE active, hip penalty confirmed working | ✅ Done |
+| **Sim-to-Real Fix: 57× Gyro Unit Scaling (v90)** — Converted raw degrees/s to radians/s in IMU driver | ✅ Done |
+| **Sim-to-Real Fix: Unified Thigh & Calf Coordinates (v92, v100, v127)** — Positive forward commands, calibrated cubic calf mapping | ✅ Done |
+| **Sim-to-Real Fix: Diagonal Offset Balancing & Prepos Freeze (v97, v101)** — Averaged diagonal offsets; froze CPG timer during prepos | ✅ Done |
+| **Kinematics & Parity Sync (v112–v126)** — Synchronized trot period to 1.90s, removed unmodeled filters and lead constants | ✅ Done |
+| **Roll Ablation & Interim Calf Ground Clamps (v129, v130)** — Tested `K_ROLL=0.0`; capped ground extension to 520 (ID 3/9) and 480 (ID 6/12) | ✅ Done |
+| **Breakthrough Milestone: Straight-Line Stride (v131)** — Symmetrical rear calf clamping (ID 9 [470, 520], ID 12 [480, 530]); 50s continuous walking with zero recoveries, mean roll +2.5°, mean pitch -0.18°, mean yaw rate +0.014 rad/s | ✅ Done |
+| **Isaac Lab Training Revision (Run 48, 2026-10-15)** — Decoupled forward/lateral velocity objectives, anti-circling symmetry penalties, distal foot-tip near-ground slip gate, calibrated anti-spin penalty with landing grace period | ✅ Done |
+| **Fresh RL Policy Retraining (Run 48)** — Full retrain from scratch (`resume_start_iter = 0`) with updated CPG safety bounds and rewards | 🔄 Active |
 | **M6 (Ablation study)** — Full hardware study (backlash, bandwidth, latency) to justify degradation hierarchy | 🔲 Next |
-| **M8 (Recovery gate tilt check)** — Manually tilt robot to confirm recovery gate logs trigger | 🔲 Next |
 | **M10 (Continuous tracking)** — Dense hysteresis loop plotting for four-bar linkages | 🔲 Next |
-| **Retrain RL Policy** — Full retrain with `rew_scale_joint_pos_err = -0.2` | 🔲 Next |
 ---
 
 ---
@@ -828,7 +848,7 @@ While the core CPG and RL algorithms remain, several key architectural simplific
 | **Actuator Model** | 🔄 **Changed** — Simulation employs **ActuatorNetMLP** trained on Jetson telemetry, while hardware deployment uses a low-pass filter ($\tau = 0.04$\,s) to mitigate latency. |
 | **Observation Space** | 🔄 **Changed (53D → 60D)** — Expanded to 60 dimensions to accommodate the 16-dim previous action buffer. |
 | **Hardware Deployment** | ✅ Unchanged — Jetson Nano, `pug_rl_node.py`, ~20-25 Hz |
-| **Reward Function Structure** | ✅ Migrated — same core terms, recalibrated weights for Isaac Lab (added GPO bounding). |
+| **Reward Function Structure** | 🔄 **Updated (2026-10-15)** — Decoupled forward tracking ($X$) from lateral drift penalty ($Y$), added anti-circling thigh/hip symmetry penalties, distal foot-tip near-ground slip gate, and rational soft-clipping. |
 
 ### Isaac Sim Import Quick Reference
 
@@ -857,8 +877,8 @@ While the core CPG and RL algorithms remain, several key architectural simplific
 
 | Paper Finding | How We Applied It |
 |---|---|
-| **PMTG architecture**: RL policy modulates CPG setpoints rather than raw joint angles | 8-dim action space modulates `Δthigh_amp` and `Δhip_amp` on top of the Hopf CPG prior (originally 9-dim with blending) |
-| **Residual action formulation**: policy outputs *deltas* on CPG parameters | `curr_thigh_amp = base_amp + action[i]`, clamped to safe range |
+| **PMTG architecture**: RL policy modulates CPG setpoints rather than raw joint angles | 16-dim action space directly commands absolute amplitudes (thigh, calf), signed hip modulations, and dynamic offsets on the Hopf CPG prior (migrated from legacy 8-dim residual deltas) |
+| **Residual action formulation**: policy outputs *deltas* on CPG parameters | Migrated to bounded absolute amplitude control (`[0.06, 0.35]` thigh, `[0.40, 1.55]` calf, `[-0.20, 0.20]` hip/offset) to prevent delta saturation |
 | **MLP policy is competitive and latency-robust** for flat-terrain locomotion | `MlpPolicy` in `train_ppo.py` — MLP baseline phases 2–8 |
 | **LSTM policy has better energy efficiency and velocity tracking** | `MlpLstmPolicy` in `train_lstm.py` — LSTM(512)→FC(256)→FC(128), `DummyVecEnv` |
 | **LSTM is catastrophically sensitive to latency distribution shift** | `DR_LATENCY_RANGE` locked to empirical 17–31 ms; never widen arbitrarily |
@@ -869,15 +889,18 @@ While the core CPG and RL algorithms remain, several key architectural simplific
 
 ## Hardware Deployment Logs & Analysis
 
-> **Note**: Due to the massive scale of our sim-to-real debugging process (over 70 physical iterations), the detailed hardware run logs and root-cause analyses have been moved to a dedicated log directory to preserve them for research and paper writing.
+> **Note**: Due to the massive scale of our sim-to-real debugging process (over 130 physical iterations), the detailed hardware run logs and root-cause analyses have been moved to a dedicated log directory to preserve them for research and paper writing.
 
-**[View Detailed Hardware Logs & Analysis (v12 to v70)](hardware_run_log/README.md)**
+**[View Detailed Hardware Logs & Analysis (v12 to v131)](hardware_run_log/README.md)**
 
 | Run | Quick link | Highlight |
 |-----|-----------|----------|
 | v69 | [README](hardware_run_log/v69/README.md) | 66.9s, 6 recoveries, pre-VE baseline |
-| v70 RUN1 | [Analysis](hardware_run_log/v70/v70_log_analysis.md) | 55.1s, 4 recoveries, ONNX VE active |
-| v70 RUN2 | [Analysis](hardware_run_log/v70/v70_log_analysis.md) | **88.5s, 7 recoveries — best run to date** |
+| v70 RUN2 | [Analysis](hardware_run_log/v70/v70_log_analysis.md) | 88.5s, 7 recoveries — historical best before kinematics overhaul |
+| v127 | [Video](hardware_run_log/v127_cpg_only/2026-10-12.mp4) | Open-loop diagnostic validating unified forward coordinate semantics |
+| v128 | [Log](hardware_run_log/v128/pug_rl_20230302_210339.jsonl) | RL policy evaluation with unified coordinates; isolated BR knee contact |
+| v130 | [Log](hardware_run_log/v130/pug_rl_20230302_210134.jsonl) | 60.1s continuous; zero recoveries, verified ground-extension clamping |
+| **v131** | [Log](hardware_run_log/v131/pug_rl_20230302_210341.jsonl) | **Breakthrough straight-line stride:** 49.7s continuous, 0 recoveries, roll +2.50°, pitch -0.18°, yaw rate +0.014 rad/s (~0.8°/s) |
 
 The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
 

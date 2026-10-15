@@ -114,51 +114,56 @@ $$\mathbf{o}_\text{CPG} = \left[\sin\phi_{\text{obs},1},\ldots,\sin\phi_{\text{o
 
 *Source: `rospug_env.py` `_cpg_to_joints()` · `pug_rl_node.py` `_cpg_to_joints()`*
 
-### 2.1 Hip Joint (100% RL-driven)
+### 2.1 Hip Joint (Dynamic PMTG & Roll Compensation)
 
-$$q_\text{hip}^{(\ell)} = s_h^{(\ell)}\,\left(\Delta_\text{hip}^{(\ell)} \cdot H_\text{scale}\right)\,\theta_{\text{cpg,hip}}^{(\ell)} + K_\text{roll}\cdot\phi_\text{roll}$$
-
-| Symbol | Value | Description |
-|---|---|---|
-| $s_h^{(\ell)}$ | LF:+1, LB:−1, RF:+1, RB:−1 | `HIP_SIGN` |
-| $H_\text{scale}$ | 0.28 | `HIP_DELTA_SCALE` (rad/unit action) |
-| $\Delta_\text{hip}^{(\ell)} \in [-1,1]$ | RL output | Hip delta action |
-| $K_\text{roll}$ | 0.8 | Roll compensation gain |
-| $\phi_\text{roll}$ | $\arcsin(\hat{g}_y)$ | Roll from projected gravity y-component |
-
-### 2.2 Thigh Joint
-
-$$q_\text{thigh}^{(\ell)} = s_t^{(\ell)}\,\left[(A_T + \Delta_\text{thigh}^{(\ell)} \cdot 0.15)\,\theta_{\text{cpg,thigh}}^{(\ell)} + \delta_T\right]$$
+$$q_\text{hip}^{(\ell)} = \text{clamp}\!\left(s_h^{(\ell)}\,\left(A_h^{(\ell)} \cdot \theta_{\text{cpg,hip}}^{(\ell)}\right) + q_{\text{base,roll}}^{(\ell)},\; -q_{\text{hip,lim}},\; +q_{\text{hip,lim}}\right)$$
 
 | Symbol | Value | Description |
 |---|---|---|
-| $s_t^{(\ell)}$ | LF:+1, LB:+1, RF:−1, RB:-1 | `THIGH_SIGN` |
-| $A_T$ | 0.125 rad | `THIGH_AMP` (base amplitude) |
-| $\delta_T$ | 0.0 | `FRONT_THIGH_OFFSET` (must stay 0; lean encoded in `init_state`) |
+| $s_h^{(\ell)}$ | LF:+1, LB:−1, RF:+1, RB:−1 | `HIP_SIGN` (mirrored joint frame) |
+| $A_h^{(\ell)} \in [-0.20, +0.20]$ | $A_{h,\max} \cdot \tanh(a_{\text{hip}}^{(\ell)})$ | Policy signed lateral amplitude |
+| $q_{\text{base,roll}}^{(\ell)}$ | $\pm 0.40 \cdot \phi_\text{roll}$ | Roll compensation (+ for LF/LB, − for RF/RB) |
+| $\phi_\text{roll}$ | $\arcsin(\text{clamp}(\hat{g}_y, -1, 1))$ | Roll from projected gravity y-component |
+| $q_{\text{hip,lim}}$ | 0.20 rad | `pmtg_hip_command_limit` |
 
-### 2.3 Calf Joint (Swing/Stance Decoupled)
+### 2.2 Thigh Joint (Dynamic Offset & Amplitude)
 
-Stance offset (static knee bend):
-
-$$q_{\text{calf,offset}} = A_C\cdot\sin\!\left(\pi(d_f - 0.5)\right)$$
-
-Full calf command:
-
-$$q_\text{calf}^{(\ell)} = s_c^{(\ell)}\cdot\max\!\left(A_C\,\theta_{\text{cpg,calf}}^{(\ell)} - q_{\text{calf,offset}},\;-q_{\text{calf,offset}}\right)$$
+$$q_\text{thigh}^{(\ell)} = s_t^{(\ell)}\,\left[A_t^{(\ell)}\,\theta_{\text{cpg,thigh}}^{(\ell)} + \Delta_{\text{thigh}}^{(\ell)}\right]$$
 
 | Symbol | Value | Description |
 |---|---|---|
-| $s_c^{(\ell)}$ | LF:+1, LB:+1, RF:−1, RB:-1 | `CALF_SIGN` |
-| $A_C$ | 0.56 rad (front) | `CALF_AMP` |
-| Rear trot boost | $\times 1.30$ | From `BACK_CALF_AMP = 1.30 × HW_CALF_SCALE` (v56: reduced from 1.65) |
+| $s_t^{(\ell)}$ | LF:−1, LB:−1, RF:+1, RB:+1 | `THIGH_SIGN` (mirrored joint frame) |
+| $A_t^{(\ell)} \in [0.06, 0.35]$ | $A_{t,\min} + (A_{t,\max} - A_{t,\min})\cdot\sigma(a_{\text{thigh}}^{(\ell)})$ | Policy-modulated thigh oscillation amplitude |
+| $\Delta_{\text{thigh}}^{(\ell)} \in [0.0, 0.30]$ | $\Delta_{\max} \cdot \sigma(a_{\text{offset}}^{(\ell)})$ | Per-leg dynamic forward/backward balance offset |
+
+### 2.3 Calf Joint (Calibrated End-Stop Envelopes — Revised 2026-10-13)
+
+Dynamic calf offset from duty schedule:
+
+$$q_{\text{calf,offset}}^{(\ell)} = A_c^{(\ell)}\cdot\sin\!\left(\pi(d_f - 0.5)\right)$$
+
+Unclipped CPG wave:
+
+$$q_{\text{calf,wave}}^{(\ell)} = A_c^{(\ell)}\,\theta_{\text{cpg,calf}}^{(\ell)} - q_{\text{calf,offset}}^{(\ell)}$$
+
+Hardware-safe joint command:
+
+$$q_\text{calf}^{(\ell)} = \text{clamp}\!\left(s_c^{(\ell)}\cdot q_{\text{calf,wave}}^{(\ell)},\; q_{\text{safe,min}}^{(\ell)},\; q_{\text{safe,max}}^{(\ell)}\right)$$
+
+| Leg $\ell$ | Servo ID | Sign $s_c^{(\ell)}$ | Calibrated Safe Limits $[q_{\text{safe,min}}, q_{\text{safe,max}}]$ | Raw Bench Range (PWM) |
+|---|---|---|---|---|
+| **LF** | ID 6 | −1 | **$[-0.5960, +0.4583]$ rad** | 400..630 PWM |
+| **RF** | ID 3 | +1 | **$[-0.7847, +0.6002]$ rad** | 370..660 PWM |
+| **LB** | ID 12 | −1 | **$[-0.4408, +0.5199]$ rad** | 385..590 PWM |
+| **RB** | ID 9 | +1 | **$[-0.5401, +0.6100]$ rad** | 375..620 PWM |
+
+> **2026-10-13 Revision:** Artificial waveform clips ($0.28$/$0.35$ rad) and fixed stance ceilings ($0.50$ rad) were completely eliminated. The policy now dynamically selects its own amplitude $A_c^{(\ell)} \in [0.40, 0.80]$ (front) or $[0.40, 1.65]$ (rear), while safety is enforced directly at the per-servo calibrated bench limits with a 30-PWM buffer.
 
 ### 2.4 Dynamic Duty Factor (Speed-Dependent)
 
-$$d_f^\text{trot}(v) = \text{clamp}(0.60 - 0.10\,v,\; 0.55,\; 0.60)$$
+$$d_f^\text{trot}(v) = \text{clamp}(0.75 - 0.10\,v,\; 0.70,\; 0.75)$$
 
-$$d_f^\text{walk}(v) = \text{clamp}(0.70 - 0.10\,v,\; 0.65,\; 0.70)$$
-
-where $v = |v_x^\text{cmd}|$ (m/s). Constraint: $d_f \geq 0.50$ to avoid flight phase.
+where $v = |v_x^\text{cmd}|$ (m/s). Trot period is $T = 1.90\,\text{s}$ at $20\,\text{Hz}$ control rate. The minimum $d_f \ge 0.50$ strictly prevents simultaneous 4-leg flight phase collapse.
 
 ---
 
@@ -170,7 +175,7 @@ where $v = |v_x^\text{cmd}|$ (m/s). Constraint: $d_f \geq 0.50$ to avoid flight 
 
 $$\tilde{a}_t = \beta_t \cdot \tanh\!\left(\frac{a_t}{\beta_t}\right), \qquad \hat{a}_t = \text{clamp}(\tilde{a}_t,\,-3.0,\,+3.0)$$
 
-where $a_t \sim \mathcal{N}(\mu_t, \sigma_t^2)$ is the raw network output. As $\beta_t \to \infty$, $\tilde{a}_t \to a_t$ (linear); as $\beta_t \to 0$, $\tilde{a}_t \to \text{sign}(a_t)$ (binary).
+where $a_t \sim \mathcal{N}(\mu_t, \sigma_t^2)$ is the raw network output across the **16-dim action space** (4 thigh amplitudes, 4 hip signed amplitudes, 4 calf amplitudes, 4 dynamic thigh offsets).
 
 ### 3.2 Gompertz Growth Schedule
 
@@ -180,11 +185,11 @@ $$\beta_t = \beta_\text{min} + (\beta_\text{max} - \beta_\text{min})\cdot\exp\!\
 |---|---|---|
 | $\beta_\text{min}$ | 0.1 | Initial bound (10% authority) |
 | $\beta_\text{max}$ | 1.0 | Full authority |
-| $k$ | 45.0 | Steepness of growth |
+| $k$ | 25.0 | Growth steepness (smoothed from 45.0) |
 | $T_\text{max}$ | 10,800 iters | Total training budget |
-| $t_0$ | 0.034 | Normalised inflection point |
+| $t_0$ | 0.07 | Normalised inflection point |
 
-**Milestones:** $\beta \approx 0.34$ at iter 300, $\approx 0.60$ at iter 500, $\approx 1.00$ at iter ~3,000.
+**Milestones:** $\beta \approx 0.18$ at iter 363, $\approx 0.25$ at iter 500, $\approx 0.61$ at iter 1000, $\beta \approx 0.998$ at iter 3500.
 
 **Play-mode bypass:** if `num_envs < 100`, $\beta_t \equiv 1.0$.
 
@@ -208,32 +213,32 @@ These statistics are exported to `obs_stats.npz` and applied identically at depl
 
 *Source: `rospug_env.py` `_get_observations()` · `pug_rl_node.py` `_build_obs()`*
 
-### 5.1 Actor Observation (52-dim, hardware-available)
+### 5.1 Actor Observation (60-dim, hardware-available)
 
-$$\mathbf{o}_t = \left[\mathbf{v}^\text{cmd},\;\tilde{\mathbf{v}}^\text{lin},\;\tilde{\boldsymbol{\omega}},\;\tilde{\hat{g}},\;\tilde{\mathbf{q}}_\text{err},\;\tilde{\dot{\mathbf{q}}},\;\mathbf{a}_{t-1},\;\sin\boldsymbol{\phi},\;\cos\boldsymbol{\phi}\right]$$
+$$\mathbf{o}_t = \left[\mathbf{v}^\text{cmd},\;\tilde{\mathbf{v}}^\text{lin},\;\tilde{\boldsymbol{\omega}},\;\tilde{\hat{g}},\;\tilde{\mathbf{q}},\;\tilde{\dot{\mathbf{q}}},\;\mathbf{a}_{t-1},\;\sin\boldsymbol{\theta},\;\cos\boldsymbol{\theta}\right]$$
 
 | Index | Dims | Content | Noise $\sigma$ (training) |
 |---|---|---|---|
 | 0–2 | 3 | Velocity command $(v_x^\text{cmd}, v_y^\text{cmd}, \dot{\psi}^\text{cmd})$ | — |
-| 3–5 | 3 | Linear velocity estimate (body frame) | 0.02 m/s |
-| 6–8 | 3 | Angular velocity — $\text{clip}(\boldsymbol{\omega},\pm5\,\text{rad/s})$ | 0.01 rad/s |
+| 3–5 | 3 | Base linear velocity (body frame) | 0.02 m/s |
+| 6–8 | 3 | Base angular velocity (body frame) | 0.01 rad/s |
 | 9–11 | 3 | Projected gravity $(g_x^\text{proj}, g_y^\text{proj}, g_z^\text{proj})$ | 0.05 |
-| 12–23 | 12 | Joint positions $\mathbf{q} - \mathbf{q}^\text{default}$ | 0.05 rad |
-| 24–35 | 12 | Joint velocities $\dot{\mathbf{q}}$ | 0.10 rad/s |
-| 36–43 | 8 | Previous action $\mathbf{a}_{t-1}$ | — |
-| 44–47 | 4 | CPG thigh phases (sin) $\sin\phi_\text{obs}^{(\ell)}$ | — |
-| 48–51 | 4 | CPG thigh phases (cos) $\cos\phi_\text{obs}^{(\ell)}$ | — |
+| 12–23 | 12 | Joint positions (Software LPF estimate) | 0.05 rad |
+| 24–35 | 12 | Joint velocities (Software LPF estimate) | 0.10 rad/s |
+| 36–51 | 16 | Previous action $\mathbf{a}_{t-1}$ (4 thigh_amp, 4 hip_signed, 4 calf_amp, 4 thigh_offset) | — |
+| 52–55 | 4 | CPG phase $(\sin\theta_1, \ldots, \sin\theta_4)$ | — |
+| 56–59 | 4 | CPG phase $(\cos\theta_1, \ldots, \cos\theta_4)$ | — |
 
 ### 5.2 Privileged Critic Observation (additional 20-dim, sim-only)
 
 | Block | Dims | Notes |
 |---|---|---|
-| True linear velocity (no noise) | 3 | Ground-truth from simulator |
-| True base height $h$ | 1 | Ground-truth from simulator |
-| Applied joint torques $\boldsymbol{\tau}$ | 12 | From articulation drive |
-| Foot contact proxy (calf $|v_z|$, clamped [0,1]) | 4 | No contact sensor needed |
+| True base linear velocity (body frame) | 3 | Simulator value; no observation noise |
+| Base world height $z$ | 1 | Simulator root position Z |
+| Applied joint torques $\boldsymbol{\tau}$ | 12 | Simulator articulation value (with code fallback if unavailable) |
+| Calf-link absolute vertical-speed proxy | 4 | `abs(body_lin_vel_w[..., 2])`, clipped to [0, 1]; **not foot contact** |
 
-**Critic input:** $[\mathbf{o}_t;\,\mathbf{p}_t] \in \mathbb{R}^{72}$. Privileged data is discarded at deployment.
+**Critic input:** $[\mathbf{o}_t;\,\mathbf{p}_t] \in \mathbb{R}^{80}$ (60 actor observations + 20 privileged values). Privileged data is discarded during real hardware deployment. The training source comment describing a 73-dim critic input is stale; the active configured dimensions are 60 + 20 = 80.
 
 ---
 
@@ -243,107 +248,131 @@ $$\mathbf{o}_t = \left[\mathbf{v}^\text{cmd},\;\tilde{\mathbf{v}}^\text{lin},\;\
 
 Total timestep reward:
 
-$$R_t = R_\text{alive} + R_\text{vel} + R_\text{ang} + R_\text{yaw} + R_\text{height} + R_\text{orient} + R_\text{joint} + R_\text{torque} + R_\text{calf\_torque} + R_\text{foot} + R_\text{knee} + R_\text{swing} + R_\text{hip} + R_\text{action}$$
+$$R_t = R_\text{direct} + \text{SoftClip}(R_\text{tier3})$$
+
+where direct shaping signals are uncapped, while secondary regularizers pass through the rational soft-clip $f(x) = \frac{x}{1 - x}$ ($x \le 0$).
 
 ### 6.1 Alive and Termination
 
-$$R_\text{alive} = +0.1 \quad\text{(every step)}, \qquad R_\text{term} = -200.0 \quad\text{(on termination)}$$
+$$R_\text{alive} = +0.1 \quad\text{(every step survived)}, \qquad R_\text{term} = -200.0 \quad\text{(on terminal fall)}$$
 
-### 6.2 Linear Velocity Tracking (Exponential Kernel)
+### 6.2 Linear Velocity Tracking (Tight Exponential Kernel)
 
-$$R_\text{vel} = w_v \cdot \exp\!\left(-\frac{\|\mathbf{v}_{xy}^\text{cmd} - \mathbf{v}_{xy}\|^2}{\sigma_v^2}\right), \quad w_v = +5.0,\quad \sigma_v^2 = 0.05$$
+$$R_\text{vel} = w_v \cdot \exp\!\left(-\frac{\|\mathbf{v}_{xy}^\text{cmd} - \mathbf{v}_{xy}\|^2}{\sigma_v^2}\right), \quad w_v = +6.0,\quad \sigma_v^2 = 0.05$$
 
 ### 6.3 Angular Velocity (Yaw) Tracking
 
 $$R_\text{ang} = w_\omega \cdot \exp\!\left(-\frac{(\dot{\psi}^\text{cmd} - \dot{\psi})^2}{\sigma_\omega^2}\right), \quad w_\omega = +1.5,\quad \sigma_\omega^2 = 0.25$$
 
-### 6.4 Yaw Drift Penalty (Quadratic, Straight-Line Only)
+### 6.4 Yaw Drift Penalty (Quadratic Anti-Spin)
 
-$$R_\text{yaw} = w_d \cdot \dot{\psi}^2 \cdot \mathbb{1}\!\left[|\dot{\psi}^\text{cmd}| < 0.01\right], \quad w_d = -30.0$$
+$$R_\text{yaw} = w_d \cdot \dot{\psi}^2 \cdot \mathbb{1}\!\left[|\dot{\psi}^\text{cmd}| < 0.01\right], \quad w_d = -4.5$$
 
-Quadratic (not saturating exponential) — preserves corrective gradient at high $|\dot{\psi}|$.
+Quadratic (not saturating exponential) — preserves strong corrective gradients to kill spin-in-place exploits during commanded straight walking.
 
-### 6.5 Base Height Reward (Exponential Kernel)
+### 6.5 Base Height Reward (Velocity-Gated Exponential)
 
-$$R_\text{height} = w_h \cdot \exp\!\left(-\frac{(h - h^*)^2}{\sigma_h^2}\right), \quad h^* = 0.15\,\text{m},\quad \sigma_h^2 = 0.004,\quad w_h = +4.0$$
+$$R_\text{height} = w_h \cdot \tanh\!\left(\frac{\|\mathbf{v}_{xy}\|}{0.10}\right) \cdot \exp\!\left(-\frac{(h - h^*)^2}{\sigma_h^2}\right), \quad h^* = 0.15\,\text{m},\quad \sigma_h^2 = 0.004,\quad w_h = +1.0$$
 
-At $h = 0.095\,\text{m}$: $R = 0.47\,w_h$. At $h = 0.14\,\text{m}$: $R = 0.975\,w_h$.
+Velocity gating prevents the policy from collecting height reward while standing stationary.
 
-### 6.6 Base Orientation Penalty
+### 6.6 Base Orientation Penalty (Tilt Shaping)
 
-$$R_\text{orient} = w_\text{ori} \cdot \|\hat{g}_{xy}\|^2 = w_\text{ori}\cdot(g_x^2 + g_y^2), \quad w_\text{ori} = -1.0$$
+$$R_\text{orient} = w_\text{ori} \cdot \|\hat{g}_{xy}\|^2 = w_\text{ori}\cdot(g_x^2 + g_y^2), \quad w_\text{ori} = -8.0$$
 
 ### 6.7 Joint Deviation Penalty
 
-$$R_\text{joint} = w_j \cdot \sum_{i=1}^{12}(q_i - q_i^\text{default})^2, \quad w_j = -0.5$$
+$$R_\text{joint} = w_j \cdot \sum_{i=1}^{12}(q_i - q_i^0)^2, \quad w_j = -0.04$$
 
-### 6.8 Joint Torque Penalty
+### 6.8 Joint Tracking Error Penalty
+
+$$R_\text{pos\_err} = w_e \cdot \sum_{i=1}^{12}(q_i^\text{target} - q_i)^2, \quad w_e = -0.10$$
+
+Teaches actuator lag and bandwidth limits against the software actuator model.
+
+### 6.9 Joint Torque Penalty
 
 $$R_\text{torque} = w_\tau \cdot \sum_{i=1}^{12}\tau_i^2, \quad w_\tau = -0.0005$$
 
-### 6.9 Calf Torque Penalty (Unsaturated PD Demand)
+### 6.10 Commanded Calf Excursion Regularizer (Added 2026-10-13)
 
-$$R_\text{calf\_torque} = w_\text{ct} \cdot \sum_{c\in\text{calves}}\left[k_p\,(q_c^* - q_c)\right]^2$$
+$$R_\text{calf\_excursion} = w_\text{ce} \cdot \sum_{i=1}^4 (q_{\text{calf},i}^\text{target} - q_{\text{calf},i}^0)^2, \quad w_\text{ce} = -0.05$$
 
-### 6.10 Relative Foot Height (Ground Calibration)
+Quadratic penalty on calf displacement from neutral, preventing excessive knee folding without restricting clearance.
 
-$$h_i^\text{rel} = h_i^\text{world} - \min_j h_j^\text{world}$$
+### 6.11 Estimated Ground-Referenced Foot Clearance
 
-Eliminates the 3–5 cm kinematic offset when all feet are planted on flat ground.
+The environment estimates a distal point from the calf-link pose using hard-coded calf-frame offsets:
+$$\mathbf{r}_{\text{world},i} = \mathbf{R}(q_i)\mathbf{r}_{\text{local},i}, \quad \mathbf{p}_{\text{foot},i} = \mathbf{p}_{\text{calf},i} + \mathbf{r}_{\text{world},i}$$
+LF/LB use $[0, +0.0945, -0.0038]$ m; RF/RB use $[+0.0945, 0, -0.0038]$ m. Under the current flat-ground assumption ($Z=0$), estimated clearance is:
+$$h_i = \max(0, z_{\text{foot},i} - 0.0038\,\text{m})$$
+The fixed offset and resting-height correction must be checked against the collision geometry and each leg's settled pose. These are model-based estimates, not force/contact measurements.
 
-### 6.11 Foot Clearance Reward (sensor-free)
+### 6.12 Foot Height Dynamic Lift Reward
 
-$$R_\text{clearance} = w_c \cdot \sum_{i=1}^{4} v_{xy,i}\cdot\max\!\left(h_i^\text{rel} - h_c^*,\; 0\right), \quad w_c = +0.5,\quad h_c^* = 0.025\,\text{m}$$
+$$R_\text{fh} = w_\text{fh} \cdot \sum_{i=1}^4 \tanh\!\left(\frac{v_{xy,i}^\text{foot}}{0.10}\right) \cdot \text{clamp}\!\left(\frac{h_i - 0.006}{h_c^* - 0.006},\; 0,\; 1.5\right), \quad w_\text{fh} = +0.75,\quad h_c^* = 0.025\,\text{m}$$
 
-Only fires during active swing with positive clearance above target.
+The code uses horizontal foot speed and estimated clearance; it is **not explicitly gated by commanded CPG swing phase**. Therefore it may reward a moving foot above 6 mm even outside commanded swing. `metrics/frac_feet_above_target` is further conditioned on clearance above 1 cm and horizontal speed above 0.1 m/s, not all commanded-swing samples.
 
-### 6.12 Foot Height Reward (Exponential Soft Gate)
+### 6.13 Estimated Near-Ground Slip Penalty (`rew_foot_drag` — Revised 2026-10-13)
 
-$$R_\text{fh} = w_\text{fh} \cdot \sum_{i=1}^{4}\tanh\!\!\left(\frac{v_{xy,i}}{0.05}\right)\cdot\left(1 - \exp\!\left(-\frac{\max(0,\,h_i^\text{rel})}{\sigma_f}\right)\right), \quad w_\text{fh} = +0.5,\quad \sigma_f = 0.03\,\text{m}$$
+Model-based distal-point velocity estimate:
+$$\mathbf{v}_{\text{foot},i} = \mathbf{v}_{\text{calf\_link},i} + \boldsymbol{\omega}_{\text{calf\_link},i} \times \mathbf{r}_{\text{offset},i}$$
+$$v_{xy,i}^\text{foot} = \sqrt{v_{\text{foot},x,i}^2 + v_{\text{foot},y,i}^2}, \quad v_{z,i}^\text{foot} = |v_{\text{foot},z,i}|$$
 
-The $\tanh$ is a soft swing-phase gate. Reaches 63% of maximum at 3 cm foot height.
+Dual-sigmoid near-ground estimate (not contact sensing):
+$$\gamma_{\text{height},i} = \sigma\!\left(\frac{0.006 - h_i}{0.002}\right), \quad \gamma_{\text{vertical},i} = \sigma\!\left(\frac{0.08 - v_{z,i}^\text{foot}}{0.02}\right)$$
+$$\gamma_{\text{est},i} = \gamma_{\text{height},i} \cdot \gamma_{\text{vertical},i}$$
 
-### 6.13 Foot Drag Penalty
+Logarithmic slip penalty:
+$$R_\text{drag} = w_\text{fd} \cdot \sum_{i=1}^4 \gamma_{\text{est},i} \cdot \ln\!\left(1 + \frac{v_{xy,i}^\text{foot}}{0.10}\right), \quad w_\text{fd} = -2.00$$
 
-$$R_\text{drag} = w_\text{fd} \cdot \sum_{i=1}^{4}(v_{xy,i} + 0.05)\cdot\max\!\left(h_c^* - h_i^\text{rel},\; 0\right), \quad w_\text{fd} = -6.0$$
-
-The $+0.05$ offset ensures stationary dragging feet also incur a penalty.
+> This formulation downweights the slip term as estimated clearance or vertical speed rises. It does not prove contact, guarantee zero swing penalty, or ensure that the policy learns to reduce physical slip. The clearance and slip terms can overlap near liftoff/touchdown; validate behavior with phase-resolved simulation and hardware measurements.
 
 ### 6.14 Knee Collision Penalty
 
-$$R_\text{knee} = w_k \cdot \sum_{i=1}^{4}\max\!\left(h_k^* - h_{\text{knee},i},\; 0\right), \quad w_k = -20.0,\quad h_k^* = 0.03\,\text{m}$$
+$$R_\text{knee} = w_k \cdot \mathbb{1}\!\left[\exists i : z_{\text{knee},i} < 0.03\,\text{m}\right], \quad w_k = -20.0$$
 
 ### 6.15 Swing Overtime Penalty
 
-$$R_\text{swing} = w_s \cdot \sum_{i=1}^{4}\max\!\left(s_i - S_\text{max},\; 0\right)\cdot h_i^\text{rel}, \quad w_s = -0.5,\quad S_\text{max} = 12\,\text{steps}$$
+$$R_\text{swing} = w_s \cdot \sum_{i=1}^4 \max(s_i - 17,\; 0)\cdot h_i^\text{rel}, \quad w_s = -0.15$$
 
-where $s_i$ = consecutive steps foot $i$ has been airborne ($h_i^\text{rel} > 0.015\,\text{m}$).
+where $s_i$ is consecutive airborne steps ($> 17$ steps = $0.85\,\text{s}$). Eliminates 3-legged balance exploits.
 
-### 6.16 Hip Left/Right Asymmetry Penalty
+### 6.16 Action Rate Penalty (Non-Hip Dimensions)
 
-$$R_\text{hip} = w_\text{asym} \cdot \left|\frac{a_\text{lf} + a_\text{lb}}{2} - \frac{a_\text{rf} + a_\text{rb}}{2}\right|, \quad w_\text{asym} = -1.0$$
+$$R_\text{rate} = w_r \cdot \sum_{j \in \text{non-hip}} (a_{t,j} - a_{t-1,j})^2, \quad w_r = -0.05$$
 
-Penalises persistent rear-hip bias that converts a sim-symmetric gait into a hardware circle.
+Covers thigh amplitudes, calf amplitudes, and thigh offsets (12 dims total).
 
-### 6.17 Action Rate Penalty (All 8 Dims)
+### 6.17 Action L2 Penalty (Thigh & Offset)
 
-$$R_\text{rate} = w_r \cdot \sum_{i=1}^{8}(a_{t,i} - a_{t-1,i})^2, \quad w_r = -0.15$$
+$$R_\text{L2} = w_\text{L2} \cdot \left(\sum_{i=1}^4 a_{\text{thigh},i}^2 + \sum_{i=1}^4 a_{\text{offset},i}^2\right), \quad w_\text{L2} = -0.10$$
 
-### 6.18 Action L2 — Thigh Dims (Light)
+### 6.18 Action Diagonal Asymmetry Penalty
 
-$$R_\text{L2,th} = w_\text{th} \cdot \sum_{i=0}^{3}a_{t,i}^2, \quad w_\text{th} = -0.05$$
+$$R_\text{diag} = w_\text{diag} \cdot \sum \left|a_{\text{diag},1} - a_{\text{diag},2}\right|, \quad w_\text{diag} = -0.10$$
 
-### 6.19 Action L2 — Hip Dims (5× Stronger, added Run 43)
+Enforces symmetrical coordination between trot diagonal pairs.
 
-$$R_\text{L2,hip} = w_\text{hip} \cdot \sum_{i=4}^{7}a_{t,i}^2, \quad w_\text{hip} = -0.25$$
+### 6.19 Hip Individual L2 Penalty
 
-*Motivation (v56 hardware analysis):* hip dims routinely saturate to $|a|=1.0$, causing servo tracking overflow. At $|a|=1.0$: penalty $= -1.0$/step $\approx 20\%$ of velocity budget.
+$$R_\text{hip,indiv} = w_\text{hip} \cdot \sum_{i=1}^4 a_{\text{hip},i}^2, \quad w_\text{hip} = -3.0$$
 
-### 6.20 Hip Action Rate Penalty (added Run 43)
+Prevents single-servo hip saturation.
 
-$$R_\text{rate,hip} = w_\text{rh} \cdot \sum_{i=4}^{7}(a_{t,i} - a_{t-1,i})^2, \quad w_\text{rh} = -0.50$$
+### 6.20 Hip Lateral Asymmetry Penalty
 
-*Motivation:* targets step-to-step hip reversals ($\Delta a \approx 1.5$–$1.8$/step) that push servo tracking error above the desync threshold (150 PWM counts).
+$$R_\text{hip,asym} = w_\text{ha} \cdot \left|\left(|a_\text{LF}| + |a_\text{LB}|\right) - \left(|a_\text{RF}| + |a_\text{RB}|\right)\right|, \quad w_\text{ha} = -0.50$$
+
+Penalizes left/right lateral abduction mismatch to suppress roll swaying.
+
+### 6.21 Tier 3 Rational Soft-Clip Normalizer
+
+Secondary regularizers are passed through an asymptotic rational bound:
+$$R_\text{reg} = R_\text{torque} + R_\text{orient} + R_\text{joint} + R_\text{pos\_err} + R_\text{swing}$$
+$$\text{SoftClip}(R_\text{reg}) = \frac{R_\text{reg}}{1 - R_\text{reg}} \quad (R_\text{reg} \le 0)$$
+Asymptotically limits catastrophic penalty sums to $-1.0$/step, preventing the "Stumble Swamp" local optimum without destroying gradients.
 
 ---
 
@@ -402,16 +431,17 @@ with target KL $\delta^* = 0.01$.
 
 ## 8. Termination Conditions
 
-*Source: `rospug_env.py` `_check_termination()`*
+*Source: `rospug_env.py` `_check_termination()` · `rospug_env_cfg.py`*
 
 | Condition | Threshold | Notes |
 |---|---|---|
-| Base height collapse | $h < 0.07\,\text{m}$ | Robot fell/collapsed |
-| Roll or Pitch tilt | $> 0.523\,\text{rad}$ (30°) | Measured from projected gravity |
-| Yaw rate (spinning) | $|\dot{\psi}| > 1.5\,\text{rad/s}$ | Spinning exploit kill-switch |
-| Knee collision | $h_\text{knee} < 0.02\,\text{m}$ | Knee striking ground |
+| Base height collapse | $h < 0.08\,\text{m}$ | Collapse detection |
+| Roll or Pitch tilt | $> 0.3491\,\text{rad}$ (20°) | Measured via $\|g_{b,xy}\| > \sin(20°) \approx 0.342$ |
+| Yaw rate (spinning) | $|\dot{\psi}| > 2.0\,\text{rad/s}$ | Spinning exploit kill-switch (raised from 1.0) |
+| Knee collision | $h_\text{knee} < 0.03\,\text{m}$ | Knee striking ground |
+| Episode timeout | 400 steps (20 s) | At 20 Hz control rate (`decimation=6`, `dt=1/120`) |
 
-Termination penalty: $R_\text{term} = -200$.
+Termination penalty: $R_\text{term} = -200.0$.
 
 ---
 
@@ -439,19 +469,22 @@ Termination penalty: $R_\text{term} = -200$.
 
 ### 10.1 Actor (Policy) Network
 
-$$\pi_\theta : \mathbb{R}^{52} \to \mathbb{R}^8$$
+$$\pi_\theta : \mathbb{R}^{60} \to \mathbb{R}^{16}$$
 
 $$\mathbf{h}_1 = \text{ELU}(\mathbf{W}_1\hat{\mathbf{o}} + \mathbf{b}_1) \in \mathbb{R}^{256}, \quad \mathbf{h}_2 = \text{ELU}(\mathbf{W}_2\mathbf{h}_1 + \mathbf{b}_2) \in \mathbb{R}^{128}, \quad \mathbf{h}_3 = \text{ELU}(\mathbf{W}_3\mathbf{h}_2 + \mathbf{b}_3) \in \mathbb{R}^{64}$$
 
-$$\boldsymbol{\mu}_t = \mathbf{W}_4\mathbf{h}_3 + \mathbf{b}_4 \in \mathbb{R}^8, \qquad a_t \sim \mathcal{N}(\boldsymbol{\mu}_t,\;\sigma_0^2\mathbf{I}),\quad \sigma_0 = 1.0$$
+$$\boldsymbol{\mu}_t = \mathbf{W}_4\mathbf{h}_3 + \mathbf{b}_4 \in \mathbb{R}^{16}, \qquad a_t \sim \mathcal{N}(\boldsymbol{\mu}_t,\;\sigma^2\mathbf{I})$$
+
+Action space: 4 thigh amplitudes, 4 hip signed amplitudes, 4 calf amplitudes, 4 dynamic thigh offsets.
 
 ### 10.2 Critic (Value) Network — Asymmetric
 
-$$V_\phi : \mathbb{R}^{72} \to \mathbb{R}$$
+$$V_\phi : \mathbb{R}^{80} \to \mathbb{R}$$
 
-Same architecture $[256, 128, 64]$ but 72-dim input: 52-dim actor obs + 20-dim privileged.
+Same MLP architecture $[256, 128, 64]$ with 80-dim input (60-dim actor observations + 20-dim privileged simulation observations).
 
 ### 10.3 Activation Function
+
 
 $$\text{ELU}(z) = \begin{cases} z & z > 0 \\ e^z - 1 & z \leq 0 \end{cases}$$
 

@@ -1,5 +1,7 @@
 # Hardware Deployment Logs & Analysis
 
+> **Current specification (2026-10-13):** This file is a chronological archive; entries below describe historical runs and may contain superseded settings. The current training/deployment split is documented in the [repository README](../README.md) and [Isaac Lab training README](../../rospug/README.md). Training uses policy-selected calf amplitude inside per-servo modeled command bounds, a calf-excursion penalty, and foot-tip slip shaping gated by an estimated near-ground state. This is not force-confirmed contact, and the clearance reward is not explicitly gated by commanded CPG swing. Geometry-derived simulator diagnostics should not be substituted for hardware measurements; older metrics used different definitions. The v130+ narrow PWM windows remain separate interim deployment constraints. The revised policy has not yet been trained or validated.
+
 # v68 — New Model Hardware Run (Run 44.3, fresh scratch policy)
 
 **Date:** 2026-09-21  
@@ -442,5 +444,3 @@ Thigh amplitudes settled in `[0.14, 0.26]` rad — well within the `[0.06, 0.35]
 - 5 recovery events at 2000 iterations; expected to reduce significantly by 5000+ iterations.
 
 Hardware run log: [`hardware_run_log/v60/README.md`](hardware_run_log/v60/README.md)
-
-
