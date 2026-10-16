@@ -37,8 +37,12 @@
   <arg name="open_loop"     default="false"/>
   <!-- Open Loop Gait: 'trot' or 'walk' (only used if open_loop is true) -->
   <arg name="open_loop_gait" default="trot"/>
-  <!-- CPG speed scale for open-loop hardware testing; ignored in RL mode. -->
-  <arg name="open_loop_omega_scale" default="1.0"/>
+  <!-- Trot period in seconds: 1.00s default provides fast dynamic cadence to prevent 2-leg tilt -->
+  <arg name="trot_period_s" default="1.00"/>
+  <!-- Multiplicative CPG frequency scale (applies in both RL and open-loop modes) -->
+  <arg name="cpg_omega_scale" default="1.0"/>
+  <!-- Legacy open_loop_omega_scale alias kept for backward compatibility -->
+  <arg name="open_loop_omega_scale" default="$(arg cpg_omega_scale)"/>
   <!-- Recovery gate is opt-in; enable explicitly for supervised safety testing. -->
   <arg name="enable_recovery_gate" default="false"/>
 
@@ -58,6 +62,8 @@
     <param name="recurrent"     value="$(arg recurrent)"/>
     <param name="open_loop"     value="$(arg open_loop)"/>
     <param name="open_loop_gait" value="$(arg open_loop_gait)"/>
+    <param name="trot_period_s" value="$(arg trot_period_s)"/>
+    <param name="cpg_omega_scale" value="$(arg cpg_omega_scale)"/>
     <param name="open_loop_omega_scale" value="$(arg open_loop_omega_scale)"/>
     <param name="enable_recovery_gate" value="$(arg enable_recovery_gate)"/>
     <!-- Startup ramp: linearly scale CPG from 0→100% over N steps.

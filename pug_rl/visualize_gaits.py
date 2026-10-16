@@ -82,7 +82,7 @@ GAITS = [
         "color": "\033[92m",
         "type": "Dynamic",
         "description": "Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG gait_id=1",
-        "period": 1.90,  # Match the stable ~1.9 s hardware CPG-only gait.
+        "period": 1.00,  # Fast dynamic trot cadence (1.00s) to eliminate 2-leg diagonal tilt.
         "duty_factor": 0.75,  # 75% support, 25% swing (shorter swing window)
         "back_calf_amp": 1.20,  # rear legs need more amp; stance_hold=1.20×0.454=0.545 rad ✅
     },

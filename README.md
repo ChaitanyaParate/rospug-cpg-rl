@@ -2,7 +2,7 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-> **Current code baseline (2026-10-15):** The **16-dim PMTG absolute-amplitude + dynamic-offset** PPO policy uses a Hopf-oscillator CPG in Isaac Lab. Training and deployment are configured for **20 Hz**, a **1.90 s trot period**, and duty schedule `clamp(0.75 - 0.10·|vx|, 0.70, 0.75)`. Following the hardware **v131 breakthrough** (50s continuous straight-line walking with zero recoveries), the training environment was revised (Run 48):
+> **Current code baseline (2026-10-16):** The **16-dim PMTG absolute-amplitude + dynamic-offset** PPO policy uses a Hopf-oscillator CPG in Isaac Lab. Control loop runs at **20 Hz** with duty schedule `clamp(0.75 - 0.10·|vx|, 0.70, 0.75)`. Following the hardware **v131 breakthrough** (50s continuous straight-line walking) and **v132 deployment** (69.1s run, 0 recoveries, near-zero yaw drift of +0.0057 rad/s), the deployment cadence was accelerated from 1.90s to **1.00 s default trot period** (~0.27s swing window) via dynamic ROS parameters `~trot_period_s` and `~cpg_omega_scale` to prevent 2-leg diagonal swing topple. The training environment revision (Run 48) includes:
 > 1. **Decoupled velocity tracking**: Forward tracking ($X_{\text{body}}$, $w=+6.0$, $\sigma^2=0.05$) is decoupled from a linear L1 lateral drift penalty ($Y_{\text{body}}$, $w=-3.0$), directly suppressing crabbing maneuvers.
 > 2. **Anti-circling & stride symmetry**: Left-vs-Right thigh asymmetry ($w=-2.0$), hip lateral balance ($w=-1.5$), and diagonal trot synchronization ($w=-1.5$) prevent pivot-peg turning exploits.
 > 3. **Calibrated anti-spin & landing grace**: Recalibrated $w_{\text{yaw}} = -3.0$ with a 12-step ($0.60\,\text{s}$) landing grace period on `max_yaw_rate = 2.5 rad/s` spin safety termination.
@@ -116,6 +116,16 @@ The current hardware behavior clamps, as reported for v130+, are narrower and as
 | BL calf, ID 12 | 480–530 | Lower PWM extends down; higher PWM lifts |
 
 Keep these as a deployment safety/behavior constraint until hardware validation is complete; do not treat them as the policy's learned target range. The training simulation instead models the calibrated physical-safe envelope and adds a contact-gated foot-slip penalty so the policy can learn a less-sliding gait without those narrow manual caps. Confirm the limits against the actual node before hardware use; archived run notes are not a live specification.
+
+### Dynamic Trot Cadence & Swing-Phase Balance (v132+)
+
+In a 2-point diagonal support phase (LF+RB or RF+LB), the robot acts as an inverted pendulum with time constant $\tau = \sqrt{h/g} \approx 0.12\text{ s}$ ($h \approx 14\text{ cm}$). When trotting at a slow 1.90s period with duty factor 0.73, the swing phase lasts $\approx 0.51\text{ s}$ (>4 time constants), giving gravity ample time to tilt the rear-heavy body toward the unsupported swing corner.
+
+To achieve dynamic limit-cycle stability, deployment was upgraded to a **fast dynamic cadence of 1.00 s default trot period** (~0.27s swing window):
+* The swinging leg snaps forward and establishes ground contact in ~5 control steps (250ms), catching the chassis before tilt can develop.
+* Fully parameterized via ROS launch parameters:
+  * `~trot_period_s`: Nominal stride duration in seconds (default `1.00`, range `[0.20, 3.0]`).
+  * `~cpg_omega_scale`: Multiplicative frequency scale (default `1.0`, range `[0.10, 3.0]`), active in both RL closed-loop and open-loop modes.
 
 ### Physical Servo Mapping (Hardware Inversions)
 **Sign convention:** Do not copy sign constants blindly between simulation and hardware. Isaac applies mirrored `THIGH_SIGN` and `CALF_SIGN` values in joint-local coordinates. Deployment uses a shared hardware-semantic thigh command (positive means forward); left/right thigh PWM polarity is converted in `_action_to_pwm()`. For calves, deployment uses positive CPG command signs and the per-leg cubic calibration to represent each servo/linkage's direction and nonlinear response. The cubic calibration—not Isaac's sign table—is authoritative for hardware PWM.
@@ -271,6 +281,12 @@ roslaunch pug_bringup pug_rl_hw.launch model_path:=/abs/path/to/policy.onnx
 
 # Custom VE path (default points to ve_best_scripted.onnx):
 roslaunch pug_bringup pug_rl_hw.launch ve_model_path:=/abs/path/to/ve_best_scripted.onnx
+
+# Custom trot cadence (default 1.00s for fast dynamic balance, prevents 2-leg swing tilt):
+roslaunch pug_bringup pug_rl_hw.launch trot_period_s:=1.00
+
+# Dynamic frequency scale multiplier (e.g. 1.25x faster stepping):
+roslaunch pug_bringup pug_rl_hw.launch cpg_omega_scale:=1.25
 
 # ── Telemetry logs are saved to: ───────────────────────────────
 ls ~/pug_rl_logs/*.jsonl
@@ -576,6 +592,7 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v129/` | 476 | 24.6s | 20 | **Roll Compensation Ablation (`K_ROLL = 0.0`) & Calf Extension Clamping:** Controlled ablation test isolating the roll-feedback hypothesis (`roll_comp_gain: 0.0`). Confirmed body roll (+9.6° mean, 23.3° peak) was not caused by roll feedback gain. Applied symmetrical calf ground-extension limits (ID 3/9 upper clamp 520 PWM, ID 6/12 lower clamp 480 PWM). |
 | `hardware_run_log/v130/` | 1143 | 60.1s | 20 | **Ground-Extension Clamping Validation (60s continuous):** Tested 520 PWM (ID 3/9) and 480 PWM (ID 6/12) ground-extension caps. Zero recovery events in 60.1s; pitch leveled to +0.51° mean (no tilt spikes); roll peak dropped to 15.7°; BR servo lag dropped from +18 to +9.7 PWM. Added symmetrical swing-lift limits (ID 9 min 470 PWM, ID 12 max 530 PWM). |
 | `hardware_run_log/v131/` | 940 | 49.7s | 20 | **Breakthrough Straight-Line Stride:** Evaluated symmetric rear calf clamping (ID 9 [470, 520], ID 12 [480, 530]). Robot walks almost completely straight: mean yaw rate dropped to +0.014 rad/s (~0.8°/s); mean roll dropped to +2.50° (peak 7.4°); mean pitch leveled to -0.18° (std 2.65°); zero recovery events. BR servo tracking error dropped to +5.2 PWM. |
+| `hardware_run_log/v132/` | 1328 | 69.1s | 20 | **New Policy Deploy & Dynamic Cadence Acceleration:** Deployed fresh Run 48 model (decoupled forward/lateral objectives). Clean continuous walking for 69.1s with near-zero yaw drift (+0.0057 rad/s). Diagnosed 2-leg diagonal support tilt caused by slow 1.90s trot period (~0.51s swing window allowing gravity to topple unsupported rear corner). Accelerated default cadence to 1.00s (~0.27s swing window) with parameterized `~trot_period_s` and `~cpg_omega_scale` support. |
 
 
 
@@ -901,6 +918,7 @@ While the core CPG and RL algorithms remain, several key architectural simplific
 | v128 | [Log](hardware_run_log/v128/pug_rl_20230302_210339.jsonl) | RL policy evaluation with unified coordinates; isolated BR knee contact |
 | v130 | [Log](hardware_run_log/v130/pug_rl_20230302_210134.jsonl) | 60.1s continuous; zero recoveries, verified ground-extension clamping |
 | **v131** | [Log](hardware_run_log/v131/pug_rl_20230302_210341.jsonl) | **Breakthrough straight-line stride:** 49.7s continuous, 0 recoveries, roll +2.50°, pitch -0.18°, yaw rate +0.014 rad/s (~0.8°/s) |
+| **v132** | [Log](hardware_run_log/v132/pug_rl_20230302_210138.jsonl) | **69.1s continuous run:** Fresh Run 48 policy evaluation; near-zero yaw drift (+0.0057 rad/s); isolated 2-leg diagonal tilt under slow 1.90s period; updated node to 1.00s cadence |
 
 The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
 

@@ -518,11 +518,22 @@ class PugRLNode:
         self.sim = rospy.get_param("~sim", False)
         self.open_loop = rospy.get_param("~open_loop", False)
         self.open_loop_gait = rospy.get_param("~open_loop_gait", "trot")
-        self._open_loop_omega_scale = float(
-            rospy.get_param("~open_loop_omega_scale", 1.0)
+
+        # CPG cadence configuration:
+        # Default trot_period_s: 1.00s (~1.0 Hz cadence, swing ~0.27s),
+        # fast enough to prevent 2-leg diagonal toppling/tilting during swing.
+        self._trot_period_s = float(rospy.get_param("~trot_period_s", 1.00))
+        if not 0.20 <= self._trot_period_s <= 3.0:
+            raise ValueError("~trot_period_s must be within [0.20, 3.0] seconds")
+
+        self._cpg_omega_scale = float(
+            rospy.get_param(
+                "~cpg_omega_scale", rospy.get_param("~open_loop_omega_scale", 1.0)
+            )
         )
-        if not 0.10 <= self._open_loop_omega_scale <= 1.0:
-            raise ValueError("~open_loop_omega_scale must be within [0.10, 1.0]")
+        if not 0.10 <= self._cpg_omega_scale <= 3.0:
+            raise ValueError("~cpg_omega_scale must be within [0.10, 3.0]")
+        self._open_loop_omega_scale = self._cpg_omega_scale
         # A CPG-only run has no policy adaptation after recovery. Hold neutral
         # after the first safety event instead of automatically restarting the
         # same unstable gait. RL deployments retain automatic recovery by default.
@@ -789,7 +800,8 @@ class PugRLNode:
         # ── CPG controllers (mirrors pug_env.py reset) ─────────────────────────
         self._cpg_trot = CPGController(gait_id=1)
         self._cpg_walk = CPGController(gait_id=3)
-        self._cpg_trot_native_omega = self._cpg_trot.omega[0]
+        self._cpg_trot_native_omega = 2.0 * math.pi / float(self._trot_period_s)
+        self._cpg_trot.omega[:] = self._cpg_trot_native_omega
         self._cpg_walk_native_omega = self._cpg_walk.omega[0]
 
         # ── Obs normalisation ──────────────────────────────────────────────────
@@ -945,8 +957,9 @@ class PugRLNode:
             "actuator_tau": self._actuator_tau,
             "open_loop": self.open_loop,
             "open_loop_gait": self.open_loop_gait,
-            "open_loop_omega_scale": self._open_loop_omega_scale,
-            "trot_period_s": 2.0 * math.pi / float(self._cpg_trot_native_omega),
+            "open_loop_omega_scale": self._cpg_omega_scale,
+            "cpg_omega_scale": self._cpg_omega_scale,
+            "trot_period_s": 2.0 * math.pi / float(self._cpg_trot.omega[0]),
             "roll_comp_gain": self._k_roll,
             "recovery_gate_enabled": self._enable_recovery_gate,
             "recovery_auto_resume": self._recovery_auto_resume,
@@ -2187,9 +2200,7 @@ class PugRLNode:
             # jumps to neutral-positioned legs and topples the robot (v101 crash at step 41).
             # Freeze by skipping the CPG step: theta_trot holds its last value (phase=0 at init).
             _in_prepos = self._prepos_step < self._prepos_steps
-            omega_blend = self._cpg_trot_native_omega
-            if self.open_loop:
-                omega_blend *= self._open_loop_omega_scale
+            omega_blend = self._cpg_trot_native_omega * self._cpg_omega_scale
             self._cpg_trot.omega[:] = omega_blend
 
             if not _in_prepos:
@@ -2694,4 +2705,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v131--
+# EOF - v133--
