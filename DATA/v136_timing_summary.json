@@ -1,0 +1,47 @@
+{
+  "source_file": "hardware_run_log/v136/pug_rl_20230302_210401.jsonl",
+  "analysis_script": "DATA/analyze_hardware_log_timing.py",
+  "percentile_method": "empirical nearest rank; sorted[ceil(p*n)-1]",
+  "policy_step_count": 1206,
+  "velocity_source_counts": {
+    "neural_ve": 1186,
+    "prepositioning_zero": 20
+  },
+  "loop_start_interval_ms": {
+    "n": 1205,
+    "mean": 50.00350376597512,
+    "median": 49.99890700003107,
+    "p95_nearest_rank": 52.94698000000153,
+    "min": 29.518596000002617,
+    "max": 73.42213499998707
+  },
+  "loop_start_intervals_over_100ms": 0,
+  "loop_start_intervals_under_40ms": 8,
+  "first_to_last_loop_start_span_s": 60.25422203800002,
+  "active_phase_update_count": 1186,
+  "phase_update_interval_ms": {
+    "n": 1185,
+    "mean": 50.00414267172994,
+    "median": 49.9998450000021,
+    "p95_nearest_rank": 53.7294940000379,
+    "min": 30.664242000000286,
+    "max": 73.43567599997414
+  },
+  "nominal_phase_elapsed_between_first_and_last_update_s": 59.25,
+  "wall_elapsed_between_first_and_last_phase_update_s": 59.25490906599998,
+  "phase_elapsed_minus_wall_elapsed_s": -0.004909065999981976,
+  "metadata_wall_duration_s": 60.89881460999999,
+  "last_rate_sleep_ms": 627.4584650000179,
+  "run_start_monotonic_s": 366.209572115,
+  "metadata_end_counts": {
+    "loop_count": 1206,
+    "policy_step_count": 1206,
+    "recovery_loop_count": 0
+  },
+  "configured": {
+    "ctrl_hz": 20,
+    "nominal_control_dt_s": 0.05,
+    "loop_scheduler": "rospy.Rate",
+    "cpg_phase_clock": "fixed_configured_dt_per_policy_step"
+  }
+}

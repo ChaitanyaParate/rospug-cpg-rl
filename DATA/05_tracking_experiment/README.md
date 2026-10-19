@@ -1,23 +1,29 @@
-# DATA/05_tracking_experiment — M1 Open-Loop Calf Tracking Experiment
+# DATA/05_tracking_experiment — Static Calf-Mapping Measurements
 
-> Created: 2026-09-18 | Status: **COMPLETE** — all 4 legs ✅ (FL & FR re-run 2026-09-21)
+> Created: 2026-09-18 | Status: **PILOT DATA COMPLETE; independent validation outstanding**
 
-This directory holds results from the M1 hardware experiment: a before/after
-comparison of the naive linear PWM mapping versus the cubic-corrected mapping
-for the four-bar calf linkages on all 4 legs.
+This directory holds manual static setpoint readings comparing the linear and
+deployed cubic angle-to-PWM mappings for all four calf linkages. Each arm used
+11 commanded angles per leg. These readings are not the same dataset as the
+sparser PWM-to-output-angle sweeps in `DATA/02_fourbar_linkage/` (7 or 8 PWM
+samples per leg).
 
 ---
 
-## What this proves
+## What the measurements support
 
-The paper claims: *"A per-leg cubic correction reduces mapping error to a global
-MAE of 0.90°, bounded below by the joint's own mechanical slop."*
-
-The 0.90° figure in `§02` is an OLS regression residual (goodness-of-fit on the
-calibration data). This experiment proves the claim holds as a real **closed-loop
-tracking error**: when you command a target output link angle, the corrected
-mapping actually achieves it within ~1°, while the naive linear mapping produces
-errors of 30–60° due to a fundamental direction reversal in the four-bar linkage.
+The current files report a global 0.666° cubic-mapping MAE from an 11-angle
+static ascending hardware check. The per-leg cubic coefficients were fitted
+from the distinct, sparse PWM/output-angle sweeps in
+`DATA/02_fourbar_linkage/`; these 11 output-angle readings are not the fit
+points. However, this remains one manual ascending pass, with approximately 1°
+reading resolution and no randomized, repeated, descending, loaded, or dynamic
+validation. The reported sub-degree residual is therefore below the
+measurement resolution. The 1.63° sign-corrected linear comparator is
+reconstructed from mirrored linear-arm readings; it was not a separately
+executed hardware arm. The large raw-linear error primarily reflects
+direction/sign reversal, so it must not be presented as the cubic fit's
+isolated benefit.
 
 ---
 
@@ -31,11 +37,13 @@ cmd_angle_rad  →  [mapping]  →  PWM_sent  →  [servo + four-bar]  →  meas
   (desired)     (linear or cubic)         (physical hardware)        (protractor reading)
 ```
 
-The question being asked: *"Given a desired output link angle, does this mapping
-produce the right PWM to physically achieve that angle?"*
+The narrow question addressed is: *"At these measured static setpoints, how
+closely does each mapping's expected output angle match the manual reading?"*
+Independent held-out, randomized, repeated, descending, loaded, and dynamic
+validation remains to be done.
 
-The protractor reading at the end is the verification — it is the only ground
-truth independent of any model.
+The protractor reading is an independent physical observation, but its
+approximately 1° resolution limits the interpretation of sub-degree residuals.
 
 ---
 
@@ -68,12 +76,13 @@ calf-thigh angle moves when the servo increases:
 This sign is derived from `cubic_rad_to_pwm()` in `pug_rl_node.py`:
 FL/BL use `abs_angle = neutral + cmd_rad`, FR/BR use `abs_angle = neutral − cmd_rad`.
 
-- **Ground truth**: protractor at the calf-thigh joint (post four-bar output link)
+- **Measurement**: manual protractor reading at the calf-thigh joint (post
+  four-bar output link); the documented reading precision is approximately 1°
 - **Diagnostic only**: servo encoder readback (pre four-bar, logged in JSON but NOT used for MAE)
 
 ---
 
-## Why the improvement is so large — and why it is not visually obvious
+## Interpreting the raw-linear comparison
 
 ### The linear mapping moves the servo in the wrong direction
 
@@ -101,18 +110,20 @@ Near neutral (small commands ±5°), the error is small in both arms because the
 four-bar is locally approximately linear. The direction reversal only becomes
 catastrophic at the working amplitudes used during RL locomotion (CALF_AMP ≈ 0.9 rad).
 
-### Three-way decomposition: what each step fixes
+### Reconstructed sign-corrected comparison
 
 | Mapping | BL MAE | What it addresses |
 |---|---|---|
 | Linear (as deployed before cubic) | 32.2° | nothing — direction wrong |
 | Linear × −1 (sign flip only) | 1.88° | fixes direction reversal |
-| **Cubic (deployed)** | **0.985°** | fixes direction **and** curve shape |
+| **Cubic (deployed)** | **0.595°** | measured in separate static BL check; below reading resolution |
 
-Negating the linear formula alone recovers 94% of the error. The remaining 0.90°
-gap (negated linear → cubic) is the irreducible **four-bar nonlinearity**: the
-output link does not rotate proportionally to the servo shaft even after fixing the
-sign. This is precisely the nonlinearity the OLS cubic polynomial models.
+The raw-linear error is dominated by the direction reversal. The sign-corrected
+linear value is reconstructed from the same measurements, not a separate
+hardware arm. Its difference from the cubic result is below the approximate
+manual-reading resolution. These data do not establish that the cubic
+refinement improves motion in use; direction-specific held-out measurements
+are needed.
 
 ---
 
@@ -123,7 +134,7 @@ sign. This is precisely the nonlinearity the OLS cubic polynomial models.
 
 ### Per-leg MAE
 
-| Leg | Neutral (A/B) | Linear MAE | Linear RMSE | Cubic MAE | Cubic RMSE | Improvement |
+| Leg | Neutral (A/B) | Linear MAE | Linear RMSE | Cubic MAE | Cubic RMSE | Raw-linear-to-cubic change* |
 |---|---|---|---|---|---|---|
 | FL | 84° / 84° | 32.1° | 37.0° | **0.636°** | 0.800° | 98.0% |
 | FR | 83° / 83° | 32.7° | 37.8° | **0.531°** | 0.697° | 98.4% |
@@ -131,19 +142,18 @@ sign. This is precisely the nonlinearity the OLS cubic polynomial models.
 | BR | 85° / 83° | 32.5° | 38.0° | **0.904°** | 1.078° | 97.2% |
 | **Global avg** | — | **32.4°** | — | **0.666°** | — | **97.9%** |
 
-> ✅ Global cubic MAE of **0.666°** is well within the paper's 0.90° claim.
-> All legs show mixed-sign errors with no systematic bias — confirming the cubic
-> polynomial correctly models the four-bar nonlinearity for all four calves.
+> The separate ascending setpoint check reports a global 0.666° cubic-mapping
+> MAE. This is below the approximate 1° manual-reading resolution and does not
+> establish a precise sub-degree gain, repeatability, or bidirectional accuracy.
 
 ---
 
-### Three-way comparison: Linear vs −1×Linear vs Cubic
+### Three-way comparison: Linear vs reconstructed −1×Linear vs Cubic
 
-This table isolates the two distinct contributions to the linear mapping's error:
-1. **Direction reversal** — fixed by negating the sign (−1×Linear)
-2. **Four-bar nonlinearity** — fixed by the cubic polynomial on top of the sign correction
+The sign-corrected comparator reuses mirrored readings from the linear arm; it
+was not a separately measured mapping arm.
 
-| Leg | Linear MAE | −1×Linear MAE | Cubic MAE | Negation gain | Cubic gain over negated |
+| Leg | Linear MAE | −1×Linear MAE* | Cubic MAE | Negation gain* | Cubic gain over negated* |
 |---|---|---|---|---|---|
 | FL | 32.1° | 1.44° | 0.636° | 95% | 56% |
 | FR | 32.7° | 1.47° | 0.531° | 95% | 64% |
@@ -151,13 +161,12 @@ This table isolates the two distinct contributions to the linear mapping's error
 | BR | 32.5° | 1.72° | 0.904° | 95% | 47% |
 | **Global avg** | **32.4°** | **1.63°** | **0.666°** | **95%** | **59%** |
 
-**Reading the table:**
-- Negating the linear mapping alone recovers **~95%** of the total error — the dominant
-  problem is the direction reversal caused by the four-bar linkage geometry.
-- The remaining gap (negated → cubic) is the irreducible **four-bar nonlinearity**: the
-  output link does not rotate proportionally to the servo shaft even after fixing the sign.
-  This is exactly what the OLS cubic polynomial models, recovering an additional **47–68%**
-  of the residual error depending on the leg.
+\*The large raw-linear error is primarily a direction/sign error. The cubic
+MAEs come from a separate static setpoint check, but are below the approximate
+1° manual-reading resolution and were collected in one ascending pass.
+Percentage reductions are arithmetic descriptions, not evidence of a
+locomotion-relevant gain. (The earlier BL cubic value of 0.985° was stale; the
+source JSON and merged summary report 0.595°.)
 
 ---
 
@@ -193,7 +202,7 @@ python3 m1_open_loop_tracking.py --merge    # global summary + plot
 
 **Script location:** `src/pug_bringup/scripts/m1_open_loop_tracking.py`
 
-**Time estimate:** ~45–60 min total (88 manual protractor readings: 11 setpoints × 2 arms × 4 legs)
+**Time estimate:** ~45–60 min total (88 manual protractor readings: 11 setpoints × 2 mappings × 4 legs)
 
 **At each setpoint the script:**
 1. Converts `cmd_rad` to PWM using the current arm's mapping

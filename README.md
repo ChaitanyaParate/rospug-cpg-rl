@@ -106,14 +106,14 @@ The calibrated training calf command ranges (relative to each neutral, measured 
 
 ### Interim Deployment Calf PWM Clamps (v130+)
 
-The current hardware behavior clamps, as reported for v130+, are narrower and asymmetric:
+The current hardware behavior clamps in `pug_rl_node.py` enforce calibrated physical safety limits and ground contact bounds:
 
-| Servo | Reported PWM range | Directional meaning |
+| Servo | Clamped PWM Range | Directional Meaning & Mechanics |
 |---|---:|---|
-| FR calf, ID 3 | 470–520 | Lower PWM lifts; higher PWM extends down |
-| FL calf, ID 6 | 480–530 | Lower PWM extends down; higher PWM lifts |
-| BR calf, ID 9 | 470–540 | Lower PWM lifts; higher PWM extends down |
-| BL calf, ID 12 | 460–530 | Lower PWM extends down; higher PWM lifts |
+| **FR calf, ID 3** | **340–520** | Higher PWM extends toward ground (capped at +20 above 500); lower PWM lifts during swing (safe mechanical stop 340). Swing excursion is governed by `~calf_swing_limit_front=0.24 rad`. |
+| **FL calf, ID 6** | **480–660** | Lower PWM extends toward ground (capped at -20 below 500); higher PWM lifts during swing (safe mechanical stop 660). Swing excursion is governed by `~calf_swing_limit_front=0.24 rad`. |
+| **BR calf, ID 9** | **470–540** | Lower PWM lifts (capped at -30 counts for linkage protection); higher PWM extends toward ground (expanded to +40 counts above 500 in v137 to eliminate stance saturation). |
+| **BL calf, ID 12** | **460–530** | Lower PWM extends toward ground (expanded to -40 counts below 500 in v137 to eliminate stance saturation); higher PWM lifts (capped at +30 counts for linkage protection). |
 
 Keep these as a deployment safety/behavior constraint until hardware validation is complete; do not treat them as the policy's learned target range. The training simulation instead models the calibrated physical-safe envelope and adds a contact-gated foot-slip penalty so the policy can learn a less-sliding gait without those narrow manual caps. Confirm the limits against the actual node before hardware use; archived run notes are not a live specification.
 
@@ -511,10 +511,10 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 > - `ID 12 (BL_calf)`: PWM < 500 = Down (towards ground), PWM > 500 = Up (away from ground)
 >
 > ⚠️ **Calf Clamping Limits (v130+):**
-> - `ID 3 (FR_calf)`: Clamped to **[470, 520] PWM** (swing lift capped at -30 counts, downward extension towards ground capped at +20 counts from neutral 500).
-> - `ID 6 (FL_calf)`: Clamped to **[480, 530] PWM** (downward extension towards ground capped at -20 counts, swing lift capped at +30 counts from neutral 500).
-> - `ID 9 (BR_calf)`: Clamped to **[470, 540] PWM** (swing lift capped at -30 counts, ground extension capped at +40 counts from neutral 500).
-> - `ID 12 (BL_calf)`: Clamped to **[460, 530] PWM** (ground extension capped at -40 counts, swing lift capped at +30 counts from neutral 500).
+> - `ID 3 (FR_calf)`: Clamped to **[340, 520] PWM** (ground extension capped at +20 counts from neutral 500; swing lift governed by CPG `~calf_swing_limit_front=0.24 rad`).
+> - `ID 6 (FL_calf)`: Clamped to **[480, 660] PWM** (ground extension capped at -20 counts from neutral 500; swing lift governed by CPG `~calf_swing_limit_front=0.24 rad`).
+> - `ID 9 (BR_calf)`: Clamped to **[470, 540] PWM** (swing lift capped at -30 counts, ground extension expanded to +40 counts from neutral 500, eliminating stance saturation).
+> - `ID 12 (BL_calf)`: Clamped to **[460, 530] PWM** (ground extension expanded to -40 counts from neutral 500, eliminating stance saturation; swing lift capped at +30 counts).
 
 ### IMU (Static, Flat Surface, n=249)
 
@@ -593,8 +593,11 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v130/` | 1143 | 60.1s | 20 | **Ground-Extension Clamping Validation (60s continuous):** Tested 520 PWM (ID 3/9) and 480 PWM (ID 6/12) ground-extension caps. Zero recovery events in 60.1s; pitch leveled to +0.51° mean (no tilt spikes); roll peak dropped to 15.7°; BR servo lag dropped from +18 to +9.7 PWM. Added symmetrical swing-lift limits (ID 9 min 470 PWM, ID 12 max 530 PWM). |
 | `hardware_run_log/v131/` | 940 | 49.7s | 20 | **Breakthrough Straight-Line Stride:** Evaluated symmetric rear calf clamping (ID 9 [470, 520], ID 12 [480, 530]). Robot walks almost completely straight: mean yaw rate dropped to +0.014 rad/s (~0.8°/s); mean roll dropped to +2.50° (peak 7.4°); mean pitch leveled to -0.18° (std 2.65°); zero recovery events. BR servo tracking error dropped to +5.2 PWM. |
 | `hardware_run_log/v132/` | 1328 | 69.1s | 20 | **New Policy Deploy & Dynamic Cadence Acceleration:** Deployed fresh Run 48 model (decoupled forward/lateral objectives). Clean continuous walking for 69.1s with near-zero yaw drift (+0.0057 rad/s). Diagnosed 2-leg diagonal support tilt caused by slow 1.90s trot period (~0.51s swing window allowing gravity to topple unsupported rear corner). Accelerated default cadence to 1.00s (~0.27s swing window) with parameterized `~trot_period_s` and `~cpg_omega_scale` support. |
-| `hardware_run_log/v133/` | 999 | 50.0s | 20 | **Rear Calf Ground-Extension Saturation Analysis:** Tested 1.00s trot period. Evaluated calf range and discovered 66% saturation at 520 (BR) and 480 (BL) ground clamps; widened rear ground clamp to 535/465 to allow complete ground push without hitting limits. |
-| `hardware_run_log/v136/` | 1206 | 60.3s | 20 | **Duty Factor 0.60 Validation & Front Leg Slam Diagnosis:** 60.3s continuous run with 0 recoveries. Diagnosed front leg ground slamming (peak accel magnitude 27.2 m/s², downward calf velocity -2.74 rad/s) caused by unconstrained front swing lift reaching 59 counts above neutral; capped front swing lift to ±30 counts (FR ID 3 [470, 520], FL ID 6 [480, 530]) to ensure soft touchdown. |
+| `hardware_run_log/v133/` | 999 | 50.0s | 20 | **Rear Calf Ground-Extension Saturation Analysis:** Tested 1.00s trot period. Telemetry revealed 66% saturation at 520 (BR) and 480 (BL) ground clamps; prompted widening rear ground clamps to allow full push-off. |
+| `hardware_run_log/v134/` | 900 | 45.0s | 20 | **CPG Omega Scale Sweep ($\omega=0.9$):** Evaluated intermediate cadence frequency scaling (`cpg_omega_scale: 0.9`). Maintained straight tracking with stable foot-ground phase transitions. |
+| `hardware_run_log/v135/` | 1294 / 788 | 64.7s / 39.4s | 20 | **Cadence vs Stability Sweep ($\omega=0.8$ vs $1.0$):** Compared full-speed 1.00s cadence against smoothed $\omega=0.8$ (1.25s cadence). Lower roll oscillations confirmed at $\omega=0.8$. |
+| `hardware_run_log/v136/` | 1206 | 60.3s | 20 | **Duty Factor 0.60 Validation & Timing Baseline:** 60.3s continuous run with 0 recoveries. Validated 50ms 4-leg support transition overlap; archived reproducible timing baseline (`DATA/v136_timing_summary.json`: mean 50.00ms, p95 52.95ms, 0 intervals >100ms). Observed high front acceleration spikes leading to front swing softening. |
+| `hardware_run_log/v137/` | 1170 | 59.1s | 20 | **Expanded Rear Calf Limits & Soft Touchdown Validation:** 59.1s continuous run with 0 recoveries. Validated expanded rear ground limits (BR 540, BL 460) eliminating stance saturation (0.0% stance saturation vs 66% in v133). Soft front swing limit (`0.24 rad`) yielded flat pitch (+1.02° mean) and straight heading (-0.067°/s yaw drift). All 4 thighs operated with 0.0% saturation over ~19° symmetric strokes. |
 
 
 
@@ -921,8 +924,11 @@ While the core CPG and RL algorithms remain, several key architectural simplific
 | v130 | [Log](hardware_run_log/v130/pug_rl_20230302_210134.jsonl) | 60.1s continuous; zero recoveries, verified ground-extension clamping |
 | **v131** | [Log](hardware_run_log/v131/pug_rl_20230302_210341.jsonl) | **Breakthrough straight-line stride:** 49.7s continuous, 0 recoveries, roll +2.50°, pitch -0.18°, yaw rate +0.014 rad/s (~0.8°/s) |
 | **v132** | [Log](hardware_run_log/v132/pug_rl_20230302_210138.jsonl) | **69.1s continuous run:** Fresh Run 48 policy evaluation; near-zero yaw drift (+0.0057 rad/s); isolated 2-leg diagonal tilt under slow 1.90s period; updated node to 1.00s cadence |
-| **v133** | [Log](hardware_run_log/v133/pug_rl_20230302_211606.jsonl) | 50.0s run: Rear calf ground-extension saturation analysis; prompted widening rear ground clamp to 535/465 |
-| **v136** | [Log](hardware_run_log/v136/pug_rl_20230302_210401.jsonl) | **60.3s continuous run:** 0 recoveries; diagnosed front leg slamming from unconstrained 59-count swing lift; clamped front swing lift to ±30 counts (FR [470, 520], FL [480, 530]) |
+| **v133** | [Log](hardware_run_log/v133/pug_rl_20230302_211606.jsonl) | 50.0s run: Rear calf ground-extension saturation analysis; identified 66% stance saturation |
+| **v134** | [Log](hardware_run_log/v134/pug_rl_20230302_210234.jsonl) | 45.0s run: CPG omega scale sweep ($\omega=0.9$) |
+| **v135** | [Log (0.8)](hardware_run_log/v135/omega_0.8.jsonl) / [Log (1.0)](hardware_run_log/v135/omega_1.0.jsonl) | 64.7s / 39.4s frequency scaling comparative runs |
+| **v136** | [Log](hardware_run_log/v136/pug_rl_20230302_210401.jsonl) | **60.3s continuous run:** 0 recoveries; duty factor 0.60 validation; timing baseline archived |
+| **v137** | [Log](hardware_run_log/v137/pug_rl_20230302_210348.jsonl) | **59.1s continuous run:** 0 recoveries; 0% rear stance saturation with [470, 540] & [460, 530] clamps; 0% thigh saturation; straight heading (-0.067°/s drift) |
 
 The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
 
@@ -949,3 +955,26 @@ The table above (`Hardware Run Log Analysis`) contains a high-level summary of t
   Cross-check and explicitly document the methodology for the 3–5° of measured deadband on the calf output links for the research paper.
   - *Measurement Procedure:* During hardware characterization (Test 13), a digital clinometer was physically mounted to all four calf output links (the foot/knee segment). The servos were swept across their full operational range in increments of 50 PWM. The true physical angle was recorded while sweeping in the "forward" direction (e.g., 300 → 700 PWM), and then recorded again while sweeping in the "reverse" direction (700 → 300 PWM).
   - *Result:* Arriving at the exact same PWM command from opposite directions resulted in physical angles that differed by **3 to 5 degrees (0.052 to 0.087 rad)**. This proved that the hysteretic deadband was entirely isolated to the physical four-bar linkage mechanism (pivot pins, plastic mounts, and the 9cm pushrod) and not the internal servo gears (which have $<0.1^\circ$ of internal slop).
+
+---
+
+## 🔬 RSS 2027 Scientific Scope & Data Audit Alignment
+
+In alignment with the [RSS 2027 Hardware-Data Audit](file:///home/chaitanya/paper/RSS_2027_HARDWARE_DATA_AUDIT.md) and [Missing Data Checklist](DATA/MISSING_DATA.md), the project strictly distinguishes empirical hardware measurements from unverified causal sim-to-real claims:
+
+1. **Refocused Scientific Scope:**
+   The paper is structured around a **hardware-grounded characterization of real-time control timing, four-bar linkage transmission, and serial-bus actuation mismatches**. RL training components (Hopf CPG, PMTG action bounding, and reward design) provide the operational context for deployment rather than an unsubstantiated causal ablation claim.
+
+2. **Loop Timing & CPG Phase Reproducibility:**
+   - Evaluated using monotonic timestamps via `DATA/analyze_hardware_log_timing.py`.
+   - In deployment runs v136 and v137 (20 Hz target, policy-loop readback disabled), loop interval jitter is tightly bounded: **mean 50.00 ms, median 50.00 ms, nearest-rank p95 52.3–52.9 ms, min ~30–32 ms, max ~68–73 ms, and zero intervals exceeding 100 ms**.
+   - CPG phase advances via fixed-step increments (`dt=0.05 s`), exhibiting negligible average wall-clock phase drift (**<5 ms cumulative drift over ~58–60 s** of active stepping).
+
+3. **Four-Bar Linkage Dataset Boundaries:**
+   - **Calibration Sweeps (`DATA/02_fourbar_linkage/`):** Consist of **7 or 8 PWM sample points per leg**, from which the per-leg cubic polynomials ($y = c_3 x^3 + c_2 x^2 + c_1 x + c_0$) were fitted.
+   - **Static Setpoint Check (`DATA/05_tracking_experiment/`):** A distinct verification pass across **11 commanded angles per leg** yielding a global 0.666° cubic MAE (BL: 0.595°). This was evaluated in a single ascending manual pass with ~1° measurement resolution; the 1.63° linear comparison represents a reconstructed sign-corrected comparator.
+
+4. **Honest Stance on Causal Sim-to-Real Claims:**
+   - Single-sample accelerometer spikes (such as the 23.4 m/s² peak in v136) indicate high-frequency chassis vibration, not calibrated foot-ground impact force.
+   - Claims of improved transfer from specific loss terms, GPO, or ActuatorNet require controlled, multi-seed hardware trials with matched baselines, rather than anecdotal debugging run histories.
+

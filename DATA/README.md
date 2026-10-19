@@ -1,8 +1,24 @@
 # DATA — ROSPug CPG-RL Paper Dataset Index
 
-> Organised: 2026-09-09 | Last updated: 2026-10-13
-> All data here is traceable to a specific file and git commit.
+> Organised: 2026-09-09 | Last updated: 2026-10-19
+> Data are indexed by source file; not every legacy measurement has a verified source-code commit or immutable run manifest. See `MISSING_DATA.md` before citing results.
 > **Symlinked files** (model checkpoints, TFEvents) point into ~/rospug/logs/ — do not move that directory.
+> **Paper evidence update (2026-10-19):** Use `MISSING_DATA.md` as the current
+> claim/evidence and experiment-priority checklist. The v136 deployment log
+> (`hardware_run_log/v136/pug_rl_20230302_210401.jsonl`) now provides 1,205
+> monotonic loop-start intervals (mean 50.004 ms, median 49.999 ms, nearest-rank p95 52.947 ms, range
+> 29.52–73.42 ms; no intervals over 100 ms) in one 60.3-s run. This is a single
+> descriptive run, not a replicated timing or locomotion result. Its 60.899-s
+> metadata duration includes final loop work and the ~627-ms final rate sleep;
+> the 60.255-s first-to-last loop-start span excludes that tail. The calibration README below also distinguishes the 11
+> commanded-angle mapping targets from the separate 7–8-point PWM linkage
+> sweeps; the reported 0.666° cubic error comes from a separate static ascending
+> setpoint check, but is below the approximately 1° manual reading resolution.
+> During 1,185 active CPG phase-update intervals, the v136 mean wall interval
+> was 50.004 ms; 59.250 s nominal phase elapsed versus 59.255 s wall time
+> (about 4.9 ms slow over that one active run). Instantaneous intervals varied,
+> and this does not establish physical footfall frequency or a causal gait effect.
+> Reproduce timing/source summaries with `python3 DATA/analyze_hardware_log_timing.py <JSONL>`.
 > **Current-training note (2026-10-13):** This index and its per-run summaries are historical records. The latest Isaac Lab CPG update removes fixed stance/swing behavior clamps, models calibrated physical-safe calf command bounds, adds a small neutral-relative calf-excursion penalty, and adds foot-tip slip shaping using a geometric near-ground estimate. The clearance reward is not explicitly CPG-phase-gated. No checkpoint from this revision has yet been validated. New geometry-derived clearance/slip metrics are not directly comparable with archived runs and are not contact-sensor or hardware measurements. See the [deployment project README](../README.md) and [training README](../../rospug/README.md) for current specifications; do not rewrite archived run summaries as if they used the new environment.
 
 ---
@@ -13,6 +29,8 @@
 DATA/
 ├── README.md                              ← This file (index)
 ├── MISSING_DATA.md                        ← Gap log (what has not been collected yet)
+├── analyze_hardware_log_timing.py         ← Reproducible JSONL loop/phase timing summary
+├── v136_timing_summary.json               ← Generated summary for the v136 hardware log
 │
 ├── 01_actuator_characterisation/          § Servo bandwidth, step response, backlash (unloaded)
 ├── 02_fourbar_linkage/                    § Four-bar PWM→angle curves + hysteresis (all 4 legs)
@@ -23,7 +41,7 @@ DATA/
 │   ├── v52_model4000_run4/                   Run 43 — scale clamping test (circling unchanged)
 │   ├── v53_model4000_run5/                   Run 43 — runtime hip cap test (circling unchanged)
 │   └── v54_new_model_run1/                   Run 43 — bus chatter root-caused (gyro median fix)
-│   (v55–v81 logs in hardware_run_log/ — see §03 below for full index)
+│   (v55–v136 logs in hardware_run_log/ — later runs are summarized below and in MISSING_DATA.md)
 ├── 04_open_loop_runs/                     § CPG-only hardware runs (no RL policy)
 │   ├── v44_stable_trot_walk/                 First stable trot (1158 steps) + walk (1044 steps)
 │   └── v45_duty_factor_aligned/              Duty factor fix verification (no flight phase)
@@ -34,7 +52,7 @@ DATA/
 │   ├── run44.1_pmtg_symmetry_fix/            Stance pitch bug fix, symmetric calf bounds, ep_len=550+
 │   ├── run44.2_pmtg_diag_asym/               Calf added to diag_asym penalty, -5.0 scale
 │   └── run44.3_fresh_scratch/                Fresh from scratch: 12-dim, clip=0.2, lr=1e-3, hip=-0.5
-├── 05_tracking_experiment/                § M1 open-loop calf tracking (linear vs. cubic, 4 legs)
+├── 05_tracking_experiment/                § Static calf mapping readings (linear vs. cubic, 4 legs)
 ├── 06_obs_normaliser/                     § Observation normaliser (mean/var, 56-dim, post v62)
 ├── 07_tensorboard_exports/                § TensorBoard scalars as CSV (1482 + 1014 rows)
 │   ├── run36_anti_spin/
@@ -80,14 +98,24 @@ DATA/
 |---|---|
 | fourbar_pwm_angle_curves_all4legs.json | PWM→angle ascending+descending, hysteresis_deg, cubic poly coefficients for FL/FR/BL/BR |
 
-- Global MAE of cubic correction: **0.666°** (in-sample static fit residual; manually read ascending setpoints)
-- Hysteresis: **3–5°** at linkage output (the physical floor for correction accuracy)
+- Global MAE of cubic mapping: **0.666°** (separate static ascending setpoint check; manual reading resolution approximately 1°)
+- Direction-dependent branch differences: **3–5°** maximum sampled values in the sparse PWM sweep; not directly comparable to the single-direction 0.666° M1 setpoint check
 - ⚠️ test9_backlash_linkage in hw_characterisation.json is a stub (=0). True linkage play lives here.
-- ❌ Held-out/continuous trajectory-tracking experiment (linear vs. cubic) NOT YET DONE; existing static calibration readings do not establish held-out tracking accuracy.
+- ❌ Repeated, randomized, bidirectional, loaded, or continuous tracking validation is not yet done; M1 is one ascending manual setpoint check.
 
 ---
 
 ## §03 — Hardware RL Runs
+
+### Latest reviewed run — v136 (descriptive, single trial)
+
+`hardware_run_log/v136/pug_rl_20230302_210401.jsonl` records 1,206 policy
+steps, 20-Hz target, readback disabled during policy, and zero recovery loops.
+The monotonic loop-start summary and CPG phase-clock summary are in the opening
+audit note and are reproducible with `DATA/analyze_hardware_log_timing.py`.
+This log is not linked to a verified repository commit or exact training
+checkpoint/configuration, and the raw accelerometer peak is not an impact-force
+measurement. Do not interpret one run as a controlled intervention result.
 
 ### v49_first_rl_walk — Run 36, model_3500
 
@@ -223,9 +251,9 @@ and the final confirmation that Run 43's 8-dim policy was unrecoverable (v57–v
 
 ---
 
-## §05 — Open-Loop Calf Tracking Experiment (M1)
+## §05 — Static Calf-Mapping Measurements
 
-**Status:** ✅ DONE — Global MAE 0.67° (cubic) vs 32.4° (linear).
+**Status:** Pilot static readings complete; held-out/dynamic validation remains outstanding.
 
 **Script:** `src/pug_bringup/scripts/m1_open_loop_tracking.py`
 
@@ -238,12 +266,11 @@ and the final confirmation that Run 43's 8-dim policy was unrecoverable (v57–v
 | `m1_tracking_summary.json` | Global MAE across all 4 legs, both arms |
 | `m1_tracking_plot.png` | 4-panel error line plot (Linear, −1×Linear, Cubic) |
 
-- Measurement method: **physical protractor at output link** (ground truth, independent of polynomial)
-- Setpoints: 11 static angles, −0.5 → +0.5 rad in 0.1 rad steps (ascending sweep)
-- Expected: Linear MAE ~3.5–5°, Cubic MAE ~0.90°
-- **Result**: Linear ~32.4°, Cubic ~0.67° (✅ Confirms 0.90° paper claim)
+- Measurement method: manual protractor reading at the calf-thigh output link; approximately 1° reading precision
+- Mapping checks: 11 commanded angles, −0.5 → +0.5 rad in 0.1 rad steps; per-leg coefficients came from the distinct sparse PWM/output-angle calibration sweeps
+- Reported result: 0.666° global cubic MAE in one manual ascending check. The 1.63° sign-corrected linear comparator is reconstructed from mirrored readings, not a separate measured arm.
 
-> ✅ `0.90° MAE` paper claim successfully verified. The cubic polynomial effectively models and eliminates the non-linear S-curve of the four-bar linkage, bringing error from ~1.6° (−1×Linear) to <1°.
+> The reported sub-degree error is below the approximate manual-reading resolution. These single-pass measurements do not establish repeatable bidirectional tracking accuracy or locomotion benefit. The separate `02_fourbar_linkage` sweep uses 7 or 8 PWM points per leg; it is not the 11-angle mapping check.
 
 ---
 
