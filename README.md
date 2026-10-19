@@ -2,12 +2,12 @@
 
 Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-> **Current code baseline (2026-10-16):** The **16-dim PMTG absolute-amplitude + dynamic-offset** PPO policy uses a Hopf-oscillator CPG in Isaac Lab. Control loop runs at **20 Hz** with duty schedule `clamp(0.75 - 0.10·|vx|, 0.70, 0.75)`. Following the hardware **v131 breakthrough** (50s continuous straight-line walking) and **v132 deployment** (69.1s run, 0 recoveries, near-zero yaw drift of +0.0057 rad/s), the deployment cadence was accelerated from 1.90s to **1.00 s default trot period** (~0.27s swing window) via dynamic ROS parameters `~trot_period_s` and `~cpg_omega_scale` to prevent 2-leg diagonal swing topple. The training environment revision (Run 48) includes:
+> **Current code baseline (2026-10-16):** The **16-dim PMTG absolute-amplitude + dynamic-offset** PPO policy uses a Hopf-oscillator CPG in Isaac Lab. Control loop runs at **20 Hz** with calibrated duty schedule `clamp(0.60 - 0.10·(|vx|-0.20), 0.52, 0.75)` (configurable via `~trot_duty_factor`, default 0.60 to target exactly 50ms / 1-step 4-leg touchdown overlap). Following the hardware **v131 breakthrough** (50s continuous straight-line walking) and **v132 deployment** (69.1s run, 0 recoveries, near-zero yaw drift of +0.0057 rad/s), the deployment cadence was accelerated from 1.90s to **1.00 s default trot period** (~0.27s swing window) via dynamic ROS parameters `~trot_period_s` and `~cpg_omega_scale` to prevent 2-leg diagonal swing topple. The training environment revision (Run 48) includes:
 > 1. **Decoupled velocity tracking**: Forward tracking ($X_{\text{body}}$, $w=+6.0$, $\sigma^2=0.05$) is decoupled from a linear L1 lateral drift penalty ($Y_{\text{body}}$, $w=-3.0$), directly suppressing crabbing maneuvers.
 > 2. **Anti-circling & stride symmetry**: Left-vs-Right thigh asymmetry ($w=-2.0$), hip lateral balance ($w=-1.5$), and diagonal trot synchronization ($w=-1.5$) prevent pivot-peg turning exploits.
 > 3. **Calibrated anti-spin & landing grace**: Recalibrated $w_{\text{yaw}} = -3.0$ with a 12-step ($0.60\,\text{s}$) landing grace period on `max_yaw_rate = 2.5 rad/s` spin safety termination.
 > 4. **Distal foot-tip kinematics & soft contact gate**: Model-based foot-tip velocity with dual-sigmoid near-ground contact estimate and logarithmic slip penalty ($w=-2.00$ log1p), plus commanded calf excursion penalty ($w=-0.05$).
-> 5. **Safety limits**: Artificial CPG waveform clamps were removed in simulation in favor of per-servo calibrated physical limits; narrow v130+ deployment PWM clamps (`ID 9 [470, 520]`, `ID 12 [480, 530]`) remain separate interim hardware constraints.
+> 5. **Safety limits**: Artificial CPG waveform clamps were removed in simulation in favor of per-servo calibrated physical limits; narrow v130+ deployment PWM clamps (`ID 9 [470, 540]`, `ID 12 [460, 530]`) remain separate interim hardware constraints.
 > 6. **Retraining**: Requires fresh training from scratch (`resume_start_iter = 0`, Run 48); prior checkpoints (e.g. `model_3500.pt`) predate these dynamics. See [the Isaac Lab training README](../rospug/README.md) for full training and diagnostic details.
 >
 > **VE (Velocity Estimator):** The node can load the SYNLOCO-VE ONNX model (2700 inputs from 50 frames × 54 proprioceptive values; 512→256→128 MLP). In this working tree, `src/pug_bringup/scripts/exported/ve_best_scripted.onnx` and its `.onnx.data` companion are deleted in the pending diff (they remain in repository history). The node falls back to its IMU-based estimate if the configured model path is missing. Confirm the model exists on the target robot and check startup logs before a hardware run. Do not assume ONNX VE is active from repository documentation alone.
@@ -110,10 +110,10 @@ The current hardware behavior clamps, as reported for v130+, are narrower and as
 
 | Servo | Reported PWM range | Directional meaning |
 |---|---:|---|
-| FR calf, ID 3 | upper limit 520 | Higher PWM extends down toward ground |
-| FL calf, ID 6 | lower limit 480 | Lower PWM extends down toward ground |
-| BR calf, ID 9 | 470–520 | Lower PWM lifts; higher PWM extends down |
-| BL calf, ID 12 | 480–530 | Lower PWM extends down; higher PWM lifts |
+| FR calf, ID 3 | 470–520 | Lower PWM lifts; higher PWM extends down |
+| FL calf, ID 6 | 480–530 | Lower PWM extends down; higher PWM lifts |
+| BR calf, ID 9 | 470–540 | Lower PWM lifts; higher PWM extends down |
+| BL calf, ID 12 | 460–530 | Lower PWM extends down; higher PWM lifts |
 
 Keep these as a deployment safety/behavior constraint until hardware validation is complete; do not treat them as the policy's learned target range. The training simulation instead models the calibrated physical-safe envelope and adds a contact-gated foot-slip penalty so the policy can learn a less-sliding gait without those narrow manual caps. Confirm the limits against the actual node before hardware use; archived run notes are not a live specification.
 
@@ -511,10 +511,10 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 > - `ID 12 (BL_calf)`: PWM < 500 = Down (towards ground), PWM > 500 = Up (away from ground)
 >
 > ⚠️ **Calf Clamping Limits (v130+):**
-> - `ID 3 (FR_calf)`: Upper limit clamped to **520 PWM** (downward extension towards ground capped at +20 counts from neutral 500).
-> - `ID 6 (FL_calf)`: Lower limit clamped to **480 PWM** (downward extension towards ground capped at -20 counts from neutral 500).
-> - `ID 9 (BR_calf)`: Clamped to **[470, 520] PWM** (swing lift capped at -30 counts, ground extension capped at +20 counts from neutral 500).
-> - `ID 12 (BL_calf)`: Clamped to **[480, 530] PWM** (ground extension capped at -20 counts, swing lift capped at +30 counts from neutral 500).
+> - `ID 3 (FR_calf)`: Clamped to **[470, 520] PWM** (swing lift capped at -30 counts, downward extension towards ground capped at +20 counts from neutral 500).
+> - `ID 6 (FL_calf)`: Clamped to **[480, 530] PWM** (downward extension towards ground capped at -20 counts, swing lift capped at +30 counts from neutral 500).
+> - `ID 9 (BR_calf)`: Clamped to **[470, 540] PWM** (swing lift capped at -30 counts, ground extension capped at +40 counts from neutral 500).
+> - `ID 12 (BL_calf)`: Clamped to **[460, 530] PWM** (ground extension capped at -40 counts, swing lift capped at +30 counts from neutral 500).
 
 ### IMU (Static, Flat Surface, n=249)
 
@@ -593,6 +593,8 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v130/` | 1143 | 60.1s | 20 | **Ground-Extension Clamping Validation (60s continuous):** Tested 520 PWM (ID 3/9) and 480 PWM (ID 6/12) ground-extension caps. Zero recovery events in 60.1s; pitch leveled to +0.51° mean (no tilt spikes); roll peak dropped to 15.7°; BR servo lag dropped from +18 to +9.7 PWM. Added symmetrical swing-lift limits (ID 9 min 470 PWM, ID 12 max 530 PWM). |
 | `hardware_run_log/v131/` | 940 | 49.7s | 20 | **Breakthrough Straight-Line Stride:** Evaluated symmetric rear calf clamping (ID 9 [470, 520], ID 12 [480, 530]). Robot walks almost completely straight: mean yaw rate dropped to +0.014 rad/s (~0.8°/s); mean roll dropped to +2.50° (peak 7.4°); mean pitch leveled to -0.18° (std 2.65°); zero recovery events. BR servo tracking error dropped to +5.2 PWM. |
 | `hardware_run_log/v132/` | 1328 | 69.1s | 20 | **New Policy Deploy & Dynamic Cadence Acceleration:** Deployed fresh Run 48 model (decoupled forward/lateral objectives). Clean continuous walking for 69.1s with near-zero yaw drift (+0.0057 rad/s). Diagnosed 2-leg diagonal support tilt caused by slow 1.90s trot period (~0.51s swing window allowing gravity to topple unsupported rear corner). Accelerated default cadence to 1.00s (~0.27s swing window) with parameterized `~trot_period_s` and `~cpg_omega_scale` support. |
+| `hardware_run_log/v133/` | 999 | 50.0s | 20 | **Rear Calf Ground-Extension Saturation Analysis:** Tested 1.00s trot period. Evaluated calf range and discovered 66% saturation at 520 (BR) and 480 (BL) ground clamps; widened rear ground clamp to 535/465 to allow complete ground push without hitting limits. |
+| `hardware_run_log/v136/` | 1206 | 60.3s | 20 | **Duty Factor 0.60 Validation & Front Leg Slam Diagnosis:** 60.3s continuous run with 0 recoveries. Diagnosed front leg ground slamming (peak accel magnitude 27.2 m/s², downward calf velocity -2.74 rad/s) caused by unconstrained front swing lift reaching 59 counts above neutral; capped front swing lift to ±30 counts (FR ID 3 [470, 520], FL ID 6 [480, 530]) to ensure soft touchdown. |
 
 
 
@@ -919,6 +921,8 @@ While the core CPG and RL algorithms remain, several key architectural simplific
 | v130 | [Log](hardware_run_log/v130/pug_rl_20230302_210134.jsonl) | 60.1s continuous; zero recoveries, verified ground-extension clamping |
 | **v131** | [Log](hardware_run_log/v131/pug_rl_20230302_210341.jsonl) | **Breakthrough straight-line stride:** 49.7s continuous, 0 recoveries, roll +2.50°, pitch -0.18°, yaw rate +0.014 rad/s (~0.8°/s) |
 | **v132** | [Log](hardware_run_log/v132/pug_rl_20230302_210138.jsonl) | **69.1s continuous run:** Fresh Run 48 policy evaluation; near-zero yaw drift (+0.0057 rad/s); isolated 2-leg diagonal tilt under slow 1.90s period; updated node to 1.00s cadence |
+| **v133** | [Log](hardware_run_log/v133/pug_rl_20230302_211606.jsonl) | 50.0s run: Rear calf ground-extension saturation analysis; prompted widening rear ground clamp to 535/465 |
+| **v136** | [Log](hardware_run_log/v136/pug_rl_20230302_210401.jsonl) | **60.3s continuous run:** 0 recoveries; diagnosed front leg slamming from unconstrained 59-count swing lift; clamped front swing lift to ±30 counts (FR [470, 520], FL [480, 530]) |
 
 The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
 

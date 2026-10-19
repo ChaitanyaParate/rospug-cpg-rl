@@ -9,13 +9,13 @@
 
 ## 🔴 CRITICAL — Must Collect Before Submission
 
-### M1 — Open-Loop Trajectory Tracking Experiment ✅
-**Needed for:** Paper §3 ("0.90° MAE cubic correction")
-**Gap:** The 0.90° number is a regression fit residual, NOT a tracking error.
-The paper needs a before/after experiment: command a known sine/triangle
-trajectory through (a) the old naive linear PWM mapping and (b) the cubic-
-corrected mapping, log actual output angle via protractor or camera,
-compute MAE for both. Repeat on all 4 calf legs.
+### M1 — Held-Out Open-Loop Trajectory Tracking Experiment 🟡 PARTIAL
+**Needed for:** Paper §3 (calibration accuracy under independent commands)
+**Gap:** Existing cubic MAEs are regression residuals computed on the same 11
+ascending setpoints used to fit each per-leg mapping. They are not held-out
+tracking errors. The sign-corrected linear comparison is a reanalysis of the
+linear-arm readings, not a separate physical run. The readings are manual and
+approximately one-degree resolution.
 
 **How to collect:**
 1. Command a slow sine sweep (e.g. 0.5 Hz, ±40°) to one calf servo
@@ -23,17 +23,28 @@ compute MAE for both. Repeat on all 4 calf legs.
 3. Compare to commanded angle under linear and cubic mapping
 4. Repeat for FL, FR, BL, BR calves
 
-**Status:** Script was run and data collected for all 4 legs in `05_tracking_experiment/`.
-**Findings:** The naive linear mapping resulted in a ~32.4° global MAE due to direction inversion. Negating the linear mapping reduced it to ~1.6°, and applying the cubic correction successfully reduced the residual S-curve nonlinearity to a global MAE of 0.666°, validating the paper's claims.
+**Status:** Static mapping/calibration readings were collected for all four legs in `05_tracking_experiment/`. A held-out or continuous trajectory-tracking experiment has not been completed.
+**Findings:** The data report per-leg cubic-fit residuals of 0.531°–0.904° (global mean 0.666°) on the fitting points. The separate linkage sweep reports 3°–5° maximum sampled ascending/descending differences. These results characterize the recorded static sweeps; they do not validate held-out tracking accuracy or a locomotion benefit.
 
 ---
 
-### M2 — Actuator Bandwidth Under Load ✅
-**Needed for:** Paper §4 (claiming that the 5.5 Hz bandwidth holds up even when all 12 servos are chatting on the bus)
-**Gap:** The 5.5 Hz figure was measured with only ONE servo moving, robot suspended (unloaded). Under real operation, 12 servos write commands simultaneously on the same serial bus. Bus contention may reduce effective bandwidth. The paper states this without qualification.
+### M2 — Actuator Bandwidth Under Mechanical Load 🟡 PARTIAL
+**Needed for:** Any claim about actuator response during grounded locomotion
+**Gap:** Test 21 measures response with bus contention, but the robot is
+suspended and the result is not a mechanically loaded walking measurement.
+The sweep is coarse, and repeated runs/uncertainty are not recorded.
 
-**Status:** Script was run and data collected in `Actuator_bandwidth.json`.
-**Findings:** 8/12 servos maintained the 5.5 Hz bandwidth under full 12-servo bus contention. Servo 10 degraded to 3.5 Hz (worst case), and two degraded to 4.5 Hz. Conclusion: The serial bus load has a marginal impact (median 0 Hz drop, worst case -2 Hz drop).
+**Status:** Bus-contention sweep completed; mechanically loaded and repeated
+measurements remain outstanding. Data are in `Actuator_bandwidth.json`.
+**Protocol:** The script commands one test servo with a 0.2-rad sinusoid at
+12 frequencies (0.25–10 Hz, 10 cycles each) while publishing commands to all
+12 servos at approximately 33 Hz. The robot is suspended; only one test servo
+is given the sinusoidal target. Reported -3 dB crossings are midpoints between
+adjacent sampled frequencies.
+**Findings:** The file reports 3.5–6.5 Hz values (median 5.5 Hz), with eight
+crossings at 5.5 Hz. Because the values come from the coarse grid, they should
+not be treated as precise per-servo bandwidth differences or as grounded-load
+performance.
 
 **Data location:** `01_actuator_characterisation/Actuator_bandwidth.json`
 
@@ -137,8 +148,10 @@ The training env commit (~/rospug, branch isaac-lab-setup) should also be
 recorded per run for full reproducibility.
 
 **Current state:**
-- rospug-cpg-rl HEAD: dbabc6d
-- rospug HEAD: b8d0033 (branch: isaac-lab-setup)
+- Current training checkout HEAD: `b6aac75a20958272fd5d31c436bfab05e037a6ee` (`/home/chaitanya/rospug`).
+- Current Isaac Lab checkout HEAD: `af1bab4dc173ba69b08fab779c14ead61d13fd33` (`/home/chaitanya/IsaacLab`).
+- Current local Python package reports Isaac Lab `6.1.17`; installed Isaac Sim reports `6.0.1.0`.
+- These are current workspace identifiers, not verified provenance for the Run 48 `model_1000.pt` checkpoint. The exact training commit, Isaac Lab/Isaac Sim versions, config, and checkpoint hash still need to be attached to that run.
 
 ---
 
@@ -146,8 +159,8 @@ recorded per run for full reproducibility.
 
 | ID | Gap | Priority | Effort |
 |---|---|---|---|
-| M1 | Open-loop tracking experiment (linear vs. cubic) | ✅ DONE | |
-| M2 | Bandwidth under 12-servo bus load | ✅ DONE | |
+| M1 | Held-out open-loop tracking (linear vs. cubic) | 🟡 PARTIAL | Static fit points collected; independent tracking still needed |
+| M2 | Bandwidth under mechanical load and repeatability | 🟡 PARTIAL | Bus-contention sweep done while suspended; grounded-load sweep still needed |
 | M3 | Per-reward-term TensorBoard logging | ✅ DONE | |
 | M4 | Robot mass on scale | ✅ DONE | |
 | M5 | GPO beta_t values logged | ✅ DONE | |
@@ -159,4 +172,4 @@ recorded per run for full reproducibility.
 | M11 | Ambient temperature logging | 🟢 STRETCH | trivial |
 | M12 | Isaac Lab repo commit hash per run | 🟢 STRETCH | 5 min |
 
-**Start here: M1 (open-loop tracking experiment, most important missing experiment).**
+**Start here: M1 (held-out tracking measurement, most important missing experiment).**

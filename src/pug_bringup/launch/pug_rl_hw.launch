@@ -39,6 +39,11 @@
   <arg name="open_loop_gait" default="trot"/>
   <!-- Trot period in seconds: 1.00s default provides fast dynamic cadence to prevent 2-leg tilt -->
   <arg name="trot_period_s" default="1.00"/>
+  <!-- Trot duty factor: 0.60 yields exactly 50ms (1 control step) of 4-leg support overlap -->
+  <arg name="trot_duty_factor" default="0.60"/>
+  <!-- Front calf swing limit: 0.24 rad default (modestly lower than rear 0.28 rad to soften touchdown impact) -->
+  <arg name="calf_swing_limit_front" default="0.24"/>
+  <arg name="calf_swing_limit_rear"  default="0.28"/>
   <!-- Multiplicative CPG frequency scale (applies in both RL and open-loop modes) -->
   <arg name="cpg_omega_scale" default="1.0"/>
   <!-- Legacy open_loop_omega_scale alias kept for backward compatibility -->
@@ -63,6 +68,9 @@
     <param name="open_loop"     value="$(arg open_loop)"/>
     <param name="open_loop_gait" value="$(arg open_loop_gait)"/>
     <param name="trot_period_s" value="$(arg trot_period_s)"/>
+    <param name="trot_duty_factor" value="$(arg trot_duty_factor)"/>
+    <param name="calf_swing_limit_front" value="$(arg calf_swing_limit_front)"/>
+    <param name="calf_swing_limit_rear"  value="$(arg calf_swing_limit_rear)"/>
     <param name="cpg_omega_scale" value="$(arg cpg_omega_scale)"/>
     <param name="open_loop_omega_scale" value="$(arg open_loop_omega_scale)"/>
     <param name="enable_recovery_gate" value="$(arg enable_recovery_gate)"/>

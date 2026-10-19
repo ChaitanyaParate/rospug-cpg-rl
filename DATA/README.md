@@ -51,7 +51,7 @@ DATA/
 | File | Description |
 |---|---|
 | hw_characterisation_all_tests.json | All 20 hardware characterisation tests |
-| Actuator_bandwidth.json | Test 21: Loaded actuator bandwidth (12 servos under bus contention) |
+| Actuator_bandwidth.json | Test 21: Frequency sweep under 12-servo bus contention (robot suspended) |
 
 ### Test Index
 
@@ -68,7 +68,7 @@ DATA/
 | test13_fourbar | Four-bar → see §02 | |
 | test15_friction | Static/dynamic friction | |
 
-> ⚠️ Test 6 bandwidth figures are UNLOADED. Test 21 measures loaded bandwidth, confirming a median 0 Hz drop and worst-case -2 Hz drop under 12-servo bus contention.
+> Test 6 is an unloaded single-servo sweep. Test 21 adds 12-servo bus contention while the robot remains suspended; this is not mechanical loading during stance or locomotion. Its coarse-grid median is 5.5 Hz (range 3.5–6.5 Hz); repeatability and uncertainty are not available.
 
 ---
 
@@ -80,10 +80,10 @@ DATA/
 |---|---|
 | fourbar_pwm_angle_curves_all4legs.json | PWM→angle ascending+descending, hysteresis_deg, cubic poly coefficients for FL/FR/BL/BR |
 
-- Global MAE of cubic correction: **0.90°** (regression fit residual only)
+- Global MAE of cubic correction: **0.666°** (in-sample static fit residual; manually read ascending setpoints)
 - Hysteresis: **3–5°** at linkage output (the physical floor for correction accuracy)
 - ⚠️ test9_backlash_linkage in hw_characterisation.json is a stub (=0). True linkage play lives here.
-- ❌ Open-loop tracking experiment (linear vs. cubic before/after) NOT YET DONE.
+- ❌ Held-out/continuous trajectory-tracking experiment (linear vs. cubic) NOT YET DONE; existing static calibration readings do not establish held-out tracking accuracy.
 
 ---
 

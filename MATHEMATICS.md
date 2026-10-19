@@ -161,9 +161,9 @@ $$q_\text{calf}^{(\ell)} = \text{clamp}\!\left(s_c^{(\ell)}\cdot q_{\text{calf,w
 
 ### 2.4 Dynamic Duty Factor (Speed-Dependent)
 
-$$d_f^\text{trot}(v) = \text{clamp}(0.75 - 0.10\,v,\; 0.70,\; 0.75)$$
+$$d_f^\text{trot}(v) = \text{clamp}(0.60 - 0.10\,(v - 0.20),\; 0.52,\; 0.75)$$
 
-where $v = |v_x^\text{cmd}|$ (m/s). Trot period is $T = 1.90\,\text{s}$ at $20\,\text{Hz}$ control rate. The minimum $d_f \ge 0.50$ strictly prevents simultaneous 4-leg flight phase collapse.
+where $v = |v_x^\text{cmd}|$ (m/s). At nominal forward velocity $v=0.20\,\text{m/s}$, $d_f = 0.60$, which produces exactly a **50 ms (1 control step at 20 Hz)** 4-leg ground contact overlap at each diagonal transition. The minimum $d_f \ge 0.50$ strictly prevents simultaneous 4-leg flight phase collapse.
 
 ---
 

@@ -61,6 +61,10 @@ import math
 import time
 import collections
 import json
+import hashlib
+import platform
+import subprocess
+import threading
 
 
 # ---------------------------------------------------------------------------
@@ -114,7 +118,7 @@ PMTG_CALF_STANCE_AMP_MAX = (
     0.50  # rad; keep stance knee flexion shallow, independent of swing amplitude
 )
 PMTG_CALF_SWING_CTRL_LIMIT_FRONT = (
-    0.28  # rad; v124 trims peak lift, stance is unchanged
+    0.24  # rad; v136 reduced from 0.28 to soften front foot touchdown impact
 )
 PMTG_CALF_SWING_CTRL_LIMIT_REAR = (
     0.28  # rad; match front after balanced v124 CPG motion
@@ -176,6 +180,109 @@ from sensor_msgs.msg import JointState, Imu
 # Locate the ros_robot_controller SDK by searching upward from the script
 # directory. Works regardless of workspace name or driver package location.
 import glob as _glob
+
+
+def _read_text_file(path):
+    """Read a sysfs/procfs text value without making logging a hard dependency."""
+    try:
+        with open(path, "r") as stream:
+            return stream.read().strip()
+    except (IOError, OSError):
+        return None
+
+
+def _collect_runtime_health(include_power_mode=False):
+    """Collect optional Linux/Jetson diagnostics; unavailable fields stay null."""
+    health = {
+        "thermal_c": {},
+        "clocks_khz": {},
+        "governors": {},
+        "load_average": _read_text_file("/proc/loadavg"),
+        "memory_available_kb": None,
+    }
+    meminfo = _read_text_file("/proc/meminfo")
+    if meminfo:
+        for line in meminfo.splitlines():
+            if line.startswith("MemAvailable:"):
+                try:
+                    health["memory_available_kb"] = int(line.split()[1])
+                except (IndexError, ValueError):
+                    pass
+                break
+
+    for zone_path in _glob.glob("/sys/class/thermal/thermal_zone*"):
+        zone_name = os.path.basename(zone_path)
+        zone_type = _read_text_file(os.path.join(zone_path, "type")) or zone_name
+        raw_temp = _read_text_file(os.path.join(zone_path, "temp"))
+        try:
+            temp = float(raw_temp)
+            health["thermal_c"][zone_type] = round(
+                temp / 1000.0 if abs(temp) > 1000.0 else temp, 2
+            )
+        except (TypeError, ValueError):
+            health["thermal_c"][zone_type] = None
+
+    for cpu_path in _glob.glob("/sys/devices/system/cpu/cpu[0-9]*/cpufreq"):
+        cpu_name = os.path.basename(os.path.dirname(cpu_path))
+        raw_freq = _read_text_file(os.path.join(cpu_path, "scaling_cur_freq"))
+        raw_governor = _read_text_file(os.path.join(cpu_path, "scaling_governor"))
+        try:
+            health["clocks_khz"][cpu_name] = int(raw_freq) if raw_freq else None
+        except ValueError:
+            health["clocks_khz"][cpu_name] = None
+        if raw_governor:
+            health["governors"][cpu_name] = raw_governor
+
+    devfreq_paths = set(
+        _glob.glob("/sys/class/devfreq/*") + _glob.glob("/sys/devices/*/devfreq/*")
+    )
+    for devfreq_path in sorted(devfreq_paths):
+        device_name = os.path.basename(devfreq_path)
+        raw_freq = _read_text_file(os.path.join(devfreq_path, "cur_freq"))
+        if raw_freq:
+            try:
+                health["clocks_khz"][device_name] = int(raw_freq) // 1000
+            except ValueError:
+                health["clocks_khz"][device_name] = None
+
+    if include_power_mode:
+        try:
+            result = subprocess.run(
+                ["nvpmodel", "-q"],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                universal_newlines=True,
+                timeout=1.0,
+                check=False,
+            )
+            health["nvpmodel_query"] = result.stdout.strip() or None
+            health["nvpmodel_returncode"] = result.returncode
+        except (OSError, subprocess.SubprocessError) as exc:
+            health["nvpmodel_query"] = None
+            health["nvpmodel_error"] = str(exc)
+
+    return health
+
+
+def _file_identity(path):
+    """Return enough identity data to distinguish changed model/config files."""
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        stat_result = os.stat(path)
+        digest = hashlib.sha256()
+        with open(path, "rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return {
+            "path": os.path.abspath(path),
+            "size_bytes": stat_result.st_size,
+            "mtime_unix_s": stat_result.st_mtime,
+            "sha256": digest.hexdigest(),
+        }
+    except (IOError, OSError):
+        return {"path": os.path.abspath(path), "identity_error": "unreadable"}
+
 
 _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 _WS_SRC = os.path.abspath(os.path.join(_SCRIPT_DIR, "..", ".."))  # <ws>/src
@@ -526,6 +633,20 @@ class PugRLNode:
         if not 0.20 <= self._trot_period_s <= 3.0:
             raise ValueError("~trot_period_s must be within [0.20, 3.0] seconds")
 
+        # Trot duty factor: 0.60 yields exactly 50ms (1 control step @ 20 Hz)
+        # of 4-leg ground contact overlap at each diagonal transition.
+        self._trot_duty_factor = float(rospy.get_param("~trot_duty_factor", 0.60))
+        if not 0.50 <= self._trot_duty_factor <= 0.85:
+            raise ValueError("~trot_duty_factor must be within [0.50, 0.85]")
+
+        # Calf swing limits: front 0.24 rad softens touchdown impact, rear 0.28 rad
+        self._calf_swing_limit_front = float(
+            rospy.get_param("~calf_swing_limit_front", PMTG_CALF_SWING_CTRL_LIMIT_FRONT)
+        )
+        self._calf_swing_limit_rear = float(
+            rospy.get_param("~calf_swing_limit_rear", PMTG_CALF_SWING_CTRL_LIMIT_REAR)
+        )
+
         self._cpg_omega_scale = float(
             rospy.get_param(
                 "~cpg_omega_scale", rospy.get_param("~open_loop_omega_scale", 1.0)
@@ -696,6 +817,30 @@ class PugRLNode:
         self._js_recv = False
         self._imu_stamp = 0.0  # ROS time of last IMU message
         self._js_stamp = 0.0  # ROS time of last JointState message
+        self._diagnostics_lock = threading.Lock()
+        self._ros_callback_stats = {
+            name: {
+                "count": 0,
+                "last_duration_ms": 0.0,
+                "total_duration_ms": 0.0,
+                "max_duration_ms": 0.0,
+                "last_interval_ms": None,
+                "last_start_monotonic": None,
+            }
+            for name in ("imu", "joint_states")
+        }
+        self._imu_poll_stats = {
+            "calls": 0,
+            "valid_samples": 0,
+            "empty_samples": 0,
+            "invalid_samples": 0,
+            "errors": 0,
+            "last_get_imu_ms": 0.0,
+            "total_get_imu_ms": 0.0,
+            "max_get_imu_ms": 0.0,
+            "last_interval_ms": None,
+            "last_start_monotonic": None,
+        }
 
         # ── Startup pre-positioning phase ─────────────────────────────────────
         # Before the amplitude ramp begins, spend N steps commanding all joints
@@ -763,6 +908,7 @@ class PugRLNode:
         self._ve_active = False  # True once history buffer is primed
         # Fix 4: IIR/EMA smoothing state for neural VE output (suppresses high-frequency noise)
         self._vel_est_smooth = np.zeros(3, dtype=np.float32)
+        self._velocity_source = "not_initialized"
         self._ve_smooth_alpha = float(rospy.get_param("~ve_smooth_alpha", 0.40))
 
         # ── Load VE Model (ONNX Runtime) ───────────────────────────────────────
@@ -943,14 +1089,73 @@ class PugRLNode:
 
         # Write a one-time metadata header as the first line of the JSONL log.
         # This makes every log self-documenting (offsets, model path, ctrl_hz, etc.)
+        run_start_wall = time.time()
+        run_start_monotonic = time.perf_counter()
         meta = {
             "_type": "metadata",
+            "schema_version": 2,
+            "metadata_created_unix_s": run_start_wall,
+            "metadata_created_monotonic_s": run_start_monotonic,
             "battery_voltage_mv_start": battery_mv,
             "model_path": self.model_path,
             "offsets_path": self.offsets_path,
+            "artifacts": {
+                "policy_model": _file_identity(self.model_path),
+                "velocity_model": _file_identity(self.ve_model_path),
+                "joint_offsets": _file_identity(self.offsets_path),
+                "deployment_script": _file_identity(__file__),
+            },
             "neutral_offsets": self._neutral_offsets.tolist(),
             "joint_names": self._joint_names,
             "ctrl_hz": ctrl_hz,
+            "nominal_control_dt_s": self._dt_ctrl,
+            "loop_scheduler": "rospy.Rate",
+            "loop_interval_definition": "monotonic loop-start to next loop-start",
+            "telemetry": {
+                "format": "JSONL",
+                "normal_flush_every_policy_steps": 30,
+                "recovery_flush_every_record": True,
+                "observation_vectors_logged": True,
+            },
+            "sensor_sources": {
+                "imu": "ros_topic" if self.sim else "board_get_imu_background_thread",
+                "joint_state": (
+                    "ros_topic" if self.sim else "command_driven_actuator_estimate"
+                ),
+                "hardware_imu_poll_target_hz": None if self.sim else 200,
+                "servo_position_readback": "startup_diagnostic_only; disabled_during_policy",
+            },
+            "cpg_phase_clock": "fixed_configured_dt_per_policy_step",
+            "observation_dim": 60,
+            "action_dim": 16,
+            "observation_layout": [
+                "cmd_vx_vy_yaw_3",
+                "base_linear_velocity_3",
+                "base_angular_velocity_3",
+                "projected_gravity_3",
+                "joint_position_12",
+                "joint_velocity_12",
+                "previous_action_16",
+                "cpg_phase_sin_cos_8",
+            ],
+            "velocity_estimator": {
+                "model_loaded": self._ve_model is not None,
+                "history_required_steps": VE_HIST_LEN,
+                "smoothing_alpha": self._ve_smooth_alpha,
+                "fallback_velocity_semantics": "imu_integrated_then_command_vx_fallback",
+            },
+            "observation_normalization": {
+                "enabled": self._obs_mean is not None,
+                "epsilon": self._obs_eps,
+                "clip": self._obs_clip,
+            },
+            "runtime": {
+                "platform": platform.platform(),
+                "machine": platform.machine(),
+                "python_version": platform.python_version(),
+                "kernel": platform.release(),
+                "health_at_start": _collect_runtime_health(include_power_mode=True),
+            },
             "imu_acceleration_units": "m/s^2",
             "imu_gyro_units": "rad/s",
             "imu_attitude_estimator": "gyro_complementary_accel_gated",
@@ -960,6 +1165,9 @@ class PugRLNode:
             "open_loop_omega_scale": self._cpg_omega_scale,
             "cpg_omega_scale": self._cpg_omega_scale,
             "trot_period_s": 2.0 * math.pi / float(self._cpg_trot.omega[0]),
+            "trot_duty_factor": self._trot_duty_factor,
+            "calf_swing_limit_front": self._calf_swing_limit_front,
+            "calf_swing_limit_rear": self._calf_swing_limit_rear,
             "roll_comp_gain": self._k_roll,
             "recovery_gate_enabled": self._enable_recovery_gate,
             "recovery_auto_resume": self._recovery_auto_resume,
@@ -1005,6 +1213,7 @@ class PugRLNode:
         }
         self._servo_cmd_at_readback = {sid: None for sid in range(1, 13)}
         self._servo_readback_step = {sid: None for sid in range(1, 13)}
+        self._servo_readback_monotonic = {sid: None for sid in range(1, 13)}
         self._servo_readback_seq = {sid: 0 for sid in range(1, 13)}
         self._servo_desync_last_seq = {sid: 0 for sid in range(1, 13)}
         # Servo names for console display
@@ -1158,6 +1367,7 @@ class PugRLNode:
                             self._servo_actual_pwm[sid] = act_val
                             self._servo_cmd_at_readback[sid] = int(target_pwm)
                             self._servo_readback_step[sid] = 0
+                            self._servo_readback_monotonic[sid] = time.perf_counter()
                             self._servo_readback_seq[sid] += 1
                             self._encoder_offsets[sid] = act_val - target_pwm
                             n_confirmed += 1
@@ -1232,7 +1442,59 @@ class PugRLNode:
 
     # ── Callbacks ─────────────────────────────────────────────────────────────
 
+    def _record_ros_callback_timing(self, name, start_monotonic, end_monotonic):
+        duration_ms = (end_monotonic - start_monotonic) * 1000.0
+        with self._diagnostics_lock:
+            stats = self._ros_callback_stats[name]
+            previous_start = stats["last_start_monotonic"]
+            stats["count"] += 1
+            stats["last_duration_ms"] = duration_ms
+            stats["total_duration_ms"] += duration_ms
+            stats["max_duration_ms"] = max(stats["max_duration_ms"], duration_ms)
+            stats["last_interval_ms"] = (
+                (start_monotonic - previous_start) * 1000.0
+                if previous_start is not None
+                else None
+            )
+            stats["last_start_monotonic"] = start_monotonic
+
+    def _diagnostics_snapshot(self):
+        with self._diagnostics_lock:
+            callbacks = {
+                name: {
+                    key: value
+                    for key, value in stats.items()
+                    if key != "last_start_monotonic"
+                }
+                for name, stats in self._ros_callback_stats.items()
+            }
+            imu_poll = {
+                key: value
+                for key, value in self._imu_poll_stats.items()
+                if key != "last_start_monotonic"
+            }
+        return {"ros_callbacks": callbacks, "hardware_imu_poll": imu_poll}
+
+    def _record_hardware_imu_poll(self, poll_start, call_start, call_end, result):
+        duration_ms = (call_end - call_start) * 1000.0
+        with self._diagnostics_lock:
+            stats = self._imu_poll_stats
+            previous_start = stats["last_start_monotonic"]
+            stats["calls"] += 1
+            stats["last_get_imu_ms"] = duration_ms
+            stats["total_get_imu_ms"] += duration_ms
+            stats["max_get_imu_ms"] = max(stats["max_get_imu_ms"], duration_ms)
+            stats["last_interval_ms"] = (
+                (poll_start - previous_start) * 1000.0
+                if previous_start is not None
+                else None
+            )
+            stats["last_start_monotonic"] = poll_start
+            if result in stats:
+                stats[result] += 1
+
     def _cb_joint_states(self, msg: JointState):
+        callback_start = time.perf_counter()
         for i, name in enumerate(msg.name):
             idx = JOINT_NAME_TO_IDX.get(name)
             if idx is not None:
@@ -1242,6 +1504,9 @@ class PugRLNode:
         stamp = msg.header.stamp.to_sec()
         self._js_stamp = stamp if stamp > 0.0 else rospy.Time.now().to_sec()
         self._js_recv = True
+        self._record_ros_callback_timing(
+            "joint_states", callback_start, time.perf_counter()
+        )
 
     def _ingest_gyro(self, raw: np.ndarray) -> None:
         """
@@ -1271,7 +1536,7 @@ class PugRLNode:
         self._ang_vel[:] = np.median(buf, axis=0)
 
     def _cb_imu(self, msg: Imu):
-
+        callback_start = time.perf_counter()
         q = msg.orientation
         la = msg.linear_acceleration
         # The IMU board is mounted rotated 180 degrees around Z.
@@ -1321,6 +1586,7 @@ class PugRLNode:
 
         self._imu_stamp = msg.header.stamp.to_sec()
         self._imu_recv = True
+        self._record_ros_callback_timing("imu", callback_start, time.perf_counter())
 
     def _imu_poll_thread(self):
         """
@@ -1336,8 +1602,22 @@ class PugRLNode:
         """
         dt_imu = 1.0 / 200.0
         while not self._imu_thread_stop.is_set() and not rospy.is_shutdown():
-            imu_data = self.board.get_imu()
-            if imu_data is not None:
+            poll_start = time.perf_counter()
+            get_imu_start = time.perf_counter()
+            try:
+                imu_data = self.board.get_imu()
+            except Exception:
+                get_imu_end = time.perf_counter()
+                self._record_hardware_imu_poll(
+                    poll_start, get_imu_start, get_imu_end, "errors"
+                )
+                raise
+            get_imu_end = time.perf_counter()
+            if imu_data is None:
+                self._record_hardware_imu_poll(
+                    poll_start, get_imu_start, get_imu_end, "empty_samples"
+                )
+            else:
                 ax_g, ay_g, az_g, gx_dps, gy_dps, gz_dps = imu_data
 
                 # Reject obviously corrupted UART packets before they enter
@@ -1347,8 +1627,14 @@ class PugRLNode:
                     or max(abs(ax_g), abs(ay_g), abs(az_g)) > IMU_MAX_ACCEL_G
                     or max(abs(gx_dps), abs(gy_dps), abs(gz_dps)) > IMU_MAX_GYRO_DPS
                 ):
+                    self._record_hardware_imu_poll(
+                        poll_start, get_imu_start, get_imu_end, "invalid_samples"
+                    )
                     time.sleep(dt_imu)
                     continue
+                self._record_hardware_imu_poll(
+                    poll_start, get_imu_start, get_imu_end, "valid_samples"
+                )
 
                 # Match ros_robot_controller_node.pub_imu_data(): g -> m/s²
                 # and degrees/s -> radians/s.
@@ -1483,8 +1769,12 @@ class PugRLNode:
             # Base offsets computed dynamically from forward velocity (Robilliard 2007)
             v = abs(self.cmd_vx)
             if gait_id == 1:
-                # Longer support / shorter swing; matches Isaac Lab training.
-                dynamic_duty_factor = max(0.70, min(0.75, 0.75 - 0.10 * v))
+                # Trot duty factor: 0.60 yields exactly 50ms (1 control step @ 20 Hz)
+                # of 4-leg ground contact overlap at each diagonal transition.
+                # Scaled dynamically around nominal v=0.20 m/s; configurable via ~trot_duty_factor.
+                dynamic_duty_factor = float(
+                    np.clip(self._trot_duty_factor - 0.10 * (v - 0.20), 0.52, 0.75)
+                )
             else:
                 dynamic_duty_factor = max(0.75, min(0.80, 0.80 - 0.10 * v))
 
@@ -1534,9 +1824,9 @@ class PugRLNode:
             )
             calf_wave = c_amp * theta[cpg_calf] - calf_offset
             swing_limit = (
-                PMTG_CALF_SWING_CTRL_LIMIT_FRONT
+                self._calf_swing_limit_front
                 if leg in ("lf", "rf")
-                else PMTG_CALF_SWING_CTRL_LIMIT_REAR
+                else self._calf_swing_limit_rear
             )
             ctrl[j_calf] = cs * float(np.clip(calf_wave, -stance_limit, swing_limit))
 
@@ -1566,7 +1856,11 @@ class PugRLNode:
         or IMU exponential-decay integration (fallback).
         """
         # ── VE Inference Path (ONNX Runtime) ─────────────────────────────────
-        if self._ve_model is not None and len(self._ve_hist) == VE_HIST_LEN:
+        if self._ve_model is None:
+            self._velocity_source = "fallback_cmd_vx_no_model"
+        elif len(self._ve_hist) != VE_HIST_LEN:
+            self._velocity_source = "fallback_cmd_vx_history_warmup"
+        else:
             try:
                 window = np.stack(list(self._ve_hist), axis=0)  # (50, 54)
                 x_flat = window.reshape(1, VE_INPUT_DIM)  # (1, 2700) float32
@@ -1584,8 +1878,10 @@ class PugRLNode:
                 self._lin_vel[1] = float(self._vel_est_smooth[1])
                 self._lin_vel[2] = float(self._vel_est_smooth[2])
                 np.clip(self._lin_vel, -VEL_EST_CLIP, VEL_EST_CLIP, out=self._lin_vel)
+                self._velocity_source = "neural_ve"
                 return  # Skip IMU integration entirely
             except Exception as e:
+                self._velocity_source = "fallback_cmd_vx_ve_error"
                 rospy.logerr_throttle(1.0, f"[pug_rl] VE inference failed: {e}")
 
         # ── IMU Fallback Path ─────────────────────────────────────────────────
@@ -1764,7 +2060,7 @@ class PugRLNode:
             310 + _BUF,  # FR_calf  (ID3):  physical lo=310
             480,  # FL_calf  (ID6):  clamped to 480 PWM (towards ground limit)
             470,  # BR_calf  (ID9):  clamped to 470 PWM (swing lift limit)
-            480,  # BL_calf  (ID12): clamped to 480 PWM (towards ground limit)
+            460,  # BL_calf  (ID12): clamped to 460 PWM (towards ground limit)
             100 + _BUF,  # FR_thigh (ID2):  physical lo=100
             230 + _BUF,  # FL_thigh (ID5):  physical lo=230
             0 + _BUF,  # BR_thigh (ID8):  physical lo=0
@@ -1777,7 +2073,7 @@ class PugRLNode:
         PWM_HI = [
             520,  # FR_calf  (ID3):  clamped to 520 PWM (towards ground limit)
             690 - _BUF,  # FL_calf  (ID6):  physical hi=690
-            520,  # BR_calf  (ID9):  clamped to 520 PWM (towards ground limit)
+            540,  # BR_calf  (ID9):  clamped to 540 PWM (towards ground limit)
             530,  # BL_calf  (ID12): clamped to 530 PWM (swing lift limit)
             800 - _BUF,  # FR_thigh (ID2):  physical hi=800
             885 - _BUF,  # FL_thigh (ID5):  physical hi=885
@@ -2116,8 +2412,26 @@ class PugRLNode:
         # Using self._ctrl_hz ensures the main control loop honours the ROS parameter.
         rate = rospy.Rate(self._ctrl_hz)
         step = 0
-        t_run = time.time()
-        t_last_step = time.time()  # for step-gap stall detection
+        loop_index = 0
+        recovery_loop_count = 0
+        t_run_wall = time.time()
+        t_run_monotonic = time.perf_counter()
+        t_last_step_monotonic = None
+        last_phase_update_monotonic = None
+        previous_verbose_log_ms = 0.0
+        previous_json_encode_ms = 0.0
+        previous_json_write_flush_ms = 0.0
+        previous_rate_sleep_ms = 0.0
+
+        if self._log_file:
+            run_start_record = {
+                "_type": "run_start",
+                "wall_unix_s": t_run_wall,
+                "monotonic_s": t_run_monotonic,
+                "ros_time_s": rospy.Time.now().to_sec(),
+            }
+            self._log_file.write(json.dumps(run_start_record) + "\n")
+            self._log_file.flush()
 
         lstm_states = None
         episode_start = np.array([True])
@@ -2130,11 +2444,17 @@ class PugRLNode:
         _js_stale_warn_step = 0  # last step we emitted a stale-JS warning
 
         while not rospy.is_shutdown():
-            t0 = time.time()
-            # Bug Fix (Finding 2): measure gap between consecutive steps
-            step_gap_ms = (t0 - t_last_step) * 1000.0
-            t_last_step = t0
-            if step > 0 and step_gap_ms > 2.0 * self._dt_ctrl * 1000.0:
+            loop_index += 1
+            t0_wall = time.time()
+            t0_monotonic = time.perf_counter()
+            # Monotonic start-to-start timing is immune to wall-clock adjustments.
+            step_gap_ms = (
+                (t0_monotonic - t_last_step_monotonic) * 1000.0
+                if t_last_step_monotonic is not None
+                else None
+            )
+            t_last_step_monotonic = t0_monotonic
+            if step_gap_ms is not None and step_gap_ms > 2.0 * self._dt_ctrl * 1000.0:
                 rospy.logwarn_throttle(
                     1.0,
                     f"[pug_rl] ⚠ LOOP STALL {step_gap_ms:.0f}ms at step {step}  "
@@ -2142,24 +2462,63 @@ class PugRLNode:
                     f"pitch={math.degrees(self._rpy[1]):+.1f}°  "
                     f"gyro_mag={math.sqrt(sum(v**2 for v in self._ang_vel)):.2f} rad/s",
                 )
-            else:
-                step_gap_ms = 0.0  # only log actual stalls in telemetry
 
             # ── Recovery Gate — check BEFORE policy inference ──────────────────────
             # Enabled only on hardware (sim has no real falling risk) and when configured
+            recovery_gate_ms = 0.0
             if not self.sim and self._enable_recovery_gate:
+                t_recovery_check = time.perf_counter()
                 in_recovery, lstm_states = self._recovery_gate(lstm_states)
+                recovery_gate_ms = (time.perf_counter() - t_recovery_check) * 1000.0
                 if in_recovery:
+                    recovery_loop_count += 1
                     # Reset command velocity to 0 to prevent lunging upon resume
                     self.cmd_vx = 0.0
                     self.cmd_vy = 0.0
                     self.cmd_yaw = 0.0
+                    recovery_health = None
+                    recovery_health_ms = 0.0
+                    if loop_index % max(1, 2 * self._ctrl_hz) == 0:
+                        t_recovery_health = time.perf_counter()
+                        recovery_health = _collect_runtime_health()
+                        recovery_health_ms = (
+                            time.perf_counter() - t_recovery_health
+                        ) * 1000.0
+                    recovery_sleep_start_mono = time.perf_counter()
                     rate.sleep()
+                    recovery_sleep_ms = (
+                        time.perf_counter() - recovery_sleep_start_mono
+                    ) * 1000.0
+                    previous_rate_sleep_ms = recovery_sleep_ms
+                    previous_verbose_log_ms = 0.0
                     if self._log_file:
                         rec_log = {
+                            "_type": "recovery_step",
+                            "loop_index": loop_index,
                             "step": step,
-                            "ros_time": t0,
-                            "wall_time": t0 - t_run,
+                            "ros_time": round(rospy.Time.now().to_sec(), 6),
+                            "wall_time": round(
+                                time.perf_counter() - t_run_monotonic, 6
+                            ),
+                            "timestamps_s": {
+                                "loop_start_unix": t0_wall,
+                                "loop_start_monotonic": t0_monotonic,
+                                "record_monotonic": time.perf_counter(),
+                            },
+                            "timing_ms": {
+                                "loop_start_to_start": (
+                                    round(step_gap_ms, 3)
+                                    if step_gap_ms is not None
+                                    else None
+                                ),
+                                "recovery_gate": round(recovery_gate_ms, 3),
+                                "runtime_health_sample": round(recovery_health_ms, 3),
+                                "rate_sleep": round(recovery_sleep_ms, 3),
+                            },
+                            "system_health": recovery_health,
+                            "execution_diagnostics": self._diagnostics_snapshot(),
+                            "velocity_source": self._velocity_source,
+                            "cmd": {"vx": 0.0, "vy": 0.0, "yaw": 0.0},
                             "imu": {
                                 "roll_deg": round(math.degrees(self._rpy[0]), 4),
                                 "pitch_deg": round(math.degrees(self._rpy[1]), 4),
@@ -2172,9 +2531,30 @@ class PugRLNode:
                             "recovery_mode": True,
                             "recovery_reason": self._recovery_reason,
                             "recovery_trigger": self._recovery_trigger,
+                            "stamps": {
+                                "imu": round(self._imu_stamp, 6),
+                                "js": round(self._js_stamp, 6),
+                                "imu_age_s": (
+                                    round(
+                                        rospy.Time.now().to_sec() - self._imu_stamp,
+                                        6,
+                                    )
+                                    if self._imu_stamp > 0.0
+                                    else None
+                                ),
+                            },
                         }
-                        self._log_file.write(json.dumps(rec_log) + "\n")
+                        t_recovery_json = time.perf_counter()
+                        recovery_json_line = json.dumps(rec_log)
+                        previous_json_encode_ms = (
+                            time.perf_counter() - t_recovery_json
+                        ) * 1000.0
+                        t_recovery_write = time.perf_counter()
+                        self._log_file.write(recovery_json_line + "\n")
                         self._log_file.flush()
+                        previous_json_write_flush_ms = (
+                            time.perf_counter() - t_recovery_write
+                        ) * 1000.0
                     continue  # skip RL inference entirely while recovering
 
             # ── Velocity Ramp-up ───────────────────────────────────────────────────
@@ -2202,10 +2582,21 @@ class PugRLNode:
             _in_prepos = self._prepos_step < self._prepos_steps
             omega_blend = self._cpg_trot_native_omega * self._cpg_omega_scale
             self._cpg_trot.omega[:] = omega_blend
+            phase_step_ms = 0.0
+            phase_update_start_monotonic = None
+            phase_update_wall_dt_s = None
 
             if not _in_prepos:
                 # Matches rospug_env.py CPG integration (one large step rather than micro-steps)
+                t_phase_step = time.perf_counter()
+                phase_update_start_monotonic = t_phase_step
+                if last_phase_update_monotonic is not None:
+                    phase_update_wall_dt_s = (
+                        phase_update_start_monotonic - last_phase_update_monotonic
+                    )
                 theta_trot = self._cpg_trot.step(self._dt_ctrl)
+                phase_step_ms = (time.perf_counter() - t_phase_step) * 1000.0
+                last_phase_update_monotonic = phase_update_start_monotonic
             else:
                 # Frozen during prepos: read current y without advancing.
                 # At startup y=0 (all phases=0), so ctrl_trot→neutral positions,
@@ -2230,27 +2621,36 @@ class PugRLNode:
                 IDX[leg][1] for leg in LEG_ORDER
             ]  # [1, 4, 7, 10] for [lf,lb,rf,rb]
             cpg_phases = np.zeros(8)
+            cpg_phase_angles = {}
             for k, ti in enumerate(thigh_indices):
                 phase_y = theta_trot[ti]
                 phase_x = self._cpg_trot.x[ti]
                 angle = math.atan2(phase_y, phase_x)
+                cpg_phase_angles[LEG_ORDER[k]] = angle
                 cpg_phases[k] = math.sin(angle)  # sin block: obs[52:56]
                 cpg_phases[k + 4] = math.cos(angle)  # cos block: obs[56:60]
 
             # Build current step proprioceptive frame (54-dim, obs[6:60])
+            t_prop_frame = time.perf_counter()
             prop_frame = self._build_prop_frame(cpg_phases)
 
             # Append current step's proprioception to VE history buffer BEFORE estimation
             # so the history window spans [t-49, ..., t], precisely matching training
             self._ve_hist.append(prop_frame)
+            prop_frame_ms = (time.perf_counter() - t_prop_frame) * 1000.0
 
             # Update velocity estimate: during prepos / standing neutral, mask velocity to 0
+            velocity_update_ms = 0.0
             if self._prepos_step < self._prepos_steps:
                 self._lin_vel[:] = 0.0
+                self._velocity_source = "prepositioning_zero"
             else:
+                t_velocity = time.perf_counter()
                 self._update_velocity()
+                velocity_update_ms = (time.perf_counter() - t_velocity) * 1000.0
 
             # Assemble full 60-dim policy observation vector
+            t_observation = time.perf_counter()
             obs = self._build_obs_from_prop(prop_frame)
 
             # Apply obs normalisation (clip((obs - mean) / sqrt(var + eps), -clip_obs, +clip_obs))
@@ -2262,6 +2662,7 @@ class PugRLNode:
                 ).astype(np.float32)
             else:
                 obs_norm = obs
+            observation_build_ms = (time.perf_counter() - t_observation) * 1000.0
 
             if self.open_loop:
                 inference_ms = 0.0
@@ -2269,12 +2670,12 @@ class PugRLNode:
                 raw_action = action
             else:
                 # Policy inference — ONNX (Isaac Lab rsl_rl export)
-                t_inf_start = time.time()
+                t_inf_start = time.perf_counter()
                 action = self._sess.run(
                     [self._output_name],
                     {self._input_name: obs_norm[None].astype(np.float32)},
                 )[0][0]
-                inference_ms = (time.time() - t_inf_start) * 1000.0
+                inference_ms = (time.perf_counter() - t_inf_start) * 1000.0
                 # GPO transform: training applies beta_t * tanh(a / beta_t) in
                 # _pre_physics_step. At deploy time beta_t=1.0 (play mode), so this
                 # reduces to tanh(a). Hard clipping [-1,1] diverges from this at
@@ -2284,6 +2685,7 @@ class PugRLNode:
             # Save raw logit NOW before it is overwritten by the EMA blend below.
             # Training stores self.actions (raw logit) as previous_actions in obs[44:60].
             action_logit = action.copy()
+            t_action_prepare = time.perf_counter()
 
             # Removed Action EMA smoothing to match training environment exactly.
             action = raw_action
@@ -2368,7 +2770,10 @@ class PugRLNode:
             # The policy outputs dynamic thigh offsets natively, removing the need for URDF leans.
             ctrl_policy = ctrl_policy + self._default_joint_pos
 
+            action_prepare_ms = (time.perf_counter() - t_action_prepare) * 1000.0
+            t_publish = time.perf_counter()
             self._publish_joints(ctrl_policy)
+            command_publish_ms = (time.perf_counter() - t_publish) * 1000.0
             # Two separate prev-action states:
             #   _prev_action         = raw ONNX logit    → obs[44:60], matches training self.actions
             #   _prev_action_bounded = EMA output (bounded) → proper recursive IIR next cycle
@@ -2379,7 +2784,7 @@ class PugRLNode:
             self._prev_action_bounded = action.copy()  # EMA output (IIR state)
 
             step += 1
-            step_ms = (time.time() - t0) * 1000.0
+            step_ms = (time.perf_counter() - t0_monotonic) * 1000.0
 
             # Saturation fraction: measure on the raw ONNX output (before EMA smoothing),
             # because EMA blends the logit toward prev_action and hides genuine saturation.
@@ -2392,6 +2797,13 @@ class PugRLNode:
             # Compute raw PWM values sent to servos this step (for Actuator-Net analysis)
             # These are the actual values written to bus_servo_set_position.
             SERVO_ID_LOG = [3, 6, 9, 12, 2, 5, 8, 11, 1, 4, 7, 10]
+            readback_ms = 0.0
+            readback_start_mono = None
+            readback_end_mono = None
+            # Per-step servo polling is intentionally disabled: the SDK read is
+            # blocking and must not add serial-bus or loop-timing load during RL.
+            poll_sid = None
+            pwm_prepare_start = time.perf_counter()
             if not self.sim:
                 hw_ctrl_log = ctrl_policy + self._neutral_offsets
                 pwm_vals_log = self._action_to_pwm(hw_ctrl_log)
@@ -2402,34 +2814,39 @@ class PugRLNode:
                 for sid, pwm in zip(SERVO_ID_LOG, pwm_vals_log):
                     self._pwm_min[sid] = min(self._pwm_min[sid], int(pwm))
                     self._pwm_max[sid] = max(self._pwm_max[sid], int(pwm))
-                # Read back actual servo positions from hardware (~1ms over serial).
-                # ROUND-ROBIN: Poll exactly 1 servo per step to keep serial overhead low.
-                # At 20 Hz, a full 12-servo refresh takes about 600 ms.
-                poll_sid = (step % 12) + 1
-                try:
-                    actual = self.board.bus_servo_read_position(poll_sid)
-                    if actual is not None and len(actual) > 0:
-                        self._servo_actual_pwm[poll_sid] = int(actual[0])
-                        pwm_idx = self._servo_pwm_index[poll_sid]
-                        self._servo_cmd_at_readback[poll_sid] = int(
-                            self._pwm_cmd_prev[pwm_idx]
-                        )
-                        self._servo_readback_step[poll_sid] = step
-                        self._servo_readback_seq[poll_sid] += 1
-                except Exception as e:
-                    rospy.logwarn_throttle(
-                        1.0,
-                        f"Round-robin readback error on servo {poll_sid}: {repr(e)}",
-                    )
-                    pass  # non-critical, skip silently
+                pwm_prepare_ms = (time.perf_counter() - pwm_prepare_start) * 1000.0
             else:
                 pwm_log = {}
+                pwm_prepare_ms = (time.perf_counter() - pwm_prepare_start) * 1000.0
+
+            runtime_health = None
+            runtime_health_ms = 0.0
+            if loop_index % max(1, 2 * self._ctrl_hz) == 0:
+                t_health = time.perf_counter()
+                runtime_health = _collect_runtime_health()
+                runtime_health_ms = (time.perf_counter() - t_health) * 1000.0
+            record_monotonic = time.perf_counter()
+            record_ros_time = rospy.Time.now().to_sec()
 
             # ── Telemetry JSON row ─────────────────────────────────────────────
             log_data = {
+                "_type": "policy_step",
+                "loop_index": loop_index,
                 "step": step,
-                "ros_time": round(rospy.Time.now().to_sec(), 6),
-                "wall_time": round(time.time() - t_run, 6),
+                "ros_time": round(record_ros_time, 6),
+                "wall_time": round(time.perf_counter() - t_run_monotonic, 6),
+                "timestamps_s": {
+                    "loop_start_unix": t0_wall,
+                    "loop_start_monotonic": t0_monotonic,
+                    "command_publish_start_monotonic": t_publish,
+                    "command_publish_end_monotonic": t_publish
+                    + command_publish_ms / 1000.0,
+                    "cpg_phase_update_start_monotonic": phase_update_start_monotonic,
+                    "servo_readback_start_monotonic": readback_start_mono,
+                    "servo_readback_end_monotonic": readback_end_mono,
+                    "record_monotonic": record_monotonic,
+                },
+                "loop_interval_valid": step_gap_ms is not None,
                 "imu": {
                     "roll_deg": round(math.degrees(self._rpy[0]), 4),
                     "pitch_deg": round(math.degrees(self._rpy[1]), 4),
@@ -2456,10 +2873,14 @@ class PugRLNode:
                     "y": round(self._lin_vel[1], 4),
                     "z": round(self._lin_vel[2], 4),
                 },
+                "velocity_source": self._velocity_source,
                 "cmd": {
                     "vx": round(self.cmd_vx, 4),
                     "vy": round(self.cmd_vy, 4),
                     "yaw": round(self.cmd_yaw, 4),
+                    "target_vx": round(self.target_vx, 4),
+                    "target_vy": round(self.target_vy, 4),
+                    "target_yaw": round(self.target_yaw, 4),
                 },
                 "joints": {
                     name: {
@@ -2474,6 +2895,13 @@ class PugRLNode:
                     for i, name in enumerate(self._joint_names)
                 },
                 "pwm_cmd": pwm_log,
+                "servo_readback_poll": {
+                    "enabled": False,
+                    "attempted": False,
+                    "servo_id": poll_sid,
+                    "success": None,
+                    "error": None,
+                },
                 "pwm_actual": {
                     str(sid): v
                     for sid, v in self._servo_actual_pwm.items()
@@ -2499,6 +2927,16 @@ class PugRLNode:
                                 if self._servo_readback_step[sid] is not None
                                 else None
                             ),
+                            "age_s": (
+                                round(
+                                    record_monotonic
+                                    - self._servo_readback_monotonic[sid],
+                                    4,
+                                )
+                                if self._servo_readback_monotonic[sid] is not None
+                                else None
+                            ),
+                            "sequence": self._servo_readback_seq[sid],
                         }
                         for sid in range(1, 13)
                     }
@@ -2531,6 +2969,8 @@ class PugRLNode:
                 ),
                 "action": {
                     "raw": [round(float(v), 4) for v in action],
+                    "bounded": [round(float(v), 4) for v in action],
+                    "policy_logits": [round(float(v), 4) for v in action_logit],
                     "thigh_amp": [round(float(v), 4) for v in thigh_amp_new],
                     "hip_signed": [round(float(v), 4) for v in hip_signed_new],
                     "calf_amp": [round(float(v), 4) for v in calf_amp_new],
@@ -2540,6 +2980,14 @@ class PugRLNode:
                 },
                 "cpg": {
                     "gait": "TROT",
+                    "phase_clock": "fixed_configured_dt_per_policy_step",
+                    "phase_advanced": not _in_prepos,
+                    "phase_dt_configured_s": self._dt_ctrl if not _in_prepos else 0.0,
+                    "phase_update_wall_interval_s": phase_update_wall_dt_s,
+                    "phase_angle_rad_per_leg": {
+                        leg: round(float(angle), 6)
+                        for leg, angle in cpg_phase_angles.items()
+                    },
                     "omega_rad_s": round(float(omega_blend), 4),
                     "freq_hz": round(float(omega_blend) / (2 * math.pi), 3),
                     "theta_per_leg": {
@@ -2554,84 +3002,90 @@ class PugRLNode:
                     },
                 },
                 "latency_ms": {
+                    "loop_start_to_start": (
+                        round(step_gap_ms, 3) if step_gap_ms is not None else None
+                    ),
+                    "cpg_phase_step": round(phase_step_ms, 3),
+                    "prop_frame_and_ve_history": round(prop_frame_ms, 3),
                     "inference": round(inference_ms, 3),
-                    "step": round(step_ms, 3),
-                    "step_gap": round(step_gap_ms, 3),
+                    "velocity_update": round(velocity_update_ms, 3),
+                    "observation_build_and_normalize": round(observation_build_ms, 3),
+                    "action_prepare": round(action_prepare_ms, 3),
+                    "command_publish": round(command_publish_ms, 3),
+                    "servo_readback": round(readback_ms, 3),
+                    "loop_start_to_command_publish_end": round(step_ms, 3),
+                    "runtime_health_sample": round(runtime_health_ms, 3),
+                    "pwm_prepare": round(pwm_prepare_ms, 3),
+                    "recovery_gate": round(recovery_gate_ms, 3),
+                    "previous_verbose_log": round(previous_verbose_log_ms, 3),
+                    "previous_json_encode": round(previous_json_encode_ms, 3),
+                    "previous_json_write_flush": round(previous_json_write_flush_ms, 3),
+                    "previous_rate_sleep": round(previous_rate_sleep_ms, 3),
                 },
+                "previous_iteration_timing_scope": "previous loop; excludes current row serialization/write",
+                "velocity_estimator": {
+                    "model_loaded": self._ve_model is not None,
+                    "history_steps": len(self._ve_hist),
+                    "history_required_steps": VE_HIST_LEN,
+                },
+                "execution_diagnostics": self._diagnostics_snapshot(),
+                "observation": {
+                    "raw": [round(float(value), 6) for value in obs],
+                    "normalized": [round(float(value), 6) for value in obs_norm],
+                },
+                "system_health": runtime_health,
                 "recovery_mode": self._recovery_active,
                 "stamps": {
                     "imu": round(self._imu_stamp, 6),
                     "js": round(self._js_stamp, 6),
+                    "imu_age_s": (
+                        round(record_ros_time - self._imu_stamp, 6)
+                        if self._imu_stamp > 0.0
+                        else None
+                    ),
+                    "js_age_s": (
+                        round(record_ros_time - self._js_stamp, 6)
+                        if self._js_stamp > 0.0
+                        else None
+                    ),
                 },
             }
-            self._log_file.write(json.dumps(log_data) + "\n")
+            log_data["latency_ms"]["record_build"] = round(
+                (time.perf_counter() - record_monotonic) * 1000.0, 3
+            )
+            t_json_encode = time.perf_counter()
+            json_line = json.dumps(log_data)
+            previous_json_encode_ms = (time.perf_counter() - t_json_encode) * 1000.0
+            t_json_write = time.perf_counter()
+            self._log_file.write(json_line + "\n")
 
             # Flush every 30 steps (~1s) to avoid data loss on crash
             if step % 30 == 0:
                 self._log_file.flush()
+            previous_json_write_flush_ms = (time.perf_counter() - t_json_write) * 1000.0
 
-            # Rich periodic console dump every 3 seconds (90 steps @ 30 Hz)
-            if step % 90 == 0:
+            # Concise periodic console heartbeat every 3 seconds (e.g. 60 steps @ 20 Hz)
+            if step % max(1, int(3 * self._ctrl_hz)) == 0:
+                t_verbose_log = time.perf_counter()
                 vx = self._lin_vel[0]
                 roll_d = math.degrees(self._rpy[0])
                 pitch_d = math.degrees(self._rpy[1])
-                yaw_d = math.degrees(self._rpy[2])
-                gyro_mag = math.sqrt(sum(v**2 for v in self._ang_vel))
-                gait_name = "TROT"
-                leg_states = "".join(
-                    "S" if theta_trot[IDX[leg][2]] > 0.0 else "W" for leg in LEG_ORDER
-                )  # S=stance W=swing for [lf,lb,rf,rb]
+                rospy.loginfo(
+                    f"[pug_rl] T={step/self._ctrl_hz:4.1f}s | step={step:4d} | "
+                    f"R={roll_d:+5.1f}° P={pitch_d:+5.1f}° | "
+                    f"vx={vx:+.2f} (cmd={self.cmd_vx:.2f}) | "
+                    f"ω={omega_blend/(2*math.pi):.2f}Hz inf={inference_ms:.1f}ms | "
+                    f"sat={action_sat_frac:.0%} rec={self._recovery_active}"
+                )
+                previous_verbose_log_ms = (time.perf_counter() - t_verbose_log) * 1000.0
+            else:
+                previous_verbose_log_ms = 0.0
 
-                sep = "=" * 72
-                rospy.loginfo(f"[pug_rl] {sep}")
-                rospy.loginfo(
-                    f"[pug_rl] T={step/self._ctrl_hz:.0f}s  step={step}  "
-                    f"GAIT={gait_name}  "
-                    f"ω={omega_blend/(2*math.pi):.2f}Hz  inf={inference_ms:.1f}ms"
-                )
-                rospy.loginfo(
-                    f"[pug_rl] IMU   roll={roll_d:+6.1f}°  pitch={pitch_d:+6.1f}°  "
-                    f"yaw={yaw_d:+6.1f}°  gyro_mag={gyro_mag:.2f} rad/s"
-                )
-                rospy.loginfo(
-                    f"[pug_rl] VEL   vx={vx:+.3f}m/s (cmd={self.cmd_vx:+.2f})  "
-                    f"vy={self._lin_vel[1]:+.3f} (cmd={self.cmd_vy:+.2f})  "
-                    f"yaw={self._lin_vel[2]:+.3f} (cmd={self.cmd_yaw:+.2f})"
-                )
-                rospy.loginfo(
-                    f"[pug_rl] ACCEL ax={self._accel_body[0]:+.3f}  "
-                    f"ay={self._accel_body[1]:+.3f}  az={self._accel_body[2]:+.3f} g"
-                )
-                rospy.loginfo(
-                    f"[pug_rl] CPG   legs(lf,lb,rf,rb)={leg_states}  "
-                    f"sat={action_sat_frac:.0%}  recovery={self._recovery_active}"
-                )
-                rospy.loginfo(
-                    f"[pug_rl] ACTION delta_thigh={[round(float(v),2) for v in action[:4]]}  "
-                    f"delta_hip={[round(float(v),2) for v in action[4:8]]}"
-                )
-                if not self.sim:
-                    # Per-servo table: ID | Name | Cmd PWM | Actual PWM | Delta | Range
-                    rospy.loginfo(
-                        "[pug_rl] SERVO  ID  Name     Cmd   Act   Δ     Min  Max  Span"
-                    )
-                    for sid in [1, 4, 7, 10, 2, 5, 8, 11, 3, 6, 9, 12]:
-                        cmd_p = int(pwm_log.get(str(sid), -1))
-                        act_p = self._servo_actual_pwm.get(sid)
-                        act_s = f"{act_p:4d}" if act_p is not None else "  - "
-                        delta = f"{cmd_p - act_p:+4d}" if act_p is not None else "   -"
-                        center = self._servo_centers.get(sid, 500)
-                        cmd_deg = (cmd_p - center) / (1000.0 / 240.0)
-                        rospy.loginfo(
-                            f"[pug_rl]       {sid:2d}  {self._servo_names[sid]}  "
-                            f"{cmd_p:4d}  {act_s}  {delta}  "
-                            f"{self._pwm_min[sid]:4d} {self._pwm_max[sid]:4d} {self._pwm_max[sid]-self._pwm_min[sid]:4d}  "
-                            f"({cmd_deg:+5.1f}°)"
-                        )
-                rospy.loginfo(f"[pug_rl] {sep}")
-
+            t_rate_sleep = time.perf_counter()
             rate.sleep()
+            previous_rate_sleep_ms = (time.perf_counter() - t_rate_sleep) * 1000.0
 
+        control_loop_end_monotonic = time.perf_counter()
         # Log end battery voltage — use board SDK directly (ROS topic not published in HW mode)
         if self._log_file and not self._log_file.closed:
             battery_mv_end = -1.0
@@ -2654,6 +3108,13 @@ class PugRLNode:
             end_meta = {
                 "_type": "metadata_end",
                 "battery_voltage_mv_end": battery_mv_end,
+                "wall_duration_s": control_loop_end_monotonic - t_run_monotonic,
+                "loop_count": loop_index,
+                "policy_step_count": step,
+                "recovery_loop_count": recovery_loop_count,
+                "last_json_encode_ms": previous_json_encode_ms,
+                "last_json_write_flush_ms": previous_json_write_flush_ms,
+                "last_rate_sleep_ms": previous_rate_sleep_ms,
             }
             self._log_file.write(json.dumps(end_meta) + "\n")
             self._log_file.flush()
@@ -2705,4 +3166,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v133--
+# EOF - v137--
