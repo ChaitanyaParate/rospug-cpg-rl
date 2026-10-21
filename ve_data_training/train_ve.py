@@ -54,7 +54,7 @@ OBS_DIM = 54  # 54-dim proprioception per step (obs[6:60] from Isaac Lab env)
 #   + prev_action(16) + cpg_phase(8)
 OUTPUT_DIM = 3  # vx, vy, vz
 
-DEFAULT_EPOCHS = 600
+DEFAULT_EPOCHS = 660
 DEFAULT_LR = 2e-3  # Scaled up for larger batch size
 DEFAULT_BATCH = 8192  # Increased for much faster throughput
 DEFAULT_VAL_SPLIT = 0.2

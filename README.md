@@ -1,34 +1,1015 @@
-# ROSpug hardware deployment
+# ROSPug RL
 
-ROS package and hardware-inference code for the Hiwonder ROSpug 12-DOF quadruped. This repository deploys policies trained in the companion Isaac Lab repository at `/home/chaitanya/rospug`.
+Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
 
-## Current deployment contract
+> **Current code baseline (2026-10-21):** The **16-dim PMTG absolute-amplitude + dynamic-offset** PPO policy uses a Hopf-oscillator CPG in Isaac Lab. Control loop runs at **20 Hz** with calibrated duty schedule `clamp(0.60 - 0.10·(|vx|-0.20), 0.52, 0.75)` (configurable via `~trot_duty_factor`, default 0.60 to target exactly 50ms / 1-step 4-leg touchdown overlap). The trot period is set to **1.25 s** ($0.80\text{ Hz}$, 25 control steps @ 20 Hz, ~500 ms swing window) matching hardware run v137 effective cadence ($T_{\text{eff}} = 1.00 / 0.8 = 1.25\text{ s}$ to eliminate micro-stepping and ensure $\ge 5.2\text{ cm}$ foot clearance). The training environment revision includes:
+> 1. **Decoupled velocity tracking**: Forward tracking ($X_{\text{body}}$, $w=+6.0$, $\sigma^2=0.05$) is decoupled from a linear L1 lateral drift penalty ($Y_{\text{body}}$, $w=-3.0$), directly suppressing crabbing maneuvers.
+> 2. **Anti-circling & stride symmetry**: Left-vs-Right thigh asymmetry ($w=-2.0$), hip lateral balance ($w=-1.5$), and diagonal trot synchronization ($w=-1.5$) prevent pivot-peg turning exploits.
+> 3. **Calibrated anti-spin & landing grace**: Recalibrated $w_{\text{yaw}} = -3.0$ with a 12-step ($0.60\,\text{s}$) landing grace period on `max_yaw_rate = 2.5 rad/s` spin safety termination.
+> 4. **Distal foot-tip kinematics & soft contact gate**: Model-based foot-tip velocity with dual-sigmoid near-ground contact estimate and logarithmic slip penalty ($w=-2.00$ log1p), plus commanded calf excursion penalty ($w=-0.05$).
+> 5. **Safety limits**: Artificial CPG waveform clamps were removed in simulation in favor of per-servo calibrated physical limits; narrow v130+ deployment PWM clamps (`ID 9 [470, 540]`, `ID 12 [460, 530]`) remain separate interim hardware constraints.
+> 6. **GPO (Gompertz Policy Optimization)**: Action transformation $\tilde{a}_t = \beta_t \cdot \tanh(a_t / \beta_t)$ initializes with $\beta_{\min} = 0.25$ (25% starting authority) and opens to $\beta_{\max} = 1.00$ over $T_{\text{gpo}} = 2,500$ iterations.
+> 7. **PPO Hyperparameters**: `entropy_coef = 0.03` (exploration sustained), `desired_kl = 0.01`, `max_grad_norm = 1.0`. Evaluated golden checkpoint: `model_1800.pt`. See [the Isaac Lab training README](../rospug/README.md) for full training details.
+>
+> **VE (Velocity Estimator):** The SYNLOCO-VE MLP estimator is **fully trained and actively deployed**. Trained on 800,000 samples over 660 epochs on a 50-step (2.5 s) history buffer (2700 inputs $\to$ 512 $\to$ 256 $\to$ 128 $\to$ 3 outputs), achieving validation $\text{MSE} = 0.000581\text{ (m/s)}^2$ ($\text{RMSE} = 2.41\text{ cm/s}$, $\le 6\text{--}10\%$ relative velocity tracking error across operational speeds). The active model is deployed at `src/pug_bringup/scripts/exported/ve_best_scripted.onnx` and loaded directly by `pug_rl_node.py` via ONNX Runtime.
+>
+> **(Legacy, archived):** Earlier versions used (1) MuJoCo + Stable-Baselines3, and (2) an 8-dim residual delta architecture. All legacy scripts and runs are preserved in `docs/` and `pug_rl/` for reference but are **no longer the active training path.**
 
-- Control loop default: 20 Hz.
-- Policy interface: 60 actor observations and 16 actions. The exported model must include the matching observation normalizer or be packaged with the exact normalizer state and matching runtime handling.
-- Default trot period: 1.00 s, with duty factor 0.60 at `vx=0.20 m/s`; launch/runtime parameters can change these, so record their effective values for every run.
-- Hardware command conversion, per-leg cubic calf mapping, PWM safety bounds, IMU conversion, estimator selection, and recovery behavior are defined in `src/pug_bringup/scripts/pug_rl_node.py` and the launch files. Those files—not historical run notes—are authoritative.
-- Policy-loop servo readback is configurable and is not automatically equivalent to link-side ground truth. Check the startup log and effective runtime parameters before each trial.
+The policy uses a **16-dim action space** — 4× thigh amplitude, 4× signed hip command, 4× calf amplitude, and 4× thigh offset — decoded with the same bounded sigmoid/tanh transforms in training and deployment. The observation space is **60-dimensional**. Thigh commands use Isaac's mirrored joint-local signs in simulation; hardware commands use a common forward-positive convention, with left/right PWM polarity handled in `_action_to_pwm()`. Calf signs likewise differ by coordinate layer: Isaac uses `CALF_SIGN`, while deployment uses the calibrated per-leg cubic PWM maps.
+- **MLP (feedforward)** — RSL-RL PPO — deployed on the 20 Hz hardware control loop.
 
-The current code and the checkpoint being evaluated must be verified together. A matching action/observation shape alone does not establish that the checkpoint was trained with the same CPG, reward, actuator model, limits, or normalization. Store the deployment commit, training commit/config/seed, checkpoint and model hashes, launch arguments, estimator model/version, and hardware-run log together.
+---
 
-## Safe workflow
+## 📚 Documentation Index
 
-1. Review the active launch file and node parameters; do not rely on numeric PWM limits copied from archived run documentation.
-2. Confirm servo IDs, neutral points, direction conventions, mechanical stops, and physical clearance with the robot supported before enabling gait motion.
-3. Verify IMU units and roll/pitch directions, the selected velocity-estimator path, model load, observation/action dimensions, and loop timing in startup output.
-4. Begin with a restrained command in a clear test area, an accessible stop, and a spotter. Stop if a knee contacts the floor, a servo stalls, the robot tips, or telemetry is implausible.
-5. Keep raw logs and do not treat a single run or policy reward as evidence of repeatable hardware performance.
 
-## Repository map
+### Active Stack
 
-- `src/pug_bringup/scripts/pug_rl_node.py` — hardware policy, CPG, observations, IMU/velocity handling, PWM conversion and safety logic.
-- `src/pug_bringup/launch/` — ROS launch defaults and runtime configuration.
-- `hardware_run_log/` — dated hardware-run records; each entry is historical and describes only that trial.
-- `DATA/` — calibration, experiment, analysis and paper-evidence records. `DATA/MISSING_DATA.md` tracks prospective study gaps, not completed results.
-- `actuator_data/`, `ve_data_training/` — actuator/velocity-estimator artifacts and their provenance.
-- `pug_rl/` — legacy MuJoCo/Stable-Baselines3 material; not the current Isaac Lab training pipeline.
+| Document | Description |
+|---|---|
+| **[README.md](README.md)** ← *you are here* | Top-level overview, architecture, hardware characterisation, run log table |
+| [scripts/README.md](scripts/README.md) | Experimental protocol suite (H1 Actuator Benchmarks, H2 Observer Identification, H3 Factorial Locomotion, and Pre-flight Optical Validation) |
+| [hardware\_run\_log/README.md](hardware_run_log/README.md) | Historical root-cause analyses; run settings are snapshots, not the active control specification |
+| [hardware\_run\_log/v70/README.md](hardware_run_log/v70/README.md) | **Historic best run (v70)** — ONNX VE active (Note: preceded major kinematics fixes) |
+| [hardware\_run\_log/v70/v70\_log\_analysis.md](hardware_run_log/v70/v70_log_analysis.md) | Deep-dive: first/second half, per-recovery before/after, quarter trends, servo health |
+| [hardware\_run\_log/v69/README.md](hardware_run_log/v69/README.md) | v69 run (66.9s) — baseline before VE + hip penalty, v69 vs v70 comparison |
 
-## Training and research notes
+### Data & Experiments
 
-Use `/home/chaitanya/rospug/README.md` for the current training interface. The deployment repository's archived READMEs, run summaries, and copied paper notes may contain obsolete settings or hypotheses; retain them as historical context, not as instructions or current specifications. For current values, inspect the active source and launch configuration.
+| Document | Description |
+|---|---|
+| [DATA/README.md](DATA/README.md) | Data directory index — all experiments, datasets, and tracking files |
+| [DATA/05\_tracking\_experiment/README.md](DATA/05_tracking_experiment/README.md) | M1 open-loop four-bar calf tracking experiment (Cubic vs Linear mapping) |
+| [DATA/03\_hardware\_runs/v49.../README.md](DATA/03_hardware_runs/v49_first_rl_walk/README.md) | v49 first real RL walk dataset |
+| [DATA/04\_open\_loop\_runs/v44.../README.md](DATA/04_open_loop_runs/v44_stable_trot_walk/README.md) | v44 stable open-loop trot & walk |
+
+### Actuator Data
+
+| Document | Description |
+|---|---|
+| [actuator\_data/final\_dataset/README.md](actuator_data/final_dataset/README.md) | Final actuator characterisation dataset used for sim-to-real calibration |
+| [actuator\_data/pre\_final\_dataset/README.md](actuator_data/pre_final_dataset/README.md) | Pre-final dataset (legacy, superseded) |
+
+### Legacy (Archived — preserved for research paper)
+
+| Document | Description |
+|---|---|
+| [docs/LEGACY\_TRAINING.md](docs/LEGACY_TRAINING.md) | SB3/MuJoCo training history, MLP and LSTM training phases (Phases 1–8) |
+| [docs/LEGACY\_DEPLOYMENT.md](docs/LEGACY_DEPLOYMENT.md) | Old direct-Python ROS deployment flow (SB3 `.zip` models) |
+| [pug\_rl/README.md](pug_rl/README.md) | Legacy MuJoCo/SB3 RL stack documentation |
+
+---
+
+## Architecture
+
+![Coupled Hopf CPG Equation](pug_rl/12-Oscillator_Coupled_Hopf_CPG_Network.png)
+
+Two separate environments keep the RL training stack and the ROS deployment stack independent:
+
+| Environment | Location | Base | Purpose |
+|---|---|---|---|
+| **Isaac Lab training** | `~/rospug` (Isaac Lab extension) | Ubuntu 24.04, Python 3.10, CUDA | RSL-RL PPO training, Isaac Sim physics, TensorBoard |
+| **ROS deployment** | `~/rospug-cpg-rl` (this repo) | Ubuntu 18.04 + ROS Melodic (Jetson Nano) | Hardware inference, servo control, IMU, telemetry |
+
+> **Docker containers** (`Dockerfile` / `Dockerfile.train`) exist and are kept for reference, but active development uses the native Isaac Lab venv (`~/isaacsim-env`) for training and the Jetson's native ROS Melodic for deployment.
+
+### Software Actuator Model (The Missing Encoder Problem)
+
+**Question:** *There is no real-time servo feedback on the hardware, so what is the RL actually receiving for its joint position observations (`obs[12:24]`)?*
+
+Unlike advanced quadrupeds (e.g. ANYmal) that use high-speed joint encoders and a trained neural "Actuator Net" to predict physical servo positions, RosPug uses affordable PWM serial bus servos. Servo readback is not used as a policy observation; the deployed actor receives the policy observation vector assembled by the node. The active launch control rate is 20 Hz.
+
+Instead, the hardware node (`pug_rl_node.py`) **mathematically estimates** the true physical position of the servos based on the history of commanded targets using a **Software Actuator Model**. 
+
+This model is derived from standard Control Theory. A perfect physical motor with inertia and damping is modeled as a continuous first-order system with the transfer function $H(s) = \frac{1}{\tau s + 1}$, where $\tau$ is the time constant. When discretized for a software control loop running at a specific frequency (step time $dt$) using the Backward Euler method, this results in the **Exponential Moving Average (EMA)** equation used by the software actuator model in the observation path:
+
+```python
+# First-order LPF simulates 40ms servo lag to generate a synthetic observation
+alpha = dt / (actuator_tau + dt)
+simulated_position = (1.0 - alpha) * previous_position + alpha * target_cmd
+```
+
+- **`actuator_tau`**: Set to `0.04` seconds (40ms) via ROS parameters. This means the mathematical model expects the physical servo to reach 63% of its target destination in exactly 40 milliseconds. 
+- **Why this perfectly transfers from simulation**: In the Isaac Lab simulation during training, the joints are driven by a Proportional-Derivative (PD) controller defined by stiffness and damping gains. The physical motor inertia, electrical lag, and friction of the real servos naturally behave like a low-pass filter. The 40ms `actuator_tau` was deliberately tuned to exactly match the rise-time (bandwidth) of the simulated PD controller. 
+- **The result**: When deployed, the RL policy receives the output of this mathematical LPF filter instead of real encoders. Because the mathematical filter perfectly mimics the expected 40ms lag, the RL policy is "tricked" into thinking it is still running in simulation with a perfect PD controller, keeping it completely stable without needing high-frequency sensor feedback.
+
+### PMTG Bounds (Absolute Amplitude Control)
+
+The Phase-Modulated Trajectory Generator (PMTG) uses absolute amplitude scaling to ensure the RL network's outputs map safely to physical limits. Both Isaac Lab (`rospug_env_cfg.py`) and the hardware node (`pug_rl_node.py`) strictly enforce these bounds:
+
+| Joint | Amplitude Min | Amplitude Max | Notes |
+|---|---|---|---|
+| **Hip** | 0.0 rad | **0.20 rad** | Replaces old `HIP_DELTA_SCALE`. Capped to prevent circling exploit. |
+| **Thigh** | 0.06 rad | **0.35 rad** | Reverted from -0.175 to prevent backward marching. |
+| **Calf** | 0.40 rad | **1.55 rad** | Policy amplitude range; training output is limited by measured physical-safe per-servo command bounds, not the old fixed stance/swing waveform caps. Deployment also applies its own interim PWM clamps. |
+| **Thigh Offset** | 0.0 rad | **0.20 rad** | Added in v72 (~11°). Enables dynamic center of mass balancing. |
+
+The calibrated training calf command ranges (relative to each neutral, measured from the cubic PWM/angle fits and physical end-stops with a 30-PWM margin) are LF `[-0.5960, +0.4583]`, RF `[-0.7847, +0.6002]`, LB `[-0.4408, +0.5199]`, and RB `[-0.5401, +0.6100]` rad. These are actuator safety limits, not preferred gait amplitudes.
+
+### Interim Deployment Calf PWM Clamps (v130+)
+
+The current hardware behavior clamps in `pug_rl_node.py` enforce calibrated physical safety limits and ground contact bounds:
+
+| Servo | Clamped PWM Range | Directional Meaning & Mechanics |
+|---|---:|---|
+| **FR calf, ID 3** | **340–520** | Higher PWM extends toward ground (capped at +20 above 500); lower PWM lifts during swing (safe mechanical stop 340). Swing excursion is governed by `~calf_swing_limit_front=0.24 rad`. |
+| **FL calf, ID 6** | **480–660** | Lower PWM extends toward ground (capped at -20 below 500); higher PWM lifts during swing (safe mechanical stop 660). Swing excursion is governed by `~calf_swing_limit_front=0.24 rad`. |
+| **BR calf, ID 9** | **470–540** | Lower PWM lifts (capped at -30 counts for linkage protection); higher PWM extends toward ground (expanded to +40 counts above 500 in v137 to eliminate stance saturation). |
+| **BL calf, ID 12** | **460–530** | Lower PWM extends toward ground (expanded to -40 counts below 500 in v137 to eliminate stance saturation); higher PWM lifts (capped at +30 counts for linkage protection). |
+
+Keep these as a deployment safety/behavior constraint until hardware validation is complete; do not treat them as the policy's learned target range. The training simulation instead models the calibrated physical-safe envelope and adds a contact-gated foot-slip penalty so the policy can learn a less-sliding gait without those narrow manual caps. Confirm the limits against the actual node before hardware use; archived run notes are not a live specification.
+
+### Dynamic Trot Cadence & Swing-Phase Balance (v132+)
+
+In a 2-point diagonal support phase (LF+RB or RF+LB), the robot acts as an inverted pendulum with time constant $\tau = \sqrt{h/g} \approx 0.12\text{ s}$ ($h \approx 14\text{ cm}$). When trotting at a slow 1.90s period with duty factor 0.73, the swing phase lasts $\approx 0.51\text{ s}$ (>4 time constants), giving gravity ample time to tilt the rear-heavy body toward the unsupported swing corner.
+
+To achieve dynamic limit-cycle stability, deployment was upgraded to a **fast dynamic cadence of 1.00 s default trot period** (~0.27s swing window):
+* The swinging leg snaps forward and establishes ground contact in ~5 control steps (250ms), catching the chassis before tilt can develop.
+* Fully parameterized via ROS launch parameters:
+  * `~trot_period_s`: Nominal stride duration in seconds (default `1.00`, range `[0.20, 3.0]`).
+  * `~cpg_omega_scale`: Multiplicative frequency scale (default `1.0`, range `[0.10, 3.0]`), active in both RL closed-loop and open-loop modes.
+
+### Physical Servo Mapping (Hardware Inversions)
+**Sign convention:** Do not copy sign constants blindly between simulation and hardware. Isaac applies mirrored `THIGH_SIGN` and `CALF_SIGN` values in joint-local coordinates. Deployment uses a shared hardware-semantic thigh command (positive means forward); left/right thigh PWM polarity is converted in `_action_to_pwm()`. For calves, deployment uses positive CPG command signs and the per-leg cubic calibration to represent each servo/linkage's direction and nonlinear response. The cubic calibration—not Isaac's sign table—is authoritative for hardware PWM.
+
+**IMU units and attitude:** The hardware node converts direct SDK accelerometer readings from g to m/s² and gyroscope readings from degrees/s to radians/s before estimating attitude and building observations. Sensor-axis/frame handling is explicit in the node; validate the resulting roll/pitch direction on the assembled robot before hardware operation. Historical v107 notes describe an earlier IMU path and are not the current conversion specification.
+## Quick Start — Training (Isaac Lab / rospug)
+
+> **This is the active training path.** Legacy MuJoCo scripts (`pug_rl/train_ppo.py`, `pug_rl/train_lstm.py`) are kept in `pug_rl/` for reference but are no longer used.
+
+```bash
+# Activate Isaac Lab venv
+source ~/isaacsim-env/bin/activate
+cd ~/rospug
+
+# Train from scratch (Run 36+ style)
+python scripts/rsl_rl/train.py --task Template-Rospug-Direct-v0 --headless
+
+# Resume from a specific checkpoint
+python scripts/rsl_rl/train.py --task Template-Rospug-Direct-v0 --headless \
+    --load_run 2026-09-08_10-50-53 --checkpoint model_4000.pt
+
+# Play / visualise a checkpoint
+python scripts/rsl_rl/play.py --task Template-Rospug-Direct-v0 \
+    --load_run 2026-09-08_10-50-53 --checkpoint model_4000.pt
+
+# Export policy to ONNX (done automatically by play.py → logs/.../exported/)
+# Then copy to the robot deployment folder:
+cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.onnx \
+   ~/rospug-cpg-rl/src/pug_bringup/scripts/exported/
+cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.onnx.data \
+   ~/rospug-cpg-rl/src/pug_bringup/scripts/exported/
+cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.pt \
+   ~/rospug-cpg-rl/src/pug_bringup/scripts/exported/
+
+# Train VE from scratch:
+# python3 ve_data_training/train_ve.py
+# Resume VE training from ve_best.pt:
+# python3 ve_data_training/train_ve.py --resume
+
+# Export VE to ONNX (one-time, already done for v70 — re-run if VE is retrained):
+# Requires: source ~/isaacsim-env/bin/activate
+# python3 export_ve_onnx.py
+# This generates ve_best_scripted.onnx from ve_best_scripted.pt.
+# Copy to Jetson:
+# scp src/pug_bringup/scripts/exported/ve_best_scripted.onnx \
+#     hiwonder@<jetson-ip>:/home/hiwonder/pug/src/pug_bringup/scripts/exported/
+
+# Exported actor ONNX embeds EmpiricalNormalization. Deployment passes raw
+# observations directly; do not apply obs_stats.npz a second time.
+
+# Launch TensorBoard
+tensorboard --logdir logs/rsl_rl --host 0.0.0.0 --port 6006
+```
+
+**Training key config files:**
+
+| File | Purpose |
+|---|---|
+| `source/rospug/rospug/tasks/direct/rospug/rospug_env.py` | Environment, CPG, rewards, observations |
+| `source/rospug/rospug/robots/cpg.py` | CPG amplitudes, signs, scales |
+| `source/rospug/rospug/tasks/direct/rospug/agents/rsl_rl_ppo_cfg.py` | PPO hyperparameters |
+
+
+## Quick Start — Deployment / ROS (Gazebo Simulation)
+
+> **Note:** Active deployment no longer uses Docker. The ROS node runs natively on the Jetson Nano under ROS Melodic. Gazebo simulation is available for local testing.
+
+```bash
+# (On development machine with ROS Melodic + catkin workspace built)
+cd ~/rospug-cpg-rl
+source devel/setup.bash
+
+# Run the RL policy in Gazebo simulation (open-loop CPG test)
+roslaunch pug_bringup pug_rl_hw.launch open_loop:=true sim:=true
+
+# Run RL closed-loop in simulation
+roslaunch pug_bringup pug_rl_hw.launch sim:=true
+```
+
+<details>
+<summary>▶ Legacy: Docker-based Gazebo simulation (MuJoCo/SB3 era)</summary>
+
+```bash
+# Allow Docker to use the host X11 display (for Gazebo GUI)
+xhost +local:docker
+
+# Build and start the ROS container
+docker compose build rospug_deploy
+docker compose run --rm rospug_deploy bash
+
+# Inside the container — build the catkin workspace
+cd ~/pug_ws
+catkin_make -DCATKIN_BLACKLIST_PACKAGES="pug_peripherals"
+source devel/setup.bash
+
+# Run the RL policy in Gazebo simulation (old SB3 .zip model)
+~/rl_venv/bin/python src/pug_bringup/scripts/pug_rl_node.py \
+    _model_path:=best_model.zip _recurrent:=true _sim:=true
+```
+</details>
+
+---
+
+## Quick Start — Isaac Sim Export
+
+If you intend to train or deploy in NVIDIA Isaac Sim, a standalone, physics-calibrated URDF is required. We provide a zero-dependency Python script to convert the ROS Xacro files into an Isaac Sim-ready asset folder.
+
+```bash
+# Generate the Isaac Sim assets (no ROS installation required)
+
+# Copy the meshes into the asset folder
+mkdir -p isaac_sim_assets/meshes
+cp -r src/pug_description/meshes/* isaac_sim_assets/meshes/
+```
+
+**Import Notes:**
+- Import `isaac_sim_assets/pug.urdf` via File → Import → URDF.
+- Uncheck **Fix Base Link** (the quadruped must be free-floating).
+- Set joint drive type to **Position**.
+- The script automatically injects the correct ground-truth physics (1.65 kg base mass, 2.94 Nm stall torque, 0.8 damping) based on `hw_characterisation.json`. However, you must manually set the **Actuator low-pass filter (τ = 0.029 s)** in the USD properties after import.
+
+---
+
+## Quick Start — Physical Hardware Deployment (Jetson Nano)
+
+Connect to the robot over WiFi (`HW*`, pw: `hiwonder`) and SSH in.
+
+```bash
+# ── On the Jetson Nano ─────────────────────────────────────────
+
+# 1. Stop the background auto-start service (locks the serial port otherwise)
+sudo systemctl stop pug_bringup.service
+sudo systemctl disable pug_bringup.service    # prevent it restarting on reboot
+
+# 2. Kill any stale ROS processes
+sudo killall -9 rosmaster roslaunch python python3
+
+# 3. Start ROS master (in a separate terminal or screen session)
+roscore &
+
+# 4. Launch the RL node (recommended — uses the launch file with all correct params)
+roslaunch pug_bringup pug_rl_hw.launch
+
+# ── Common overrides ─────────────────────────────────────────
+# Open-loop CPG only (no RL, safe for testing servo motion):
+roslaunch pug_bringup pug_rl_hw.launch open_loop:=true
+
+# Custom forward velocity (default 0.2 m/s):
+roslaunch pug_bringup pug_rl_hw.launch cmd_vx:=0.15
+
+# Custom policy path:
+roslaunch pug_bringup pug_rl_hw.launch model_path:=/abs/path/to/policy.onnx
+
+# Custom VE path (default points to ve_best_scripted.onnx):
+roslaunch pug_bringup pug_rl_hw.launch ve_model_path:=/abs/path/to/ve_best_scripted.onnx
+
+# Custom trot cadence (default 1.00s for fast dynamic balance, prevents 2-leg swing tilt):
+roslaunch pug_bringup pug_rl_hw.launch trot_period_s:=1.00
+
+# Dynamic frequency scale multiplier (e.g. 1.25x faster stepping):
+roslaunch pug_bringup pug_rl_hw.launch cpg_omega_scale:=1.25
+
+# ── Telemetry logs are saved to: ───────────────────────────────
+ls ~/pug_rl_logs/*.jsonl
+```
+
+<details>
+<summary>▶ Legacy: Direct Python invocation (before pug_rl_hw.launch existed)</summary>
+
+```bash
+# Install Python 3.8 venv dependencies (one-time setup)
+~/rl_venv/bin/pip install --trusted-host pypi.org --trusted-host pypi.python.org \
+    --trusted-host files.pythonhosted.org netifaces numpy scipy stable-baselines3 sb3-contrib
+
+# Start the minimal hardware drivers separately (old flow required this)
+roslaunch pug_bringup driver.launch
+```
+
+</details>
+
+---
+
+## Hardware Tuning (Physical Sim-to-Real)
+
+The following constants at the top of `pug_rl_node.py` can be tuned to correct physical mounting offsets without retraining:
+
+```python
+# ── Hardware Tuning Offsets (Radians) ─────────────────────
+# Positive = swing leg FORWARD, Negative = swing leg BACKWARD
+HW_THIGH_OFFSET_FRONT = 0.00   # Shift front thighs forward
+HW_THIGH_OFFSET_BACK  = 0.00   # Shift back thighs
+HW_CALF_OFFSET_FRONT  = 0.00
+HW_CALF_OFFSET_BACK   = 0.00
+```
+
+---
+
+## Repository Structure
+
+```
+rospug-cpg-rl/                           # ← This repo (ROS deployment)
+├── Dockerfile                           # Legacy deployment image (ROS Melodic, Ubuntu 18.04)
+├── Dockerfile.train                     # Legacy training image (CUDA 12.6, Ubuntu 24.04)
+├── docker-compose.yml                   # Legacy: rospug_train + rospug_deploy services
+├── README.md                            # This file
+├── COMMANDS.md                          # Quick reference command cheatsheet
+├── actuator_data/                       # Servo characterisation dataset
+│   └── final_dataset/actuator_dataset.json  # Neutral PWM offsets for all 12 joints
+├── isaac_sim_assets/                    # Isaac Sim-ready URDF + meshes
+│   └── pug.urdf
+├── hardware_run_log/                    # Per-run telemetry logs and analysis (JSONL)
+│   ├── README.md                        # Master hardware log index (v3 to v70) — see here for full history
+│   ├── v49/  ← First clean RL walk (Run 36 anti-spin policy)
+│   │   ├── README.md
+│   │   └── pug_rl_*.jsonl
+│   ├── v60/  ← First PMTG 16-dim run (zero circling, excellent thigh symmetry)
+│   │   ├── README.md
+│   │   └── pug_rl_*.jsonl
+│   ├── v69/  ← 66.9s run, pre-VE baseline, Servo #8 RF Calf weak link
+│   │   ├── README.md                    # Full v69 analysis + v69 vs v70 comparison
+│   │   └── pug_rl_20230302_210215.jsonl
+│   └── v70/  ← BEST RUN — ONNX VE active, hip penalty, 88.5s sustained trot
+│       ├── README.md                    # Quick summary + link to deep-dive
+│       ├── v70_log_analysis.md          # Full deep-dive: halves, quarters, per-recovery, servo health
+│       ├── pug_rl_20230302_210100.jsonl # RUN1: 55.1s, 4 recoveries
+│       └── pug_rl_20230302_210416.jsonl # RUN2: 88.5s, 7 recoveries — longest run to date
+├── docs/                                # Archived documentation preserved for research paper
+│   ├── LEGACY_TRAINING.md              # SB3/MuJoCo training history and MLP/LSTM runs
+│   └── LEGACY_DEPLOYMENT.md            # Old ROS deployment flow (SB3 .zip models)
+├── pug_rl/                              # ⚠️ LEGACY MuJoCo/SB3 RL stack — ARCHIVED, not active
+│   ├── models/pug_scene.xml            # MuJoCo scene (legacy)
+│   ├── visualize_gaits.py              # Hopf CPG visualiser (shared with deployment node)
+│   ├── pug_env.py                      # Legacy Gymnasium env (9-dim action, MuJoCo)
+│   ├── train_ppo.py                    # Legacy MLP-PPO (Stable-Baselines3) — ARCHIVED
+│   ├── train_lstm.py                   # Legacy RecurrentPPO LSTM (sb3-contrib) — ARCHIVED
+│   ├── eval_policy.py                  # Legacy policy evaluator — ARCHIVED
+│   └── runs/                           # Legacy SB3 checkpoints (.zip + vecnormalize.pkl)
+└── src/                                # ROS Melodic catkin workspace
+    ├── pug_bringup/
+    │   ├── launch/
+    │   │   ├── pug_rl_hw.launch        # ← PRIMARY LAUNCH FILE for hardware RL runs
+    │   │   └── driver.launch           # Hardware driver (servos + IMU only)
+    │   └── scripts/
+    │       ├── pug_rl_node.py          # ← MAIN DEPLOYMENT NODE (Isaac Lab ONNX policy)
+    │       └── exported/               # Deployed model artefacts (copy from ~/rospug/logs/.../exported/)
+    │           ├── policy.onnx         # ONNX policy (exported by play.py)
+    │           ├── policy.onnx.data    # ONNX external data
+    │           ├── policy.pt           # TorchScript policy (JIT export, kept for reference)
+    │           ├── obs_stats.npz       # Legacy/diagnostic stats; current ONNX normalizes internally
+    │           └── ve_best_scripted.onnx  # VE model — ONNX export of ve_best_scripted.pt (3.5× faster, no PyTorch needed)
+    ├── pug_description/                # URDF + meshes
+    └── pug_driver/
+        └── ros_robot_controller/       # Hiwonder hardware SDK + ROS bridge
+```
+
+> **Active training repo:** `~/rospug` (Isaac Lab extension, separate from this repo).  
+> See the [Quick Start — Training](#quick-start--training-isaac-lab--rospug) section above for the current workflow.
+
+
+---
+
+## Hardware
+
+| Component | Spec |
+|---|---|
+| Robot | Hiwonder ROSpug (12-DOF quadruped, 1.65 kg) |
+| Servos | 12× HTS-30HS Serial Bus — **30 kg·cm / 2.94 N·m stall @ 12V**, 10.47 rad/s no-load, 0–240° / 1000 units |
+| Power | 11.1V 3S LiPo (9.6V min – 12.6V max); measured sag ~50–170 mV under 12-servo hold |
+| Onboard compute | Jetson Nano, Ubuntu 18.04, ROS Melodic |
+| Perception | MS200 pulsed TOF Lidar (13.4m max range, 0.1m min, 7–15 Hz) |
+| Dev machine | Lenovo LOQ, RTX 5050 (8 GB VRAM), CUDA 12.6 |
+
+---
+
+## Hardware Characterisation — Key Measured Parameters
+
+> Full dataset (Source): `DATA/01_actuator_characterisation/hw_characterisation_all_tests.json`  
+> Full reference: `pug_rl/HW_CHARACTERISATION_README.md`  
+> All measurements are **unloaded (robot suspended)**. Loaded re-runs are the highest-priority remaining task.
+
+### Communications & Timing
+
+| Metric | Value | RL Impact |
+|--------|-------|-----------|
+| Mean RTT | **20.1 ms** | True observation delay |
+| RTT p5–p95 | **16.9–23.2 ms** | `ctrl_delay_range_ms` (calibrated in `rospug_env_cfg.py`) |
+| Effective observation rate | **49.0 Hz** | Cannot poll servos faster than this |
+| Command write rate (100 Hz, 12 servos) | ✅ **100.0 Hz** achieved | Policy can command at 100 Hz |
+| **Actual Closed-Loop Rate** | **~20–25 Hz** | MLP + telemetry drops rate to ~40–50ms step gaps |
+| Max RTT spike | 40.4 ms | Include in latency buffer; not a typical value |
+
+> ⚠️ **SDK Timing Bug (Fixed):** The Hiwonder SDK's `bus_servo_set_position` expects duration in **seconds** (it multiplies by 1000 internally). Passing millisecond values (e.g. 33) caused the STM32 to block the serial bus for 33 seconds, leading to immediate `STALE READ!` timeouts when trying to query servo positions. This was corrected in both `collect_actuator_data.py` and `pug_rl_node.py`.
+>
+> ⚠️ **Systemic Timing Gaps (v86 Issue):** Real-world runs show frequent control loop blocking, with gaps >50ms in ~8% of steps (worst case >330ms). At native CPG frequencies (1.25 Hz), a 330ms gap advances the open-loop CPG phase by >150°, causing violent leg snaps when control resumes. A fix clamping CPG phase advance on gaps >2×DT_CTRL is required for stable locomotion.
+>
+> ✅ **TX/RX Race Fixed:** A further bug caused the background reader thread's `buf_write` (read request) to collide on the serial port with the main loop's `buf_write` (position command), corrupting STM32 replies. Fixed by stopping the background reader before the sweep and reading the target servo **synchronously** after each write (`write → sleep(5ms) → read`).
+>
+> ✅ **Initial Positions Validated:** The data collector now correctly samples the resting physical angles before enabling torque. The measured physical neutral offsets (approx. `±24°` for hips, `±0.4°` for thighs, and `±6°` for calves) match the expected CAD assembly offsets and provide a stable zero-point for motion.
+
+### Actuator Dynamics (Unloaded)
+
+| Metric | Hip | Thigh | Calf |
+|--------|-----|-------|------|
+| **-3 dB bandwidth (Bode)** | **5.5 Hz** | **5.5 Hz** | **5.5 Hz** |
+| Step rise time (large signal) | 79.4 ms | 119.8 ms | 80.2 ms |
+| Step settling time (2%) | 255.7 ms | 233.1 ms | 271.1 ms |
+| Internal Servo Backlash | 0.00419 rad | 0.00168 rad | 0.00147 rad |
+| External Output Play | N/A | N/A | **0.052–0.087 rad (3–5°)** |
+| Global MAE (Cubic Fits) | N/A (Linear) | N/A (Linear) | **0.0157 rad (0.90°)** |
+
+> ⚠️ **Loaded Tracking Lag (v86 Issue):** Under load, cross-correlation shows physical servo tracking lags the commanded position by **~7 control steps (350ms)**. At the native 1.25 Hz CPG frequency (800ms cycle), the servo lag equals 44% of the cycle, meaning physical legs are moving completely out of phase with the CPG. Locomotion frequencies must be scaled down (e.g. to 0.75 Hz) to allow these serial bus servos to track the trajectory.
+>
+> CPG commands above **1.5 Hz** accumulate >40° phase lag on the thigh. The calf has ~250× more external backlash than the hip/thigh internal backlash due to the four-bar linkage.
+
+### Joint Configuration — Validated Hardware Reference
+
+> ✅ All values below are validated on physical hardware (`actuator_dataset_merged_corrected_v6.json`, 2026-08-14).  
+> Full reference: `actuator_data/actuator_data_collection.md` Section 1.
+
+#### Servo ID Mapping & URDF Joint Limits
+
+| Joint | Servo ID | URDF Min (rad) | URDF Max (rad) | URDF Min (°) | URDF Max (°) |
+|---|---|---|---|---|---|
+| FR_hip | 1 | -0.6 | +0.6 | -34.4° | +34.4° |
+| FR_thigh | 2 | -1.2 | +1.2 | -68.8° | +68.8° |
+| FR_calf | 3 | -1.5 | +1.5 | -85.9° | +85.9° |
+| FL_hip | 4 | -0.6 | +0.6 | -34.4° | +34.4° |
+| FL_thigh | 5 | -1.2 | +1.2 | -68.8° | +68.8° |
+| FL_calf | 6 | -1.5 | +1.5 | -85.9° | +85.9° |
+| BR_hip | 7 | -0.6 | +0.6 | -34.4° | +34.4° |
+| BR_thigh | 8 | -1.2 | +1.2 | -68.8° | +68.8° |
+| BR_calf | 9 | -1.5 | +1.5 | -85.9° | +85.9° |
+| BL_hip | 10 | -0.6 | +0.6 | -34.4° | +34.4° |
+| BL_thigh | 11 | -1.2 | +1.2 | -68.8° | +68.8° |
+| BL_calf | 12 | -1.5 | +1.5 | -85.9° | +85.9° |
+
+#### Validated Neutral (Stable Stand) Rest Positions
+
+Measured with torque **off**, robot on flat ground. These are the physical mechanical zeros.
+
+| Joint | Rest Position (rad) | Rest Position (°) |
+|---|---|---|
+| FR_hip | **-0.4147** | -23.8° |
+| FR_thigh | **+0.0063** | +0.4° |
+| FR_calf | **-0.1005** | -5.8° |
+| FL_hip | **+0.4147** | +23.8° |
+| FL_thigh | **-0.0063** | -0.4° |
+| FL_calf | **-0.1047** | -6.0° |
+| BR_hip | **-0.4231** | -24.2° |
+| BR_thigh | **+0.0063** | +0.4° |
+| BR_calf | **+0.1047** | +6.0° |
+| BL_hip | **+0.4273** | +24.5° |
+| BL_thigh | **-0.0063** | -0.4° |
+| BL_calf | **+0.1005** | +5.8° |
+
+> **⚠️ CRITICAL:** Do **NOT** apply these offsets in Isaac Lab! The simulated URDF has perfect geometry where `0.0` is exactly straight. These measured offsets are physical servo horn assembly misalignments unique to the real robot. You must only apply them (subtract them) in `pug_rl_node.py` on the Jetson Nano so the hardware behaves identically to the `0.0`-centered simulation.
+
+#### PWM Kinematics Convention
+
+The servo bus uses 0–1000 raw counts (0–240°). `RAD_TO_PWM ≈ 238.7 counts/rad`.
+Following a rigorous manual re-calibration, the true physical baseline PWM values for the ideal 0-degree stance are:
+
+| Servo IDs | Joints | Commanded Center (0 rad) | Encoder Readback (0 rad) | ctrl→PWM Direction | Physical Effect | Notes |
+|---|---|---|---|---|---|---|
+| 1 (FR_hip) | FR hip | **500** | **~395** | `-(ctrl)` → PWM↓ | PWM↑ moves front hips **Left** | Front hips are inverted vs back |
+| 4 (FL_hip) | FL hip | **500** | **~595** | `+(ctrl)` → PWM↑ | PWM↑ moves front hips **Left** | Front hips are inverted vs back |
+| 7 (BR_hip) | BR hip | **500** | **~597** | `+(ctrl)` → PWM↑ | PWM↑ moves back hips **Right** | |
+| 10 (BL_hip) | BL hip | **500** | **~408** | `-(ctrl)` → PWM↓ | PWM↑ moves back hips **Right** | |
+
+
+> ⚠️ **Critical Physical Ground Truth:**
+> - `ID 1 (FR_hip)`: PWM < 500 = Out, PWM > 500 = In
+> - `ID 2 (FR_thigh)`: PWM < 500 (or < 300) = Back, PWM > 500 (or > 300) = Front (Forward)
+> - `ID 3 (FR_calf)`: PWM < 500 = Up (away from ground), PWM > 500 = Down (toward ground)
+> - `ID 4 (FL_hip)`: PWM < 500 = In, PWM > 500 = Out
+> - `ID 5 (FL_thigh)`: PWM < 500 (or < 700) = Front (Forward), PWM > 500 (or > 700) = Back
+> - `ID 6 (FL_calf)`: PWM < 500 = Down (toward ground), PWM > 500 = Up (away from ground)
+> - `ID 7 (BR_hip)`: PWM < 500 = In, PWM > 500 = Out
+> - `ID 8 (BR_thigh)`: PWM < 500 (or < 300) = Back, PWM > 500 (or > 300) = Front (Forward)
+> - `ID 9 (BR_calf)`: PWM < 500 = Up (away from ground), PWM > 500 = Down (toward ground)
+> - `ID 10 (BL_hip)`: PWM < 500 = Out, PWM > 500 = In
+> - `ID 11 (BL_thigh)`: PWM < 500 (or < 700) = Front (Forward), PWM > 500 (or > 700) = Back
+> - `ID 12 (BL_calf)`: PWM < 500 = Down (towards ground), PWM > 500 = Up (away from ground)
+>
+> ⚠️ **Calf Clamping Limits (v130+):**
+> - `ID 3 (FR_calf)`: Clamped to **[340, 520] PWM** (ground extension capped at +20 counts from neutral 500; swing lift governed by CPG `~calf_swing_limit_front=0.24 rad`).
+> - `ID 6 (FL_calf)`: Clamped to **[480, 660] PWM** (ground extension capped at -20 counts from neutral 500; swing lift governed by CPG `~calf_swing_limit_front=0.24 rad`).
+> - `ID 9 (BR_calf)`: Clamped to **[470, 540] PWM** (swing lift capped at -30 counts, ground extension expanded to +40 counts from neutral 500, eliminating stance saturation).
+> - `ID 12 (BL_calf)`: Clamped to **[460, 530] PWM** (ground extension expanded to -40 counts from neutral 500, eliminating stance saturation; swing lift capped at +30 counts).
+
+### IMU (Static, Flat Surface, n=249)
+
+| Axis | Gyro Bias (rad/s) | Gyro Noise σ | Accel Bias (m/s²) | Accel Noise σ |
+|------|-------------------|--------------|--------------------|---------------|
+| X (forward) | +0.0147 | 0.0040 | +0.081 | 0.076 |
+| Y (lateral / roll axis) | +0.0015 | 0.0063 | +0.730 | 0.045 |
+| Z (vertical) | -0.0013 | 0.0081 | +9.854 (≈ g) | 0.041 |
+
+> ⚠️ Y-axis accel bias (+0.730 m/s²) is anomalously high — investigate before EKF integration.  
+> ⚠️ ROS driver hardcodes covariance at 0.0004; measured X-axis variance is **14× larger** (0.0058).  
+> ⚠️ `/ros_robot_controller/imu_raw` publishes empty quaternions (zeros). The `imu_filter` complementary filter in `driver.launch` is required to get valid orientation. The `pug_rl_node.py` contains an accelerometer-based fallback for the raw topic.
+
+---
+
+## Hardware Run Log Analysis
+
+> Logs stored in: `hardware_run_log/`. **Full root-cause analyses for every run (v3 to v68) are in [`hardware_run_log/README.md`](hardware_run_log/README.md).**
+
+| Run | Steps | Duration | Hz | Key Observations |
+|-----|-------|----------|----|------------------|
+| `pug_rl_20230302_210227.csv` | 749 | 24s | ~31 | First successful run; roll/pitch=0 (IMU bug) |
+| `pug_rl_20230302_210447.csv` | 1200 | 34s | ~35 | Vel drift to +6.9 m/s (IMU bug propagating) |
+| `pug_rl_20260717_192301.csv` | 1839 | 39s | ~49 | Best run; only 0.1% spikes; IMU still zeros |
+| `pug_rl_20230302_211339.jsonl` | >2000 | 45s | ~50 | **14 crash events.** Policy asymmetrical limp. |
+| `pug_rl_20230302_212621.jsonl` | >1000 | ~25s | ~50 | **Violent backflip.** Ghost Actuator Bug found. |
+| `hardware_run_log/v3/pug_rl_20230302_215941.jsonl` | **1057** | **57s** | 30 | **First run with corrected sign conventions + default_joint_pos fix.** No falls. Twitching/turning only — root-caused to 3 new bugs (Bugs 9–11). |
+| `hardware_run_log/v4/pug_rl_20230302_210927.jsonl` | **1722** | **95s** | 30 | **Deployment test.** Frequent recovery gate activations (~0.75s cycle) & foot dragging. Root-caused to Bugs 12–15 (see below). |
+| `hardware_run_log/v5/` to `v8/` | — | — | 30 | Iterative telemetry mapping fixes: aligned safety clipping indices to type-ordered bounds. |
+| `hardware_run_log/v9/` | — | — | 30 | **Rear Leg Mirror Fix:** Corrected 180° back leg inverse signs; back legs now provide symmetric thrust. |
+| `hardware_run_log/v10/` | — | — | 30 | Validated symmetric stride, but severe nose-dive issues persisted. |
+| `hardware_run_log/v11/` | — | — | — | **Chassis Stall:** Robot nosedived causing severe loop stalls (203ms). Front thighs jammed at PWM 795 collision boundary. |
+| `hardware_run_log/v12/` | — | — | 30 | **Breakthrough run:** Removed double-dipped `FRONT_THIGH_OFFSET` & fixed `alpha` gait blending math. Front leg stall resolved; healthy stride proven. |
+| `hardware_run_log/v13/` | — | — | 30 | **Calf Linkage Boost:** Added 2.0x CALF_RAD_TO_PWM multiplier to overcome mechanical dragging from the four-bar linkages. |
+| `hardware_run_log/v23/` to `v27/` | — | — | 30 | **Explosive Startup:** Thighs swung wildly on boot. Lowered `HW_THIGH_SCALE` from 2.8 to 0.90, added 1s IMU settle time. |
+| `hardware_run_log/v28/` to `v29/` | — | — | 30 | **Neutral Stance / EMA Bug:** Standup targeted physical neutral, but RL step 1 expected Isaac Lab offset (-0.15 rad). EMA artifact caused step-1 snap. Fixed. |
+| `hardware_run_log/v30/` to `v39/` | — | — | 30 | Iterative gait and telemetry testing. |
+| `hardware_run_log/v40_cpg_only/` | 100+ | — | 30 | **Recovery Loop & Desync Bug Fixed:** Root-caused infinite recovery loops caused by physically snagged legs. Added state-machine resets and smoothed EMA transitions. |
+| `hardware_run_log/v41_cpg_only/` | 1300+ | — | 30 | **The 500 Delta Bug:** Found catastrophic math error in desync check triggering false-positive recoveries. |
+| `hardware_run_log/v42_cpg_only/` | 740+ | — | 30 | **Gyro Threshold & Node Crash:** Fixed gyro thresholds causing false recoveries, and patched NameError causing torque loss. |
+| `hardware_run_log/v43_cpg_only/` | — | — | 30 | **Rear Knee Contact Discovery:** Rear knees striking ground during stance; decoupled `BACK_CALF_AMP` from swing amplitude. |
+| `hardware_run_log/v44_cpg_only/` | — | — | 30 | **Stable Open-Loop Trot & Walk:** First clean open-loop runs of both gaits using all validated hardware fixes. |
+| `hardware_run_log/v45_cpg_only/` | — | — | 30 | **Duty Factor Alignment:** Eliminated flight phase by raising trot duty factor to 0.65; verified in open-loop. |
+| `hardware_run_log/v46/` | 648 | 32.2s | 30 | **First RL Run (Run 35 policy):** VE frame dim mismatch fixed, obs_stats.npz extracted. OOD gyro (mean 30.7 rad/s) drove hip saturation at 49.5%/50.5%. No recovery gate events. |
+| `hardware_run_log/v47/` | 768 | ~37s | 30 | **Spinning Exploit Detected:** Policy locked to `(1,-1,-1,1)` hip pattern >54% of steps. Robot circled continuously. Traced to weak `rew_scale_yaw_drift=-12.0`. |
+| `hardware_run_log/v48/` | 753 | 36.1s | 30 | **Scale Clamping Test:** Halved THIGH/HIP_DELTA_SCALE. Spinning slowed but exploit persisted (53.1% sat). 5 recovery events. Hardware-side fix insufficient. |
+| `hardware_run_log/v49/` | 1150 | **55.1s** | 30 | **First Real RL Walk:** Run 36 anti-spin policy. Recovery gate fired **10 episodes / 193 steps (14.4%)** — triggered by bus-chatter gyro saturation (±128 rad/s), not real falls (chassis upright throughout). vx_est=0.166 m/s (83% tracking). BR_cal/BL_cal stall events remain as next bottleneck. |
+| `hardware_run_log/v50/` | 994 | 47.4s | 30 | **Hardware Mitigation Test:** Run 36 policy. Recovery gate fired **8 episodes / 148 steps (13.0%)** — same bus-chatter gyro artifact as v49, no real falls. Reduced THIGH_DELTA_SCALE (0.20) and HW_CALF_SCALE (0.85). Visual issues: FL opening too much (saturation) and BR bending too much (stall). Fixes queued for v51 and retraining. |
+| `hardware_run_log/v51/` | — | — | 24 | **model_4000 First Deploy:** New retrained policy (Run 42.2). Robot still circled — lb/rb hip mean = −0.74/−0.90, rear hips stuck at −1.0. L/R asymmetry exploit survived retraining. |
+| `hardware_run_log/v52/` | — | — | 24 | **Scale Clamping:** Lowered HIP/THIGH_DELTA_SCALE. Still circled; rear-right knee drag detected (`rb_calf` maxed at +0.634 rad). |
+| `hardware_run_log/v53/` | — | — | 24 | **Runtime Hip Cap + Knee Fix:** ±0.65 rear-hip cap and rear calf boost reduced 1.65→1.30. Cap hit 0% saturation but mean stayed −0.74. Circling unchanged. Retraining required → `rew_yaw_drift=-30`, `rew_hip_asym=-1.0` added. |
+| `hardware_run_log/v54/` | 1628 | 68s | 24 | **Bus Chatter Root-Caused:** 9 recovery events all triggered by `gyro_mag>80` from STM32 serial IMU crosstalk. Chassis physically stable throughout. Fix: 3-sample per-axis median filter (`_ingest_gyro()`) added to `pug_rl_node.py`. |
+| `hardware_run_log/v55/` | 1213 | 50s | 24 | **Gyro Filter Working, New Root Cause:** 7 recovery events; `gyro_mag>200` = 0 occurrences. Recoveries triggered by servo desync gate: oscillatory hip saturation pattern (`lf=+1, rf=+1, lb=−0.79, rb=−0.79`). Hip cap extended to all 4 hips; rate-limiter added; desync threshold raised 120→150. |
+| `hardware_run_log/v56/` | 1021 | 43s | 24 | **Hip Cap + Rate-Limiter Insufficient:** 6 recovery events, `pwm_delta>100` in 6.9% of steps. Policy has learned the oscillatory hip pattern as a stable attractor. **Retraining queued (Run 43):** hip-weighted L2 (`W=−0.25`) and hip action rate penalty (`W=−0.50`) added to `rospug_env.py`. |
+| `hardware_run_log/v57/` | — | — | 30 | **Run 43 Policy Deploy:** Attempted to fix RF calf circling asymmetry. Asymmetry still persisted. |
+| `hardware_run_log/v58/` to `v59/` | — | — | 30 | **8-dim Residual Control Failures:** Residual offset architecture caused persistent asymmetry and circling. Hardcoded calf/hip multipliers restricted policy learning. Decided to migrate to PMTG absolute amplitude control. |
+| `hardware_run_log/v60/` | 963 | 35.7s | 30 | **PMTG 16-dim Absolute Amplitude:** First hardware run of new architecture. Excellent thigh symmetry (|LF-RB|=0.0034 rad) and zero circling! However, progressive gait degradation observed over 35s. |
+| `hardware_run_log/v61/` | 705 | 23.5s | 30 | **Gait Degradation Root-Caused:** Found RF calf stuck at minimum limit (0.507 rad) for 25–50% of steps, dragging foot. Traced to `rew_action_diag_asym` explicitly ignoring calf. Added `calf_diag_diff` to penalty and queued fresh training. |
+| `hardware_run_log/v62/` to `v67/` | ~1000 | ~40s | 30 | **GPO Beta Bug & Saturation Analysis:** Policy operated constantly at limits (100% saturation spikes, ~50% mean). Root-caused to a fragile RL iteration (`t`) math bug in `rospug_env.py` that caused Gompertz beta to jump to 1.0 instantly or pin at 0.1 depending on the Isaac Lab version. Fixed robustly. Added `rew_scale_joint_pos_err=-0.2` to explicitly penalise actuator tracking error. Retraining queued. |
+| `hardware_run_log/v68/` | 1044 | 44.3s | 23.5 | **New Model (Run 44.3, fresh scratch) — Good leg movement, calf saturation.** Hip circling exploit eliminated (net_yaw_torque=−0.041, 0% hip saturation). Recovery 8.6% (↓ from 14.4%). However, calf logits pinned at ±1.0 clip for 73–97% of steps (calf_rf: 97.7%) — aggressive stance driving destabilising foot-strikes. **Fixes: `PMTG_CALF_AMP_MAX` reduced 0.80→0.65 rad; `saturation_frac` metric fixed to use raw ONNX output.** |
+| `hardware_run_log/v69/` | 1577 | 66.9s | 30 | **Baseline with hip penalty, no VE.** Saturation 67% (vs 49% in v70 — hip penalty working). Mean recovery interval 10.4s, Servo #8 (RF Calf) lowest span (max 92 vs 119–140). Roll/pitch actually *improve* in 2nd half (6.9°→6.3°). vel_est = nav filter output (not VE). See [`v69/README.md`](hardware_run_log/v69/README.md) for v69 vs v70 comparison. |
+| `hardware_run_log/v70/` RUN1 | 908 | 55.1s | 30 | **ONNX VE active.** 4 recoveries, mean interval 12.8s. Roll mean 4.89°. Action saturation 49% (↓ from 67%). Servo #10 (RB Hip) lowest span (max 92). OS stall max 86ms. |
+| `hardware_run_log/v70/` RUN2 | 1443 | **88.5s** | 30 | **Historic best run.** 7 recoveries, mean interval 11.7s. See [`v70_log_analysis.md`](hardware_run_log/v70/v70_log_analysis.md). Note: This run preceded the discovery of massive kinematics and IMU unit bugs. |
+| `hardware_run_log/v71/` to `v91/` | — | — | 30 | **IMU Unit Bug & A-Frame Recovery:** Discovered IMU gyro was publishing raw `degrees/s` to the RL policy instead of `radians/s` (57x error, fixed in v90). Validated new A-frame stable recovery stance. |
+| `hardware_run_log/v92/` | — | — | 30 | **Thigh Direction Fix:** URDF vs hardware mathematical mapping completely overhauled. Left legs use `+ctrl` and right legs use `-ctrl` to ensure all thighs move forward on decreasing PWM. |
+| `hardware_run_log/v97/` | — | — | 30 | **The Strong CW Yaw:** Robot spinning due to massive `thigh_offset` imbalance (42 PWM). Fixed in v98 via diagonal symmetry averaging (LF+RB, LB+RF). |
+| `hardware_run_log/v100/` | — | — | 30 | **Calf Direction Inversion:** Calves were dragging (pushing down instead of up during swing). Audited and fixed all four calf signs against physical ground truth. |
+| `hardware_run_log/v101/` | — | — | 30 | **The Violent Jump:** Robot kicked violently on RL takeover. Root-caused to CPG timer running during `prepos` phase. Fixed by freezing CPG (`t=0`) until walking begins. |
+| `hardware_run_log/v102/` | — | — | 30 | **FR Calf Jammed:** FR_calf mechanically inverted compared to others. Jammed at limits. Fixed by inverting its specific `ctrl` mapping. |
+| `hardware_run_log/v111/` | — | — | 20 | **Backward Walk & Offset Dominance:** Stance legs sweeping forward because `thigh_offset` ≥ `thigh_amp`. Fixed by dynamically clipping `thigh_offset` to ±50% of amplitude. Forward walking restored! |
+| `hardware_run_log/v112/` | — | — | 20 | **Historical v112 setup:** The logged 1.40 s period and `resume_start_iter=9800` describe that run only; they are superseded by the current 1.90 s baseline and fresh-run offset 0. |
+| `hardware_run_log/v113/` to `v126/` | — | — | 20 | **Kinematics & Filter Parity Sync:** Corrected visualizer calf polarity convention; removed unmodeled `alpha_arr[11]` BL hip filter and `K_LEAD_LF_CALF` predictive lead to mirror training; synchronized trot period to 1.90 s and dynamic duty factor to [0.70, 0.75]. |
+| `hardware_run_log/v127_cpg_only/` | 626 | 31.3s | 20 | **Unified Hardware-Semantic Thighs & 0.28 rad Stance Cap:** Open-loop CPG diagnostic run ([video: 2026-10-12.mp4](hardware_run_log/v127_cpg_only/2026-10-12.mp4)). Verified shared forward-positive coordinate semantics for both flanks; delegated side-specific PWM polarity to `_action_to_pwm`. Stance depth ceiling capped at 0.28 rad. |
+| `hardware_run_log/v128/` | 540 | 28.0s | 20 | **RL Policy Deployment:** Fresh policy evaluation with unified coordinates. Robust forward walking achieved; isolated back-right (BR) knee ground contact. Log confirmed good forward stride with persistent right-leaning tilt (+7.16° mean roll) and BR calf servo lag (+18 PWM mean readback error). |
+| `hardware_run_log/v129/` | 476 | 24.6s | 20 | **Roll Compensation Ablation (`K_ROLL = 0.0`) & Calf Extension Clamping:** Controlled ablation test isolating the roll-feedback hypothesis (`roll_comp_gain: 0.0`). Confirmed body roll (+9.6° mean, 23.3° peak) was not caused by roll feedback gain. Applied symmetrical calf ground-extension limits (ID 3/9 upper clamp 520 PWM, ID 6/12 lower clamp 480 PWM). |
+| `hardware_run_log/v130/` | 1143 | 60.1s | 20 | **Ground-Extension Clamping Validation (60s continuous):** Tested 520 PWM (ID 3/9) and 480 PWM (ID 6/12) ground-extension caps. Zero recovery events in 60.1s; pitch leveled to +0.51° mean (no tilt spikes); roll peak dropped to 15.7°; BR servo lag dropped from +18 to +9.7 PWM. Added symmetrical swing-lift limits (ID 9 min 470 PWM, ID 12 max 530 PWM). |
+| `hardware_run_log/v131/` | 940 | 49.7s | 20 | **Breakthrough Straight-Line Stride:** Evaluated symmetric rear calf clamping (ID 9 [470, 520], ID 12 [480, 530]). Robot walks almost completely straight: mean yaw rate dropped to +0.014 rad/s (~0.8°/s); mean roll dropped to +2.50° (peak 7.4°); mean pitch leveled to -0.18° (std 2.65°); zero recovery events. BR servo tracking error dropped to +5.2 PWM. |
+| `hardware_run_log/v132/` | 1328 | 69.1s | 20 | **New Policy Deploy & Dynamic Cadence Acceleration:** Deployed fresh Run 48 model (decoupled forward/lateral objectives). Clean continuous walking for 69.1s with near-zero yaw drift (+0.0057 rad/s). Diagnosed 2-leg diagonal support tilt caused by slow 1.90s trot period (~0.51s swing window allowing gravity to topple unsupported rear corner). Accelerated default cadence to 1.00s (~0.27s swing window) with parameterized `~trot_period_s` and `~cpg_omega_scale` support. |
+| `hardware_run_log/v133/` | 999 | 50.0s | 20 | **Rear Calf Ground-Extension Saturation Analysis:** Tested 1.00s trot period. Telemetry revealed 66% saturation at 520 (BR) and 480 (BL) ground clamps; prompted widening rear ground clamps to allow full push-off. |
+| `hardware_run_log/v134/` | 900 | 45.0s | 20 | **CPG Omega Scale Sweep ($\omega=0.9$):** Evaluated intermediate cadence frequency scaling (`cpg_omega_scale: 0.9`). Maintained straight tracking with stable foot-ground phase transitions. |
+| `hardware_run_log/v135/` | 1294 / 788 | 64.7s / 39.4s | 20 | **Cadence vs Stability Sweep ($\omega=0.8$ vs $1.0$):** Compared full-speed 1.00s cadence against smoothed $\omega=0.8$ (1.25s cadence). Lower roll oscillations confirmed at $\omega=0.8$. |
+| `hardware_run_log/v136/` | 1206 | 60.3s | 20 | **Duty Factor 0.60 Validation & Timing Baseline:** 60.3s continuous run with 0 recoveries. Validated 50ms 4-leg support transition overlap; archived reproducible timing baseline (`DATA/v136_timing_summary.json`: mean 50.00ms, p95 52.95ms, 0 intervals >100ms). Observed high front acceleration spikes leading to front swing softening. |
+| `hardware_run_log/v137/` | 1170 | 59.1s | 20 | **Expanded Rear Calf Limits & Soft Touchdown Validation:** 59.1s continuous run with 0 recoveries. Validated expanded rear ground limits (BR 540, BL 460) eliminating stance saturation (0.0% stance saturation vs 66% in v133). Soft front swing limit (`0.24 rad`) yielded flat pitch (+1.02° mean) and straight heading (-0.067°/s yaw drift). All 4 thighs operated with 0.0% saturation over ~19° symmetric strokes. |
+
+
+
+### v3 Run Root Cause Analysis (`pug_rl_20230302_215941.jsonl`)
+
+The v3 run ran for **57 seconds without falling**, a major improvement. However the robot twitched in place and rotated instead of walking forward. Deep JSONL telemetry analysis identified three root causes:
+
+#### 🔴 Bug 9 — `vz` stuck at -1.5 m/s for entire run (gravity subtraction error)
+```
+vz_est: mean=-1.497  min=-1.500  max=-0.270
+```
+`vel_est.z` hit the -1.5 m/s clip ceiling at step 6 and **never recovered for 57 seconds**. The `remove_gravity()` function does not perfectly zero the vertical accelerometer component when the robot is stationary. The leaked signal integrates into a permanently saturated `vz`. The policy observed that it was in permanent free-fall for the entire run.  
+**Fix:** Force `self._lin_vel[2] = 0.0` after every integration step. The robot walks on flat ground; vertical velocity is always meaningless and always corrupted.
+
+#### 🔴 Bug 10 — Servo bus vibration coupling into IMU (gyro = 42 rad/s mean)
+```
+gyro_mag: mean=42.47 rad/s  max=151.76 rad/s
+```
+The STM32 mechanically vibrates from sending 30 Hz position commands to 12 bus servos. This vibration couples into the chassis-mounted IMU. The policy was trained in Isaac Lab where gyro rarely exceeds **5 rad/s**, but received **8–30× larger** values as its angular velocity observation. The result: the policy continuously panicked and saturated 54.8% of its outputs.  
+**Fix:** Clamp gyro observation to `±15 rad/s` (`GYRO_CLIP`) before passing to the policy. Real body rotation during trot never exceeds this threshold; servo vibration does.
+
+#### 🔴 Bug 11 — Systematic yaw torque bias (net left-spin = -1.07)
+```
+delta_hip[lf]: mean=-0.142   delta_hip[lb]: mean=-0.633
+delta_hip[rf]: mean=+0.443   delta_hip[rb]: mean=-0.152
+Net yaw torque (left - right): -1.07
+```
+Left hips averaged negative (backward), right hips averaged positive (forward). This is a continuous left-yaw command, confirmed as a secondary effect of bugs 9 & 10: corrupted observations caused the policy to compensate for phantom velocities with asymmetric hip forces. Expected to self-correct once observations are clean.
+
+---
+
+### v4 Run Root Cause Analysis & Hardware Fixes (`pug_rl_20230302_210927.jsonl`)
+
+The v4 run recorded 95 seconds of operation but exhibited two critical failure modes: recovery gate cycling every ~0.75s (72 triggers in 95s) and foot dragging/slipping. JSONL telemetry and cross-codebase audit revealed four root causes and guided key hardware safety additions:
+
+#### 🔴 Bug 12 — Residual IMU Velocity Error on Recovery Exit (Rapid Recovery Cycle)
+```
+Recovery exit vel_est: vx = +0.20 to +0.23 m/s (target cmd_vx = 0.005 m/s)
+Mean time between recovery events: 0.75s
+```
+During a fall or recovery sequence, the chassis tumbles and IMU integration accumulates phantom horizontal velocity (`~0.20 m/s`). When recovery handed control back to RL, `_lin_vel` was not reset. The policy saw a velocity tracking error 40× larger than its target command, panicked, saturated outputs, and re-triggered recovery within 0.5s.  
+**Fix:** Explicitly zero `self._lin_vel[:] = 0.0` inside `pug_rl_node.py` immediately upon recovery completion.
+
+#### 🔴 Bug 13 — Duty Factor Ignored `gait_id` in Hardware CPG (Foot Dragging / Ground Slipping)
+```
+lf_calf cmd=0.0: 39.6% of steps
+rf_calf cmd=0.0: 40.8% of steps
+```
+`_cpg_to_joints()` in `pug_rl_node.py` hardcoded `dynamic_duty_factor = max(0.40, min(0.75, 0.75 - 0.5 * abs(self.cmd_vx)))`, ignoring `gait_id`. This forced Trot (`gait_id=1`) to use Walk duty factor (~0.75), compressing the swing phase into a 25% window. The rectified calf formula `max(0.0, ...)` held calves at `0.0` (unfolded/straight) for 75% of the cycle, dragging feet along the ground.  
+**Fix:** Restored gait-dependent duty factor calculation matching `rospug_env.py` (`0.50 - 0.25*v` for Trot, `0.75 - 0.375*v` for Walk).
+
+#### 🔴 Bug 14 — Inverted Roll Compensation (`K_ROLL`) Sign
+In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospug_env.py` added `0.8 * roll` (`+=`). When the robot rolled right, the hardware CPG pulled left legs *up*, fighting the RL policy's corrective down-press and causing severe lateral oscillation.  
+**Fix:** Corrected `K_ROLL` signs in `_cpg_to_joints()` to match `rospug_env.py`.
+
+#### 🛡️ Hardware Safety & Verification Enhancements
+1. **Stand-Up Servo Verification:** Post-initialization standup sequence polls all 12 servos; node aborts with `FATAL` log if 0/12 servos report back, preventing open-loop operation on dead servos.
+2. **Stuck-Servo Recovery Gate:** Integrated `pwm_delta` (command vs actual PWM) tracking into recovery gate. If any servo desyncs by >120 PWM for 2+ consecutive steps, recovery is automatically triggered.
+3. **Gyro Recovery Threshold Tuning:** Lowered recovery gate threshold from 300 rad/s to **80 rad/s** to reliably catch tumbles while ignoring normal trot vibrations (~15 rad/s).
+
+> **Critical findings from all runs:**
+> 1. Original runs: `roll=0.0° pitch=0.0°`. The quaternion reconstruction fix has been applied.
+> 2. Asymmetrical limp: patched via `W_ACTION_MAG` penalties and `±0.015m` CoM DR.
+> 3. 100° servo hard limit + recovery gate added to prevent mechanical binding.
+> 4. **Fake Joint Data:** Node used raw commands as encoder feedback → infinitely fast servo assumption. Fixed via first-order LPF actuator model (τ=0.04s).
+> 5. **Actuator collection kinematics bug:** Wrong 180° mapping and `750` neutral. Rewritten.
+> 6. **Ghost Actuator Bug:** 50% CPG amplitude scale-down caused policy saturation and backflips. Removed; policy retrained natively at `THIGH_AMP=0.125, CALF_AMP=0.36`.
+> 7. **Backward walking:** All thigh signs inverted in URDF. Fixed in `_action_to_pwm`.
+> 8. **Violent pitch:** Missing `default_joint_pos` offset in node — 0.15 rad front thigh error. Fixed.
+> 9. **vz stuck at -1.5:** Gravity subtraction error on Z. Fixed by zeroing `lin_vel[2]`.
+> 10. **Servo vibration in gyro:** Bus chatter = 42 rad/s mean. Fixed by 15 rad/s clip.
+> 11. **Yaw bias:** Secondary effect of 9 & 10. Expected to resolve with clean obs.
+> 12. **Residual IMU Vel on Recovery Exit:** Phantom velocity caused rapid 0.75s recovery cycles. Fixed by zeroing `lin_vel` on recovery exit.
+> 13. **Duty Factor Ignored Gait ID:** Hardcoded 0.75 duty factor compressed trot swing phase, causing foot drag. Fixed with gait-dependent duty factor.
+> 14. **Inverted `K_ROLL` Sign:** Inverted roll compensation fought RL policy during roll events. Fixed to match `rospug_env.py`.
+> 15. **Open-Loop Servo Protection:** Added stand-up servo polling verification & stuck-servo `pwm_delta` recovery gate.
+> 16. **Front Leg Chassis Stall (v11):** Double-dipped thigh offset pushed physical servo horns into the 23° chassis plastic (PWM 795). Fixed by relying strictly on CPG math (v12).
+> 17. **Alpha Blending Misalignment:** Raw RL action `[-1, 1]` caused gait extrapolation. Remapped to `[0, 1]` to match Isaac Lab (v12).
+> 18. **Four-Bar Calf Dragging:** Linear radian scaling under-actuated the physical calves. Applied 2.0x multiplier to overcome mechanical disadvantage (v13).
+> 19. **57x Gyro Error (v90):** Hardware IMU published raw `degrees/s` instead of `radians/s` to the policy, causing massive over-reaction. Fixed via `math.radians()`.
+> 20. **Left/Right Thigh Kinematics (v92):** URDF sign conventions were fundamentally misaligned with physical servos. Proved all hardware thighs must decrease PWM to move forward.
+> 21. **Diagonal Offset Asymmetry (v97):** Unconstrained policy offsets caused 42-PWM left/right bias and strong CW turning. Fixed via `avg(LF,RB)` and `avg(LB,RF)`.
+> 22. **Calf Direction Inversion (v100):** CPG commanded UP but calves physically went DOWN. Remapped all four calf signs to ground truth slopes (two positive, two negative).
+> 23. **Prepos CPG Phase Lag (v101):** CPG time accumulator running during 2s `prepos` caused violent snap-jumps upon RL takeover. Fixed by freezing CPG timer at 0.0.
+> 24. **Thigh Offset Dominance (v109):** Offset > Amplitude caused stance legs to sweep forward, pushing the robot backward. Fixed by dynamically clipping offset to ±50% of amplitude.
+
+### v23-v29 Run Root Cause Analysis (Explosive Startup & Neutral Stance Mirage)
+
+#### 🔴 Bug 23 — Explosive Thigh Swings on Startup
+- **Observation (v23-v27):** The moment the RL loop started, the thighs swung violently, often triggering immediate recovery.
+- **Root Cause:** `HW_THIGH_SCALE` was set to `2.8` (leftover from an older debugging phase). The base `THIGH_AMP` was `0.28 rad`, meaning the commanded amplitude was `0.28 * 2.8 = 0.784 rad` (~45°), causing massive leg swings that physically couldn't be executed at 2.0 Hz.
+- **Fix:** Reduced `HW_THIGH_SCALE` back to a realistic `0.90`.
+
+#### 🔴 Bug 24 — The Step-1 EMA Smoothing Artifact
+- **Observation (v28-v29):** The robot stood up perfectly flat, but the moment the RL loop took over (Step 1), the legs "snapped", looking like a neutral stance error.
+- **Root Cause:** The startup sequence `NEUTRAL_STAND` targeted `default_joint_pos` (which contains Isaac Lab's -0.15 rad thigh offset, sending thighs to PWM 664/336). However, the EMA smoothing array `_pwm_cmd_prev` was initialized to the *physical* zeros (700/300). On Step 1, the EMA algorithm blended the two, causing an instantaneous 20-PWM snap on the thighs before the policy even output an action.
+- **Fix:** Seeded `_pwm_cmd_prev` dynamically using the exact `pwm_vals` sent during the standup write, completely eliminating the Step 1 discontinuity.
+
+#### 💡 Hardware Insight — The Hip Encoder Offset "Mirage"
+- **Observation (v29):** The telemetry log showed a constant error on the hips: commanded PWM was `500`, but `pwm_actual` was `~395` (FR) and `~595` (FL/BR). `pwm_delta` was perpetually ~100. It looked like the hips were failing to reach neutral.
+- **Root Cause:** This is **not a tracking error**. Because the bus servo horns are press-fit onto splines during physical assembly, their mechanical center (flat stance) often doesn't perfectly align with the internal magnetic encoder's zero. Commanding `500` physically places the leg perfectly flat, but the encoder reads `395` due to this assembly rotation. 
+- **Conclusion:** The commanded `500` neutral is physically correct. The constant ~100 delta is a harmless readback offset inherent to the hardware build. No fix required.
+---
+
+## Project Status
+
+| Milestone | Status |
+|---|---|
+| Docker + MuJoCo environment | ✅ Done |
+| URDF → MuJoCo pipeline | ✅ Done |
+| Physics sanity (kp, damping, torque limits) | ✅ Done |
+| Hopf CPG open-loop gait (Trot / Amble / Walk) | ✅ Done |
+| Turning manoeuvres (AA-amp, ASL, Tank spin) | ✅ Done |
+| Closed-loop IMU roll/pitch stabilisation | ✅ Done |
+| 60-ray LiDAR (12 sectors × 5 sub-rays, min-pooled) | ✅ Done |
+| MuJoCo model symmetrisation (mass, inertia, joints) | ✅ Done |
+| Gymnasium `pug_env.py` | ✅ Done |
+| PPO residual policy training (Phase 1 — survival) | ✅ Done |
+| PPO residual policy training (Phase 2 — velocity + posture) | ✅ Done |
+| **Multi-gait blending (Option B) — parallel CPG + α mixing** | ✅ Done |
+| **Dynamic duty factor parameterisation (speed-scaled, Robilliard 2007)** | ✅ Done |
+| **9-dim action space (8× joint + 1× mixing weight α)** | ✅ Done |
+| **Warehouse obstacle scene (`pug_scene.xml`)** | ✅ Done |
+| Live 3D viewer + video recording from eval | ✅ Done |
+| Phase 3 — faster CMD_VX range, W_FWD_VEL boost | ✅ Done |
+| Phase 4 — reward kernel tuning (σ=0.15), VecNorm analysis | ✅ Done |
+| **Phase 5 v1** — `--no-norm` bug caused collapse (aborted) | ✅ Done |
+| **Phase 5 v2 — faster CPG (Trot 2 Hz), correct VecNorm resume** | ✅ Done |
+| **SYNLOCO-VE — data collection (500k steps, 34 min)** | ✅ Done |
+| **SYNLOCO-VE — velocity estimator MLP training (200 epochs)** | ✅ Done |
+| **SYNLOCO-VE — VE accuracy: MAE vx=1.29 cm/s, vy=1.17, vz=1.19** | ✅ Done |
+| **Hardware characterisation suite (17 tests, multi-joint Bode/Step/Backlash/IMU)** | ✅ Done |
+| **`hw_characterisation.json` — ground truth dataset for DR calibration** | ✅ Done |
+| **Hardware sync — `DR_LATENCY_RANGE` calibrated to 17–23 ms (Test 8)** | ✅ Done |
+| **`CMD_VX_RANGE` capped to 0.40 m/s (5.5 Hz actuator bandwidth limit)** | ✅ Done |
+| **Phase 6 — HW-sync DR calibration (`mixed_phase6_hw_sync`)** | ✅ Done |
+| **Phase 7 — High-speed curriculum attempt (30% bias — caused collapse)** | ✅ Done |
+| **Phase 8 — Gentle high-speed curriculum (15% bias — stable)** | ✅ Done |
+| **LSTM architecture — `train_lstm.py` with RecurrentPPO + LSTM(512)→FC(256)→FC(128)** | ✅ Done |
+| **LSTM Phase 1 — Foundation training (500k steps, ~1,080 eval reward)** | ✅ Done |
+| **`pug_rl_node.py` hardware bridge — `SetJointAngle` PWM publisher, IMU fallback, hardware/sim toggle** | ✅ Done |
+| **3 successful physical hardware runs (~96s total execution)** | ✅ Done |
+| **IMU quaternion reconstruction fix (accelerometer fallback → valid quaternion)** | ✅ Done |
+| **JSONL telemetry logging (streaming, crash-safe)** | ✅ Done |
+| **Hardware Guardrails: 100° servo limits, IMU stale recovery gate, Vel Ramp-up** | ✅ Done |
+| **Domain Randomization: ±0.015m CoM asymmetry injected, W_ACTION_MAG penalty** | ✅ Done |
+| **Suicide Collapse Fix: W_TERMINATE penalty increased to -100.0** | ✅ Done |
+| **Checkpoint Bug Fix: SaveVecNormalizeCallback added to train_lstm.py** | ✅ Done |
+| **Learning Rate Decay: Linear schedule added to train_ppo.py and train_lstm.py to improve late-stage convergence** | ✅ Done |
+| **LSTM Phase 2, 3, & 4 — Symmetry recovery and fine-tuning on Kaggle** | ✅ Done |
+| **URDF → Isaac Sim pipeline (physics-calibrated)** | ✅ Done |
+| **`isaac_sim_assets/` — validated URDF + 14 STL meshes for Isaac Sim import** | ✅ Done |
+| **Sim-to-Real Bug Fix: Actuator Data Collection kinematics corrected** | ✅ Done |
+| **Sim-to-Real Bug Fix: Joint Mapping, Ghost Actuator, and URDF Stand Pose fixed** | ✅ Done |
+| **`default_joint_pos` offset added to node** — matches Isaac Lab `target_pos = ctrl + default` | ✅ Done |
+| **K_PITCH hardcoded compensation removed** — policy handles pitch natively | ✅ Done |
+| **PWM sign convention verified on hardware** — calves and front hips corrected | ✅ Done |
+| **vz gravity leak fixed** — `lin_vel[2]` zeroed after integration | ✅ Done |
+| **Gyro vibration clamped** — 42 rad/s servo bus noise → `±15 rad/s` clip in obs | ✅ Done |
+| **Comprehensive JSONL telemetry** — per-servo PWM cmd/actual/delta/range, CPG phase, leg stance | ✅ Done |
+| **PWM EMA smoothing filter** — α=0.65, 25ms τ, eliminates policy jitter at servo bus | ✅ Done |
+| **Round-robin servo readback** — 1 servo/step, no control loop delay | ✅ Done |
+| **v3 hardware run: 57s, no falls** — first run with full sign+offset corrections | ✅ Done |
+| Create `pug_rl_hw.launch` single-command hardware launch | ✅ Done |
+| **Sim-to-Real Bug Fix: Rear Leg Mirror Fix** — 180° back leg signs corrected | ✅ Done |
+| **Sim-to-Real Bug Fix: Front Leg Chassis Stall** — double offset removed | ✅ Done |
+| **Sim-to-Real Bug Fix: Alpha Blending** — `[-1, 1]` mapped to `[0, 1]` | ✅ Done |
+| **Sim-to-Real Bug Fix: Removed 9-dim Alpha Blend** — Synced node with Isaac Lab 8-dim Pure Trot architecture | ✅ Done |
+| **Sim-to-Real Bug Fix: Calf Linkage Boost** — 2.0x PWM scaling multiplier applied | ✅ Done |
+| **Sim-to-Real Bug Fix: Rear Stance Depth (v43)** — decoupled rear stance depth from swing amplitude | ✅ Done |
+| **Sim-to-Real Bug Fix: Duty Factor Alignment (v45)** — eliminated flight phase by raising trot duty factor | ✅ Done |
+| Re-run Actuator Data Collection with fixed kinematics mapping | ✅ Done |
+| **`collect_actuator_data.py` kinematics fixed** — cubic polynomials match `_action_to_pwm` exactly | ✅ Done |
+| **`collect_actuator_data.py --convert-jsonl`** — converts hardware JSONL logs to ActuatorNet dataset | ✅ Done |
+| **Actuator dataset collected** — 9,042 steps (7,200 active sweeps + 979 trot + 863 walk) in `actuator_data/final_dataset/actuator_dataset_merged.json` | ✅ Done |
+| Retrain Actuator-Net on final dataset (all 3 combined files) | ✅ Done |
+| Retrain RL Policy (Stage 2) in Isaac Lab with corrected CALF_AMP=0.90 + ActuatorNet | ✅ Done |
+| **Sim-to-Real Bug Fix: GPO Beta Math Fix** — robust RL iteration calculation to prevent beta schedule collapse | ✅ Done |
+| **Sim-to-Real Bug Fix: Joint Pos Error Penalty** — explicit actuator tracking penalty (`rew_scale_joint_pos_err`) | ✅ Done |
+| **Migration to 16-dim absolute PMTG architecture** — replaced 8-dim residual offsets to resolve circling | ✅ Done |
+| **Sim-to-Real Bug Fix: Calf Diagonal Asymmetry** — `calf_diag_diff` added to penalty | ✅ Done |
+| Retrain at 20 Hz (match Jetson actual throughput) | ✅ Done |
+| Add orientation noise domain randomisation to `pug_env.py` | 🔲 Next |
+| Validate IMU quaternion fix on hardware (verify non-zero roll/pitch in logs) | ✅ Done |
+| Loaded actuator dynamics (Tests 6, 7 on ground) | 🔲 Next |
+| **SYNLOCO-VE — integrate VE into ROS deployment node** | ✅ Done |
+| **SYNLOCO-VE — VE switched from TorchScript → ONNX Runtime (3.5× speedup, 0.03ms)** | ✅ Done |
+| **Fix: `import torch` moved to module level** — eliminates rare 19ms GC spike in `_update_velocity` | ✅ Done |
+| **`ve_best_scripted.onnx` exported and deployed** — replaces `.pt` at runtime, no PyTorch needed | ✅ Done |
+| **`obs_stats.npz` regenerated** — extracted from current `policy.pt` obs_normalizer, 60-dim | ✅ Done |
+| **v69 hardware run** — 66.9s, 6 recoveries, SYNLOCO-VE baseline established | ✅ Done |
+| **v70 hardware run** — 55.1s + **88.5s**, ONNX VE active, hip penalty confirmed working | ✅ Done |
+| **Sim-to-Real Fix: 57× Gyro Unit Scaling (v90)** — Converted raw degrees/s to radians/s in IMU driver | ✅ Done |
+| **Sim-to-Real Fix: Unified Thigh & Calf Coordinates (v92, v100, v127)** — Positive forward commands, calibrated cubic calf mapping | ✅ Done |
+| **Sim-to-Real Fix: Diagonal Offset Balancing & Prepos Freeze (v97, v101)** — Averaged diagonal offsets; froze CPG timer during prepos | ✅ Done |
+| **Kinematics & Parity Sync (v112–v126)** — Synchronized trot period to 1.90s, removed unmodeled filters and lead constants | ✅ Done |
+| **Roll Ablation & Interim Calf Ground Clamps (v129, v130)** — Tested `K_ROLL=0.0`; capped ground extension to 520 (ID 3/9) and 480 (ID 6/12) | ✅ Done |
+| **Breakthrough Milestone: Straight-Line Stride (v131)** — Symmetrical rear calf clamping (ID 9 [470, 520], ID 12 [480, 530]); 50s continuous walking with zero recoveries, mean roll +2.5°, mean pitch -0.18°, mean yaw rate +0.014 rad/s | ✅ Done |
+| **Isaac Lab Training Revision (Run 48, 2026-10-15)** — Decoupled forward/lateral velocity objectives, anti-circling symmetry penalties, distal foot-tip near-ground slip gate, calibrated anti-spin penalty with landing grace period | ✅ Done |
+| **Fresh RL Policy Retraining (Run 48)** — Full retrain from scratch (`resume_start_iter = 0`) with updated CPG safety bounds and rewards | 🔄 Active |
+| **M6 (Ablation study)** — Full hardware study (backlash, bandwidth, latency) to justify degradation hierarchy | 🔲 Next |
+| **M10 (Continuous tracking)** — Dense hysteresis loop plotting for four-bar linkages | 🔲 Next |
+---
+
+---
+
+## Migration to Isaac Sim / Isaac Lab
+
+> **Decision date:** 29 August 2026  
+> **Status: Migration complete** — The CPG-RL architecture has been fully ported to Isaac Lab using a 16-dim PMTG MLP stack running at 20 Hz. MuJoCo training (`pug_env.py` + `pug_scene.xml`) remains in the repo as a legacy reference baseline.
+
+After completing the MuJoCo-based training pipeline, the decision was made to migrate RL training to **NVIDIA Isaac Sim** running **Isaac Lab** as the RL framework. The physics backend and training infrastructure were swapped, and the policy was upgraded to an MLP architecture operating in a 16-dimensional absolute amplitude space.
+
+### Why Isaac Sim over MuJoCo MJX (GPU-Accelerated MuJoCo)
+
+Before committing to Isaac Sim, **MuJoCo XLA (MJX)** was trialled as a GPU-acceleration path for MuJoCo. MJX was rejected because it introduced more problems than it solved:
+
+| Issue | MuJoCo MJX | Isaac Sim / Isaac Lab |
+|---|---|---|
+| **GPU env startup** | 2–40 min XLA JIT compile per session | Seconds — no JIT compilation |
+| **Max env count (full fidelity)** | ~64 (OOM with full LiDAR + CPG) | Thousands — linear with VRAM |
+| **LiDAR simulation** | Had to be mocked (stripped from XML) | Native RTX ray tracing, full 60-ray config |
+| **API stability** | `jax.device_put_replicated` removed in JAX 0.4.30+ | Stable NVIDIA-maintained API |
+| **CPG warmup** | Had to be removed from `reset()` to reduce compile time | Runs natively, no modification needed |
+| **Physics rate** | Halved to `PHYS_HZ=200` to reduce XLA graph size | Full rate supported natively |
+| **Contact model** | MuJoCo soft-constraint (same limitation as CPU MuJoCo) | PhysX 5 SDF solver — sharper contacts |
+| **Actuator filter** | Manual `timeconst` approximation | `DCMotorActuator` — first-class config |
+| **Maintenance risk** | Every JAX version bump could silently break the pipeline | NVIDIA-backed, stable release cycle |
+
+> **In short:** MJX was a dead-end trial — getting it to compile required surgically degrading the environment (mocked LiDAR, stripped obstacles, halved physics rate, removed CPG warmup). These are not acceptable trade-offs for a production sim-to-real pipeline. Isaac Sim provides the same GPU parallelism without any of these compromises.
+
+### Why We Switched from MuJoCo to Isaac Sim
+
+#### 1. Physics Fidelity — Contact Model
+For legged locomotion, **contact physics is the dominant source of the sim-to-real gap**. MuJoCo uses a soft-constraint model (complementarity formulation), which can produce foot-skating artefacts and non-physical bounce at high simulation rates. Isaac Sim uses **NVIDIA PhysX 5** with GPU-accelerated rigid body dynamics and a position-based Signed Distance Field (SDF) contact solver — producing sharper, more physical foot–ground interactions that transfer better to hardware.
+
+#### 2. Native Massively-Parallel Environments — No Overhead
+Isaac Lab provides **native GPU environment vectorization** (up to thousands of parallel environments on a single GPU) with no JIT compilation step. Each parallel environment is a full physics simulation; there is no graph unrolling and no compile-time graph size explosion. Training environments launch in **seconds**, at higher environment count and full sensor fidelity than any JAX-based GPU pipeline.
+
+#### 3. First-Class URDF / USD Import Pipeline
+Isaac Sim ingests the `isaac_sim_assets/pug.urdf` directly (already generated and validated). The URDF is automatically converted to **USD (Universal Scene Description)**, NVIDIA's native asset format. This gives us:
+- Per-link physics material overrides
+- USD-native articulation with full joint drive API
+- Persistent asset caching — no per-run conversion overhead
+
+#### 4. Built-In Domain Randomization (Isaac Lab `EventManager`)
+Isaac Lab ships a production-grade domain randomization API (`EventManager`) with native support for:
+- Per-episode mass, CoM, friction, and motor parameter randomization
+- Actuator model randomization (PD gains, latency, gear ratio)
+- Terrain and ground texture randomization
+
+This replaces the custom DR code in `pug_env.py` with a declarative configuration, reducing maintenance burden and making DR ranges reproducible and auditable.
+
+#### 5. Accurate RTX-Based LiDAR Simulation
+The MS200 LiDAR on the ROSpug is the primary exteroceptive sensor for obstacle avoidance. Isaac Sim uses **RTX ray tracing** to simulate range sensors with physically correct reflectance and occlusion — far more realistic than MuJoCo's geometric rangefinder. This closes a major sensor sim-to-real gap for future obstacle-course phases.
+
+#### 6. Actuator Dynamics — First-Order Filter Native Support
+Isaac Lab's `ActuatorNet` / `DCMotorActuator` model natively applies the first-order low-pass filter required to replicate the HTS-30HS servo latency (τ = 0.029 s, derived from the 5.5 Hz Bode bandwidth). In MuJoCo, this was approximated via a manual `timeconst` attribute. In Isaac Lab, this is a first-class simulation feature with direct hardware-specification config.
+
+### What Changed During Isaac Lab Migration
+
+While the core CPG and RL algorithms remain, several key architectural simplifications were made during the migration to improve sim-to-real transfer:
+
+| Component | Status |
+|---|---|
+| **CPG-RL Policy Architecture** | ✅ Unchanged — Coupled Hopf 12-oscillator CPG network |
+| **Policy Network** | 🔄 **Changed** — Migrated to a feedforward MLP architecture for faster inference (~23 Hz) on the Jetson Nano. |
+| **Action Space** | 🔄 **Changed (9D → 16D)** — Migrated to a 16-dim PMTG absolute amplitude space + dynamic offsets, eliminating the need for residual delta clipping. |
+| **Gait Configuration** | 🔄 **Changed** — Walk oscillator removed. Trains exclusively on pure **Trot** to eliminate blend-state instability. |
+| **Actuator Model** | 🔄 **Changed** — Simulation employs **ActuatorNetMLP** trained on Jetson telemetry, while hardware deployment uses a low-pass filter ($\tau = 0.04$\,s) to mitigate latency. |
+| **Observation Space** | 🔄 **Changed (53D → 60D)** — Expanded to 60 dimensions to accommodate the 16-dim previous action buffer. |
+| **Hardware Deployment** | ✅ Unchanged — Jetson Nano, `pug_rl_node.py`, ~20-25 Hz |
+| **Reward Function Structure** | 🔄 **Updated (2026-10-15)** — Decoupled forward tracking ($X$) from lateral drift penalty ($Y$), added anti-circling thigh/hip symmetry penalties, distal foot-tip near-ground slip gate, and rational soft-clipping. |
+
+### Isaac Sim Import Quick Reference
+
+```bash
+# 1. Generate the physics-calibrated URDF asset
+
+# 2. Isaac Sim import: File → Import → URDF
+#    - Fix Base Link  : FALSE  (quadruped must be free-floating)
+#    - Joint Drive    : Position
+#    - Merge Meshes   : FALSE  (keep per-link collision shapes)
+
+# 3. After import — set in USD Articulation properties:
+#    - Actuator low-pass filter τ = 0.029 s  (5.5 Hz HW bandwidth)
+#    - Joint damping  = 0.8 N·m·s/rad         (from pug_scene.xml default)
+#    - Armature       = 0.002 kg·m²            (MuJoCo default)
+```
+
+> See `isaac_sim_assets/` for the pre-generated URDF and meshes. See the `Isaac Sim Export` section in `pug_rl/README.md` for the full regeneration workflow.
+
+---
+
+## Key Paper: Visual CPG-RL
+
+> **"Visual CPG-RL: Learning Central Pattern Generators for Visually-Guided Legged Locomotion"**  
+> Located at `papers/Visual CPG-RL: Learning Central Pattern Generators.pdf`
+
+| Paper Finding | How We Applied It |
+|---|---|
+| **PMTG architecture**: RL policy modulates CPG setpoints rather than raw joint angles | 16-dim action space directly commands absolute amplitudes (thigh, calf), signed hip modulations, and dynamic offsets on the Hopf CPG prior (migrated from legacy 8-dim residual deltas) |
+| **Residual action formulation**: policy outputs *deltas* on CPG parameters | Migrated to bounded absolute amplitude control (`[0.06, 0.35]` thigh, `[0.40, 1.55]` calf, `[-0.20, 0.20]` hip/offset) to prevent delta saturation |
+| **MLP policy is competitive and latency-robust** for flat-terrain locomotion | `MlpPolicy` in `train_ppo.py` — MLP baseline phases 2–8 |
+| **LSTM policy has better energy efficiency and velocity tracking** | `MlpLstmPolicy` in `train_lstm.py` — LSTM(512)→FC(256)→FC(128), `DummyVecEnv` |
+| **LSTM is catastrophically sensitive to latency distribution shift** | `DR_LATENCY_RANGE` locked to empirical 17–31 ms; never widen arbitrarily |
+| **CPG warm-start**: initialising from a working CPG prior prevents degenerate standing solutions | Training starts from a working Trot CPG |
+| **Reward shaping**: exponential velocity tracking (`exp(-err²/σ)`) is smoother than L2 in early training | `r_lin = exp(-‖err‖² / 0.15)` — σ tuned per phase |
+
+---
+
+## 🧪 Experimental Protocol Suite (`scripts/`)
+
+To support empirical evaluation for the RSS 2027 paper without investigator bias, all validation, benchmarking, and hypothesis-testing workflows are automated into 8 portable scripts in [`scripts/`](scripts/README.md).
+
+### Design & Portability Rules
+- **No Hardcoded Paths**: Every script dynamically resolves `SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))` and stores its outputs, logs, JSON manifests, and plots directly in `scripts/` by default (with optional `--out-dir` / `--data-dir` CLI overrides).
+- **Zero-Installation Cross-Platform Execution**: Candidate SDK paths are dynamically queried (`../src/pug_driver/...` or `~/pug/src/...`) so scripts run identically on the host PC or directly on the robot Jetson Nano.
+- **Direct Dual-Network Connectivity**:
+  - Host PC Ethernet (`enp4s0`): Dedicated campus internet gateway.
+  - Host PC Wi-Fi (`wlo1`): Direct connection to robot hotspot (`192.168.149.1`), enabling direct passwordless SSH (`ssh hiwonder@192.168.149.1`).
+
+### Experimental Manifest
+
+| Script | Purpose | Execution Mode | Output Artifacts (in `scripts/`) |
+|---|---|---|---|
+| [`validate_optical_vs_readback.py`](scripts/validate_optical_vs_readback.py) | 1-time 20s live webcam validation of 3rd-order linkage polynomial vs external ArUco markers. | Host PC (Live USB Camera) | `optical_vs_readback_validation.json`<br>`optical_vs_readback_validation.png` |
+| [`h1_hw_benchmark.py`](scripts/h1_hw_benchmark.py) | Executes matched 11 profiles on robot at 20 Hz with 40 Hz single-servo serial readbacks. | Robot / SSH (`/dev/rrc`) | `h1_hw_*.jsonl` |
+| [`h1_sim_benchmark.py`](scripts/h1_sim_benchmark.py) | Executes matched 11 profiles in Isaac Lab simulation (120 Hz PhysX, 25-50ms latency ring buffer). | Dev PC (Isaac Lab / Mock) | `h1_sim_*.jsonl` |
+| [`h1_compare_and_test.py`](scripts/h1_compare_and_test.py) | 120 Hz continuous cross-correlation with parabolic peak fit; TOST equivalence test ($\pm 15\text{ ms}$). | Dev PC (Python / SciPy) | `h1_tost_statistical_results.json`<br>`h1_sim_vs_hw_comparison.png` |
+| [`h2_calibrate_observer.py`](scripts/h2_calibrate_observer.py) | 5-fold cross-validation across Models A–D on calibration set; selects & freezes winning model. | Dev PC (Python / SciPy) | `calibrated_observer_params.json`<br>`h2_cross_validation_selection.png` |
+| [`h2_evaluate_held_out.py`](scripts/h2_evaluate_held_out.py) | Single-pass evaluation of frozen observer on held-out test data vs nominal & randomized baselines. | Dev PC (Python / SciPy) | `h2_held_out_evaluation_results.json`<br>`h2_held_out_evaluation.png` |
+| [`h3_trial_manager.py`](scripts/h3_trial_manager.py) | Interactive headless trial manager for 12 walking trials (3 min walking / 9 min total session time). | Host / Robot over SSH | `h3_locomotion_trials.jsonl` |
+| [`h3_statistical_analysis.py`](scripts/h3_statistical_analysis.py) | Full $2 \times 2$ factorial ANCOVA partialing out battery voltage decay as a continuous covariate. | Dev PC (Python / SciPy) | `h3_ancova_statistical_report.json`<br>`h3_locomotion_factorial_results.png` |
+
+For complete pre-flight instructions, dependency checks, and command lines, see [`scripts/README.md`](scripts/README.md).
+
+---
+
+## Hardware Deployment Logs & Analysis
+
+> **Note**: Due to the massive scale of our sim-to-real debugging process (over 130 physical iterations), the detailed hardware run logs and root-cause analyses have been moved to a dedicated log directory to preserve them for research and paper writing.
+
+**[View Detailed Hardware Logs & Analysis (v12 to v131)](hardware_run_log/README.md)**
+
+| Run | Quick link | Highlight |
+|-----|-----------|----------|
+| v69 | [README](hardware_run_log/v69/README.md) | 66.9s, 6 recoveries, pre-VE baseline |
+| v70 RUN2 | [Analysis](hardware_run_log/v70/v70_log_analysis.md) | 88.5s, 7 recoveries — historical best before kinematics overhaul |
+| v127 | [Video](hardware_run_log/v127_cpg_only/2026-10-12.mp4) | Open-loop diagnostic validating unified forward coordinate semantics |
+| v128 | [Log](hardware_run_log/v128/pug_rl_20230302_210339.jsonl) | RL policy evaluation with unified coordinates; isolated BR knee contact |
+| v130 | [Log](hardware_run_log/v130/pug_rl_20230302_210134.jsonl) | 60.1s continuous; zero recoveries, verified ground-extension clamping |
+| **v131** | [Log](hardware_run_log/v131/pug_rl_20230302_210341.jsonl) | **Breakthrough straight-line stride:** 49.7s continuous, 0 recoveries, roll +2.50°, pitch -0.18°, yaw rate +0.014 rad/s (~0.8°/s) |
+| **v132** | [Log](hardware_run_log/v132/pug_rl_20230302_210138.jsonl) | **69.1s continuous run:** Fresh Run 48 policy evaluation; near-zero yaw drift (+0.0057 rad/s); isolated 2-leg diagonal tilt under slow 1.90s period; updated node to 1.00s cadence |
+| **v133** | [Log](hardware_run_log/v133/pug_rl_20230302_211606.jsonl) | 50.0s run: Rear calf ground-extension saturation analysis; identified 66% stance saturation |
+| **v134** | [Log](hardware_run_log/v134/pug_rl_20230302_210234.jsonl) | 45.0s run: CPG omega scale sweep ($\omega=0.9$) |
+| **v135** | [Log (0.8)](hardware_run_log/v135/omega_0.8.jsonl) / [Log (1.0)](hardware_run_log/v135/omega_1.0.jsonl) | 64.7s / 39.4s frequency scaling comparative runs |
+| **v136** | [Log](hardware_run_log/v136/pug_rl_20230302_210401.jsonl) | **60.3s continuous run:** 0 recoveries; duty factor 0.60 validation; timing baseline archived |
+| **v137** | [Log](hardware_run_log/v137/pug_rl_20230302_210348.jsonl) | **59.1s continuous run:** 0 recoveries; 0% rear stance saturation with [470, 540] & [460, 530] clamps; 0% thigh saturation; straight heading (-0.067°/s drift) |
+
+The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
+
+## Key References
+
+| Resource | Purpose |
+|---|---|
+| Visual CPG-RL (in `papers/`) | PMTG architecture, LSTM latency findings, reward shaping |
+| **SYNLOCO** (in `papers/`) | CPG + RL hybrid locomotion framework; basis for SYNLOCO-VE |
+| **SYNLOCO-VE** (in `papers/`) | Neural velocity estimator architecture (3-layer MLP, ELU, Section 4.2) |
+| Su et al. 2024 — *Drones 8, 323* | Coupled Hopf oscillator concept adapted for 12-oscillator quadruped leg-phase network |
+| **Gait characterisation and classification in horses** (`papers/`) | Biomechanical ground truth: duty factor decays dynamically with speed |
+| Sprowitz et al. — *Oncilla Robot* (Frontiers 2018) | AA-amp and ASL turning strategies |
+| Bellegarda & Ijspeert 2022 — *IEEE RA-L* | PMTG: RL modulating CPG oscillator setpoints directly |
+
+---
+
+## TODO & Cross-Checks
+
+- **Simulation Actuator Model Update (LPF):**
+  Apply the First-Order Low-Pass Filter (LPF) directly inside the Isaac Lab simulation environment to filter the actions *before* they are applied to the physics engine. This ensures the policy trains against the exact same mathematical delay profile it will experience during deployment, perfectly mirroring the synthetic joint state observation.
+
+- **Hysteretic Backlash Measurement Validation (Test 13):**
+  Cross-check and explicitly document the methodology for the 3–5° of measured deadband on the calf output links for the research paper.
+  - *Measurement Procedure:* During hardware characterization (Test 13), a digital clinometer was physically mounted to all four calf output links (the foot/knee segment). The servos were swept across their full operational range in increments of 50 PWM. The true physical angle was recorded while sweeping in the "forward" direction (e.g., 300 → 700 PWM), and then recorded again while sweeping in the "reverse" direction (700 → 300 PWM).
+  - *Result:* Arriving at the exact same PWM command from opposite directions resulted in physical angles that differed by **3 to 5 degrees (0.052 to 0.087 rad)**. This proved that the hysteretic deadband was entirely isolated to the physical four-bar linkage mechanism (pivot pins, plastic mounts, and the 9cm pushrod) and not the internal servo gears (which have $<0.1^\circ$ of internal slop).
+
+---
+
+## 🔬 RSS 2027 Scientific Scope & Data Audit Alignment
+
+In alignment with the [RSS 2027 Hardware-Data Audit](file:///home/chaitanya/paper/RSS_2027_HARDWARE_DATA_AUDIT.md) and [Missing Data Checklist](DATA/MISSING_DATA.md), the project strictly distinguishes empirical hardware measurements from unverified causal sim-to-real claims:
+
+1. **Refocused Scientific Scope:**
+   The paper is structured around a **hardware-grounded characterization of real-time control timing, four-bar linkage transmission, and serial-bus actuation mismatches**. RL training components (Hopf CPG, PMTG action bounding, and reward design) provide the operational context for deployment rather than an unsubstantiated causal ablation claim.
+
+2. **Loop Timing & CPG Phase Reproducibility:**
+   - Evaluated using monotonic timestamps via `DATA/analyze_hardware_log_timing.py`.
+   - In deployment runs v136 and v137 (20 Hz target, policy-loop readback disabled), loop interval jitter is tightly bounded: **mean 50.00 ms, median 50.00 ms, nearest-rank p95 52.3–52.9 ms, min ~30–32 ms, max ~68–73 ms, and zero intervals exceeding 100 ms**.
+   - CPG phase advances via fixed-step increments (`dt=0.05 s`), exhibiting negligible average wall-clock phase drift (**<5 ms cumulative drift over ~58–60 s** of active stepping).
+
+3. **Four-Bar Linkage Dataset Boundaries:**
+   - **Calibration Sweeps (`DATA/02_fourbar_linkage/`):** Consist of **7 or 8 PWM sample points per leg**, from which the per-leg cubic polynomials ($y = c_3 x^3 + c_2 x^2 + c_1 x + c_0$) were fitted.
+   - **Static Setpoint Check (`DATA/05_tracking_experiment/`):** A distinct verification pass across **11 commanded angles per leg** yielding a global 0.666° cubic MAE (BL: 0.595°). This was evaluated in a single ascending manual pass with ~1° measurement resolution; the 1.63° linear comparison represents a reconstructed sign-corrected comparator.
+
+4. **Honest Stance on Causal Sim-to-Real Claims:**
+   - Single-sample accelerometer spikes (such as the 23.4 m/s² peak in v136) indicate high-frequency chassis vibration, not calibrated foot-ground impact force.
+   - Claims of improved transfer from specific loss terms, GPO, or ActuatorNet require controlled, multi-seed hardware trials with matched baselines, rather than anecdotal debugging run histories.
+
+5. **Statistical Verification Protocols (H1–H3 Automated Suites):**
+   - **H1 (Cross-Domain Actuator Lag):** Continuous 120 Hz cross-correlation with parabolic sub-sample peak interpolation, evaluating Two One-Sided Tests (TOST) against the pre-registered equivalence margin $\delta = \pm 15.0\text{ ms}$ ([`h1_compare_and_test.py`](scripts/h1_compare_and_test.py)).
+   - **H2 (Observer Identification & Out-of-Distribution Generalization):** 5-fold cross-validation on calibration profiles (0.5 Hz, 1.5 Hz + steps) to un-bias architecture selection across Models A–D ([`h2_calibrate_observer.py`](scripts/h2_calibrate_observer.py)), followed by a single-pass paired Wilcoxon signed-rank test against nominal (40 ms) and randomized baselines on held-out profiles (1.0 Hz, 3.0 Hz, gait replay, and 4.05 N load) ([`h2_evaluate_held_out.py`](scripts/h2_evaluate_held_out.py)).
+   - **H3 (Locomotion Consequence & Factorial Verification):** $2 \times 2$ factorial ANCOVA ($\text{Train} \times \text{Deploy}$) over 12 randomized 15-second walking trials, partialing out battery voltage decay as a continuous covariate to prevent confounding ([`h3_statistical_analysis.py`](scripts/h3_statistical_analysis.py)).
+

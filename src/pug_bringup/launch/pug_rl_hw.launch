@@ -41,15 +41,18 @@
   <arg name="trot_period_s" default="1.00"/>
   <!-- Trot duty factor: 0.60 yields exactly 50ms (1 control step) of 4-leg support overlap -->
   <arg name="trot_duty_factor" default="0.60"/>
-  <!-- Front calf swing limit: 0.24 rad default (modestly lower than rear 0.28 rad to soften touchdown impact) -->
+  <!-- Front calf swing limit: 0.24 rad default (modestly lower than rear to soften touchdown impact) -->
   <arg name="calf_swing_limit_front" default="0.24"/>
-  <arg name="calf_swing_limit_rear"  default="0.28"/>
+  <!-- Rear calf swing limit: 0.14 rad default prevents rear knee ground strikes during swing -->
+  <arg name="calf_swing_limit_rear"  default="0.14"/>
   <!-- Multiplicative CPG frequency scale (applies in both RL and open-loop modes) -->
   <arg name="cpg_omega_scale" default="1.0"/>
   <!-- Legacy open_loop_omega_scale alias kept for backward compatibility -->
   <arg name="open_loop_omega_scale" default="$(arg cpg_omega_scale)"/>
   <!-- Recovery gate is opt-in; enable explicitly for supervised safety testing. -->
   <arg name="enable_recovery_gate" default="false"/>
+  <!-- Roll compensation gain: 0.08 default balances heading drift without over-correcting -->
+  <arg name="k_roll" default="0.08"/>
 
   <!-- RL inference node - owns Board() serial connection directly.
        IMU is polled via board.get_imu() inside the node.
@@ -74,6 +77,7 @@
     <param name="cpg_omega_scale" value="$(arg cpg_omega_scale)"/>
     <param name="open_loop_omega_scale" value="$(arg open_loop_omega_scale)"/>
     <param name="enable_recovery_gate" value="$(arg enable_recovery_gate)"/>
+    <param name="k_roll"        value="$(arg k_roll)"/>
     <!-- Startup ramp: linearly scale CPG from 0→100% over N steps.
          At ctrl_hz=20: 40 steps = 2s ramp. -->
     <param name="startup_ramp_steps" value="40"/>
