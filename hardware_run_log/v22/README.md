@@ -1,4 +1,6 @@
 # Run v22 (Telemetry Readback & DESYNC Detection)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Observations
 - The hardware telemetry `pwm_actual` field was completely empty (`{}`) in all previous runs.

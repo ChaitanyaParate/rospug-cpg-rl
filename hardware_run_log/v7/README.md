@@ -1,4 +1,6 @@
 # Hardware Run Log — Version 7 (v7)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## 📌 Summary
 - **Log File**: `pug_rl_20230302_210128.jsonl` (641 steps, 21.3s)

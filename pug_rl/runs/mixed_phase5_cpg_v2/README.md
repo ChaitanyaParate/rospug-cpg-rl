@@ -1,4 +1,6 @@
 # Phase 5 v2: Faster CPG (Corrected)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 **Goal:** Correctly resume Phase 4 with the new 2 Hz CPG dynamics, properly loading the observation normalization stats.
 **Steps:** +2,000,000 (Total 6M)

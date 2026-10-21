@@ -1,4 +1,6 @@
 # Phase 4: Reward Kernel Tuning
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 **Goal:** Break the "stable but slow" local optimum by drastically sharpening the velocity tracking penalty and softening secondary stability penalties.
 **Steps:** +1,000,000 (Total 4M)

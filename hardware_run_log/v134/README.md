@@ -1,4 +1,6 @@
 # v134 Hardware Run Log: CPG Frequency Scaling & Widened Rear Calf Clamps
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 **Log File:** [`pug_rl_20230302_210234.jsonl`](pug_rl_20230302_210234.jsonl)  
 **Run Date:** 2026-10-19  

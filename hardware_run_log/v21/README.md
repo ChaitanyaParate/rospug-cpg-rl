@@ -1,4 +1,6 @@
 # Run v21 (Cubic Polynomial Kinematics & HW Scale Fix)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Observations
 - Despite having correct CPG phases, stable velocity observation, and scaled amplitudes, the calves were still producing weak or non-linear outputs due to the four-bar linkage mechanical advantage distortion.

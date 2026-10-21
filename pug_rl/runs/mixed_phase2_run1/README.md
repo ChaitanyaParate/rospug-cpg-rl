@@ -1,4 +1,6 @@
 # Phase 2: Mixed Gait Blending (Run 1)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 **Goal:** Train a baseline policy that blends Trot and Walk gaits simultaneously using a shared master phase clock.
 **Steps:** 1,000,000

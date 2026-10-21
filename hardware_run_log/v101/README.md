@@ -1,4 +1,6 @@
 # v101 Hardware Run Analysis (The Violent Jump)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## 1. What Happened in v101?
 The robot executed a violent, uncontrollable jump immediately upon transitioning from the stable A-frame pre-positioning phase into the RL walking phase. 

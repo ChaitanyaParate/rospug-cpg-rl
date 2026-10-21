@@ -1,4 +1,6 @@
 # Hardware Run: v26_cpg_only
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Observation
 The robot triggered the recovery gate immediately at Step 1 and essentially flipped over, reaching a massive 174.1° roll and 74.3° pitch. Out of 474 total steps, 365 steps were spent in recovery mode.

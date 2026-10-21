@@ -1,4 +1,6 @@
 # v103 Hardware Run Analysis (Backward Walk & Offset Dominance)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## 1. What Happened in v103?
 After the FR calf inversion fix, the user reported a bizarre new behavior: `"now robot is going backwards and going in circle in the left direction"`.

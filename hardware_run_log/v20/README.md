@@ -1,4 +1,6 @@
 # Run v20 (The Sim-to-Real Inversion Fix)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Observations
 - In v20, `FRONT_THIGH_OFFSET` was increased to `0.28` (to match Isaac Lab's effective `-0.30` bias), yet the robot *still* moved backward, and the front legs appeared to be shifted backward instead of forward.

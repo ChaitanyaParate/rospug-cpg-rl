@@ -1,4 +1,6 @@
 # Hardware Run: v28_cpg_only
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Observation
 The robot stood up perfectly flat, but the moment the RL loop took over (Step 1), the legs "snapped", looking like a neutral stance error.

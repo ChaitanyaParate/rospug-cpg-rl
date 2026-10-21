@@ -1,4 +1,6 @@
 # Hardware Run: v24_cpg_only
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Observation
 The robot triggered the recovery gate immediately at Step 1 and reached extreme angles (over 100° roll, 83° pitch), spending the vast majority of the 19-second run in recovery mode.

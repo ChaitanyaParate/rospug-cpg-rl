@@ -1,4 +1,6 @@
 # Phase 5: Faster CPG (Failed Attempt)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 **Goal:** Double the CPG stride frequency to raise the physical velocity ceiling, and resume training to adapt the policy to the new dynamics.
 **Steps:** (Aborted)

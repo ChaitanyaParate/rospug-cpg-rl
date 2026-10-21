@@ -1,4 +1,6 @@
 # ROSPug Run v11 Log - Front Leg Jamming & Double-Dipping Offset
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Symptoms
 In Run v11, the robot's front legs were "not able to move" and remained jammed in a forward position. The robot would instantly nose-dive, resting its chest on the floor. The pitch IMU telemetry showed severe negative pitch angles (e.g., `-25.8°` dropping to `-40.3°`), triggering continuous Recovery Gate activations that could never succeed because the front servos were physically stalled.

@@ -1,4 +1,6 @@
 # SYNLOCO-VE: Neural Velocity Estimator
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 **Goal:** Train a Multi-Layer Perceptron (MLP) to estimate the trunk linear velocity of the ROSpug from a 50-step history of proprioceptive sensors, replacing the drifting IMU integration in Gazebo/hardware deployments.
 **Architecture:** 3-layer MLP (512 → 256 → 128) with ELU activations.

@@ -1,4 +1,6 @@
 # v100 Hardware Run Analysis (Calf Direction Inversion)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## 1. What Happened in v100?
 With the thigh symmetry fixed, the robot walked much straighter, but a critical new problem emerged: the calves were dragging on the ground or not lifting correctly during the swing phase. 

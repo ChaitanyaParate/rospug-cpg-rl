@@ -1,4 +1,6 @@
 # Run v31
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Observations
 - Calves (FR and BR) were not expanding. They were completely stuck in the folded position (PWM 438-500) during stance.

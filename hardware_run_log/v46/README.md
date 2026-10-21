@@ -1,4 +1,6 @@
 # Hardware Run v46
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Overview
 This run represents the initial deployment of the Stage 2 Domain Randomization policy (`model_7000.pt` from Run 35) to the physical Jetson Nano.

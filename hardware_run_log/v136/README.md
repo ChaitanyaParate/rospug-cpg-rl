@@ -1,4 +1,6 @@
 # v136 Hardware Run Log: Duty Factor 0.60 Overlap & Real-Time Timing Baseline
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 **Log File:** [`pug_rl_20230302_210401.jsonl`](pug_rl_20230302_210401.jsonl)  
 **Timing Artifact:** [`../../DATA/v136_timing_summary.json`](../../DATA/v136_timing_summary.json)  

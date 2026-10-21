@@ -1,4 +1,6 @@
 # v135 Hardware Run Logs: Cadence Frequency Comparison ($\omega=0.8$ vs $\omega=1.0$)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 **Log Files:**
 1. [`omega_0.8.jsonl`](omega_0.8.jsonl) ($\omega_\text{scale} = 0.80$, effective $T = 1.25\text{ s}$, $f = 0.80\text{ Hz}$)

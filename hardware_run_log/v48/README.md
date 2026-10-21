@@ -1,4 +1,6 @@
 # Hardware Run v48
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Overview
 This run tested the hardware mitigation for the spinning exploit. In `pug_rl_node.py`, the action authority was halved (`THIGH_DELTA_SCALE` from 0.25 to 0.125, `HIP_DELTA_SCALE` from 0.35 to 0.175) to restrict the physical range of the exploit and keep the CPG as the dominant signal.

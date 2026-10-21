@@ -1,4 +1,6 @@
 # Hardware Run: v25_cpg_only
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Observation
 The moment the RL loop started, the thighs swung violently, often triggering immediate recovery.

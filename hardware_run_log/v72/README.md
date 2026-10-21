@@ -1,4 +1,6 @@
 # v72 Hardware Run Log
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 > **Status: Shorter than v71 (52.1s vs 76.3s). ctrl_hz=16 did not reduce effective Hz.**
 

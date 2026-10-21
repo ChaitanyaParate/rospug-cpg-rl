@@ -1,4 +1,6 @@
 # v102 Hardware Run Analysis (FR Calf Jammed & Inverted)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## 1. What Happened in v102?
 The user reported: `"robot going in circle in the right direction, (check all servos, especially FR leg)"`.

@@ -1,4 +1,6 @@
 # v92 Hardware Run Analysis (The Thigh Direction Fix)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## 1. What Happened in v92?
 The user observed that the robot was consistently walking backwards or tumbling, despite the RL policy working perfectly in simulation. The robot struggled to propel itself forward, indicating a fundamental flaw in how the policy's actions were being translated to the physical hardware servos for the thighs.

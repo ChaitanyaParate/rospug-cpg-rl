@@ -1,4 +1,6 @@
 # v68 — New Model Hardware Run (Run 44.3, fresh scratch policy)
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 **Date:** 2026-09-21  
 **Policy:** Run 44.3 fresh-from-scratch checkpoint (new model, `resume_start_iter=0`)  

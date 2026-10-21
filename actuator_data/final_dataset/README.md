@@ -1,5 +1,7 @@
 # Final Actuator-Net Dataset
 
+> **Archived dataset description:** This documents a collected dataset and an earlier training recipe, not the active Isaac Lab actuator configuration or a validated current model. Verify the dataset files, labels, split, checkpoint, and active `ActuatorNetMLPCfg` before using or citing it. The current training source and saved run configuration are authoritative.
+
 This directory contains the finalized, highly characterized data used to train the `ActuatorNetMLP` (the 3-layer neural network replacing the implicit PD model in Isaac Lab). The network maps a 2D input `[q_err, dq_act]` to a 1D torque demand.
 
 ### Contents (Total: 9,042 steps)

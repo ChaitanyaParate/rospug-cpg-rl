@@ -1,4 +1,6 @@
 # Run v19
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 ## Observations
 - Robot ran longer (1420 log lines vs 485 in v18) — CPG phase fix improved stability significantly.

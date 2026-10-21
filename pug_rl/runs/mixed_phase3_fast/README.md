@@ -1,4 +1,6 @@
 # Phase 3: Fast Curriculum
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 **Goal:** Encourage higher forward speeds by widening the commanded velocity range and increasing the forward velocity bonus.
 **Steps:** +1,000,000 (Total 3M)

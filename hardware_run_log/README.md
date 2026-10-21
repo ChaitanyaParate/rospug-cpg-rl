@@ -1,6 +1,6 @@
 # Hardware Deployment Logs & Analysis
 
-> **Current specification (2026-10-13):** This file is a chronological archive; entries below describe historical runs and may contain superseded settings. The current training/deployment split is documented in the [repository README](../README.md) and [Isaac Lab training README](../../rospug/README.md). Training uses policy-selected calf amplitude inside per-servo modeled command bounds, a calf-excursion penalty, and foot-tip slip shaping gated by an estimated near-ground state. This is not force-confirmed contact, and the clearance reward is not explicitly gated by commanded CPG swing. Geometry-derived simulator diagnostics should not be substituted for hardware measurements; older metrics used different definitions. The v130+ narrow PWM windows remain separate interim deployment constraints. The revised policy has not yet been trained or validated.
+> **Archive notice:** This is a chronological record of past hardware runs. Its diagnoses, parameter values, and proposed fixes are run-specific historical material, not present-day instructions or a live deployment specification. Use the [repository README](../README.md) for navigation, the current node and launch files for runtime behavior, and the training repository's [`README.md`](/home/chaitanya/rospug/README.md) plus each run's saved configuration for training behavior. Do not infer that an archived hypothesis was confirmed merely because a later change followed it.
 
 # v68 — New Model Hardware Run (Run 44.3, fresh scratch policy)
 
@@ -67,7 +67,7 @@ Root cause chain: **calf saturates → aggressive foot-strike → body pitches/r
 | \|LB_thigh − RF_thigh\| | 0.0378 rad (2.2°) |
 | **Diag asym (mean)** | **0.0472 rad (2.7°)** |
 
-Thigh asymmetry is present but not catastrophic. Compare to v60 (best run, 0.0034 rad). The new policy is less converged.
+Thigh asymmetry was present but not catastrophic in this run. The contemporaneous comparison was v60 (then-used reference run, 0.0034 rad); this policy was less converged by that metric.
 
 ---
 

@@ -1,8 +1,17 @@
 # DATA — ROSPug CPG-RL Paper Dataset Index
 
-> Organised: 2026-09-09 | Last updated: 2026-10-19
+> Organised: 2026-09-09 | Last updated: 2026-10-21
 > Data are indexed by source file; not every legacy measurement has a verified source-code commit or immutable run manifest. See `MISSING_DATA.md` before citing results.
 > **Symlinked files** (model checkpoints, TFEvents) point into ~/rospug/logs/ — do not move that directory.
+> **Manuscript scope (2026-10-21):** the central planned study is observer
+> error across simulation and hardware, calibration on separate data with
+> held-out validation, and the locomotion effect of observer consistency.
+> These H1–H3 hypotheses are not results. The 2.7-Hz filter calculation, 5.5-Hz
+> coarse-grid unloaded register crossing, and roughly 2.9-Hz thigh step-response
+> estimate use different measurement chains; they motivate a matched test but
+> do not establish an observer mismatch. Static linkage/calibration checks are
+> secondary and resolution-limited. The unexplained 755-ms record interval is
+> a separate safety issue, not observer evidence.
 > **Paper evidence update (2026-10-19):** Use `MISSING_DATA.md` as the current
 > claim/evidence and experiment-priority checklist. The v136 deployment log
 > (`hardware_run_log/v136/pug_rl_20230302_210401.jsonl`) now provides 1,205
@@ -19,7 +28,7 @@
 > (about 4.9 ms slow over that one active run). Instantaneous intervals varied,
 > and this does not establish physical footfall frequency or a causal gait effect.
 > Reproduce timing/source summaries with `python3 DATA/analyze_hardware_log_timing.py <JSONL>`.
-> **Current-training note (2026-10-13):** This index and its per-run summaries are historical records. The latest Isaac Lab CPG update removes fixed stance/swing behavior clamps, models calibrated physical-safe calf command bounds, adds a small neutral-relative calf-excursion penalty, and adds foot-tip slip shaping using a geometric near-ground estimate. The clearance reward is not explicitly CPG-phase-gated. No checkpoint from this revision has yet been validated. New geometry-derived clearance/slip metrics are not directly comparable with archived runs and are not contact-sensor or hardware measurements. See the [deployment project README](../README.md) and [training README](../../rospug/README.md) for current specifications; do not rewrite archived run summaries as if they used the new environment.
+> **Training/configuration note (2026-10-21):** This index and its per-run summaries are historical records, not current training specifications. The current training README and live Isaac Lab source describe the active setup; this deployment repository does not version the companion training code. Verify the exact training revision and saved configuration attached to any checkpoint before comparing it with a hardware run. Contact/slip and clearance diagnostics based on simulated geometry are estimates, not force-sensor or hardware measurements. Do not rewrite archived run summaries as if they used a later environment.
 
 ---
 
@@ -87,6 +96,77 @@ DATA/
 | test15_friction | Static/dynamic friction | |
 
 > Test 6 is an unloaded single-servo sweep. Test 21 adds 12-servo bus contention while the robot remains suspended; this is not mechanical loading during stance or locomotion. Its coarse-grid median is 5.5 Hz (range 3.5–6.5 Hz); repeatability and uncertainty are not available.
+
+> **Observer/plant interpretation (2026-10-20):** the 2.7-Hz value is the
+> modeled cutoff of the command-history observation filter, not the simulated
+> robot's actuator bandwidth. The filter is used in both Isaac Lab and hardware
+> deployment. The relevant sim-to-real test is its error against true simulated
+> joint state versus its error against synchronized physical joint/link state.
+> Those paired measurements have not been run. The current Isaac Lab robot
+> config uses `ActuatorNetMLPCfg` (torque prediction), with effort limit 2.94,
+> velocity limit 10.47 rad/s, armature 0.01, friction 0.05, and separately
+> randomized 25–50-ms command delay; explicit PD stiffness/damping gains are
+> not configured for that actuator entry. Preserve the exact actuator network,
+> data, simulation step, and config when reporting its behavior. The simulator
+> filters the delayed command target, while deployment filters the current
+> command after publication. The nominal recurrence/time constant matches, but
+> the filter input timing path does not.
+>
+> The observer's continuous-equivalent time constant is 61.6 ms, corresponding
+> to an estimated 10–90% rise near 135 ms. Servo-register step rises are 79.4 ms
+> (hip), 119.8 ms (thigh), and 80.2 ms (calf); crude `0.35 / rise_time`
+> estimates are about 4.4, 2.9, and 4.4 Hz. The thigh estimate is near 2.7 Hz,
+> so the separate 5.5-Hz coarse-grid median is not a secure two-fold contrast.
+> Blocking reads (~20-ms RTT), absent raw timestamps, coarse frequency spacing,
+> and possible rate limitation need investigation; do not headline the 5.5-Hz
+> figure as the physical actuator bandwidth.
+>
+> At 20.1-ms mean RTT, twelve serialized reads would take about 241 ms, beyond
+> the 50-ms control period. The checked ROS node and SDK issue individual
+> serialized requests and do not use a bulk-position read. Hiwonder's
+> [controller protocol](https://docs.hiwonder.com/projects/Bus-Servo-Controller/en/latest/docs/2.Bus_Servo_Controller_Secondary_Development.html)
+> does document `CMD_MULT_SERVO_POS_READ` (command 21 / `0x15`) to query
+> multiple positions in one controller request. Compatibility with the ROSPug
+> board/firmware and actual latency/reliability are untested. Do not claim
+> protocol-level infeasibility until this is benchmarked on the robot. The
+> current round-robin implementation reads one servo per step (about 0.6 s
+> between reads of an individual servo at 20 Hz).
+>
+> **Planned observer-policy baselines (not run):** compare a fixed/calibrated
+> observer with training-time randomization of the observer time constant and
+> a recurrent or explicitly time-aware policy. Weddington et al.'s full paper
+> already compares MLP/LSTM/GRU/Transformer policies, synthetic PD observations,
+> a learned per-joint servo MLP, and noisy-versus-zeroed joint-state channels
+> on Mini Pupper 2; it reports 76-ms transport delay. These are prior art, not
+> novelty claims for this project. The candidate distinction to test is paired
+> observer-error measurement against true simulated state and externally
+> measured four-bar output, followed by a controlled gait test. See
+> [the full text](https://arxiv.org/html/2607.26434). Match training budgets,
+> seeds, checkpoint provenance, and external sensing. These studies have not
+> been run.
+
+### Prospective observer experiment (not run)
+
+1. **H1 — Cross-domain observer error:** apply matched command profiles in
+   simulation and hardware. Compare the command-history estimate with true
+   simulator joint state and synchronized external physical linkage state.
+   Report per-joint signed error, bias, MAE, temporal lag, and uncertainty.
+2. **H2 — Calibration generalization:** fit observer dynamics on calibration
+   profiles only, then evaluate on held-out profiles across frequencies and
+   amplitudes, known supply voltages, and feasible representative loads.
+3. **H3 — Locomotion consequence:** after verifying checkpoint, normalizer, and
+   training provenance, compare controlled training/deployment observer
+   conditions. Measure forward distance, heading error, velocity tracking,
+   falls, and recovery, reporting every trial and uncertainty.
+
+Use training-time observer-time-constant randomization and a recurrent or
+time-aware policy as explicit baselines. Match training budgets, independent
+seeds, sensing, and non-treatment settings. A null or adverse result is useful.
+The three hypotheses remain prospective; no correction or walking benefit is
+established. Keep the 755-ms record interval in the timing/safety audit only.
+Keep sparse static calibration outside the central argument unless repeated,
+higher-resolution dynamic measurements make it necessary to quantify observer
+error.
 
 ---
 

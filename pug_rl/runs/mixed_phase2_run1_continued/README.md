@@ -1,4 +1,6 @@
 # Phase 2 Continued
+> **Archived run snapshot:** This page records one historical run or experiment; its settings and interpretation are not current operating instructions. Keep its measurements tied to the named artifacts, and consult the repository README plus the active source/configuration for current behavior.
+
 
 **Goal:** Give the Phase 2 baseline policy more time to converge on forward velocity tracking.
 **Steps:** +1,000,000 (Total 2M)
