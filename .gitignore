@@ -98,3 +98,4 @@ DATA/06_obs_normaliser/*.npz
 
 *.pt
 *.npy
+scratch/

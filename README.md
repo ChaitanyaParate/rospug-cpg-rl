@@ -112,10 +112,10 @@ The current hardware behavior clamps in `pug_rl_node.py` enforce calibrated phys
 
 | Servo | Clamped PWM Range | Directional Meaning & Mechanics |
 |---|---:|---|
-| **FR calf, ID 3** | **340–520** | Higher PWM extends toward ground (capped at +20 above 500); lower PWM lifts during swing (safe mechanical stop 340). Swing excursion is governed by `~calf_swing_limit_front=0.24 rad`. |
-| **FL calf, ID 6** | **480–660** | Lower PWM extends toward ground (capped at -20 below 500); higher PWM lifts during swing (safe mechanical stop 660). Swing excursion is governed by `~calf_swing_limit_front=0.24 rad`. |
-| **BR calf, ID 9** | **470–540** | Lower PWM lifts (capped at -30 counts for linkage protection); higher PWM extends toward ground (expanded to +40 counts above 500 in v137 to eliminate stance saturation). |
-| **BL calf, ID 12** | **460–530** | Lower PWM extends toward ground (expanded to -40 counts below 500 in v137 to eliminate stance saturation); higher PWM lifts (capped at +30 counts for linkage protection). |
+| **FR calf, ID 3** | **340–505** | Higher PWM extends toward ground (capped at +5 above 500 in v151 to prevent foot slamming); lower PWM lifts during swing (safe mechanical stop 340). Swing excursion is governed by `~calf_swing_limit_front=0.24 rad`. |
+| **FL calf, ID 6** | **495–660** | Lower PWM extends toward ground (capped at -5 below 500 in v151 to prevent foot slamming); higher PWM lifts during swing (safe mechanical stop 660). Swing excursion is governed by `~calf_swing_limit_front=0.24 rad`. |
+| **BR calf, ID 9** | **470–505** | Lower PWM lifts (capped at 470 for knee ground strike protection); higher PWM extends toward ground (capped at +5 above 500 in v151 to eliminate stance slamming and equalize height). |
+| **BL calf, ID 12** | **495–530** | Lower PWM extends toward ground (capped at -5 below 500 in v151 to eliminate stance slamming and equalize height); higher PWM lifts (capped at 530 for knee ground strike protection). |
 
 Keep these as a deployment safety/behavior constraint until hardware validation is complete; do not treat them as the policy's learned target range. The training simulation instead models the calibrated physical-safe envelope and adds a contact-gated foot-slip penalty so the policy can learn a less-sliding gait without those narrow manual caps. Confirm the limits against the actual node before hardware use; archived run notes are not a live specification.
 
@@ -600,6 +600,20 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 | `hardware_run_log/v135/` | 1294 / 788 | 64.7s / 39.4s | 20 | **Cadence vs Stability Sweep ($\omega=0.8$ vs $1.0$):** Compared full-speed 1.00s cadence against smoothed $\omega=0.8$ (1.25s cadence). Lower roll oscillations confirmed at $\omega=0.8$. |
 | `hardware_run_log/v136/` | 1206 | 60.3s | 20 | **Duty Factor 0.60 Validation & Timing Baseline:** 60.3s continuous run with 0 recoveries. Validated 50ms 4-leg support transition overlap; archived reproducible timing baseline (`DATA/v136_timing_summary.json`: mean 50.00ms, p95 52.95ms, 0 intervals >100ms). Observed high front acceleration spikes leading to front swing softening. |
 | `hardware_run_log/v137/` | 1170 | 59.1s | 20 | **Expanded Rear Calf Limits & Soft Touchdown Validation:** 59.1s continuous run with 0 recoveries. Validated expanded rear ground limits (BR 540, BL 460) eliminating stance saturation (0.0% stance saturation vs 66% in v133). Soft front swing limit (`0.24 rad`) yielded flat pitch (+1.02° mean) and straight heading (-0.067°/s yaw drift). All 4 thighs operated with 0.0% saturation over ~19° symmetric strokes. |
+| `hardware_run_log/v138/` | 634 | 31.7s | 20 | **Run 52 Model Evaluation & Roll Lean Analysis:** Evaluated fresh Isaac Lab policy. 118% higher speed ($v_x = 0.183\text{ m/s}$), but identified $+1.48^\circ/\text{s}$ left yaw drift driven by $+6.9^\circ$ rightward roll lean under $k_\text{roll}=0.0$. |
+| `hardware_run_log/v139/` | 388 / 410 | 19.4s / 20.5s | 20 | **Roll Compensation Gain Sweep ($k_\text{roll}=0.15$ vs $0.25$):** Discovered zero-drift equilibrium near $k_\text{roll} \approx 0.08$. Unconstrained rear swing lift unmasked knee ground strikes ($a_z > 30\text{ m/s}^2$). |
+| `hardware_run_log/v140/` | 682 | 34.1s | 20 | **Knee Strike Prevention Validation:** Clamped rear calf swing lift (`BR [470, 540]`, `BL [460, 530]`), successfully eliminating back knee ground strikes during swing. |
+| `hardware_run_log/v141/` | 740 | 37.0s | 20 | **Roll Gain Sweep Validation ($k_\text{roll}=0.20$):** Tested intermediate roll gain; observed rightward bias over-compensation at $0.20$. |
+| `hardware_run_log/v142/` | 715 | 35.8s | 20 | **Roll Gain Tuning ($k_\text{roll}=0.10$):** Evaluated near-equilibrium roll gain; reduced left drift while maintaining stable diagonal support. |
+| `hardware_run_log/v143/` | 699 | 34.9s | 20 | **Straight-Line Tracking Benchmark ($k_\text{roll}=0.40$):** High roll gain generated strong lateral hip restoring moment, reducing yaw drift to $+0.0118\text{ rad/s}$ ($+0.68^\circ/\text{s}$, $R = 15.7\text{ m}$). |
+| `hardware_run_log/v144/` | 695 | 34.7s | 20 | **Repeatability Check ($k_\text{roll}=0.40$):** Re-tested $k_\text{roll}=0.40$ to verify persistence of heading correction and lateral stance margins. |
+| `hardware_run_log/v145/` | 684 | 34.1s | 20 | **Zero-Roll Ablation Evaluation ($k_\text{roll}=0.0$):** Confirmed native left drift ($+1.83^\circ/\text{s}$, $R = 5.8\text{ m}$) under neutral hips, proving hip splay was actively counteracting drift. |
+| `hardware_run_log/v146/` | 768 | 38.4s | 20 | **High Roll Compensation Evaluation ($k_\text{roll}=0.40$):** Extended 38.4s run; active hip splay ($511 / 488\text{ PWM}$) reduced yaw drift by $26\%$ to $+1.35^\circ/\text{s}$. |
+| `hardware_run_log/v147/` | 693 | 34.6s | 20 | **Uncompensated Native Drift Characterisation ($k_\text{roll}=0.0$):** Measured raw unassisted dynamics; severe left drift ($+2.85^\circ/\text{s}$) driven by diagonal thigh drive disparity (BL $+29.0\text{ PWM}$ vs BR $+15.9\text{ PWM}$). |
+| `hardware_run_log/v148/` | 736 | 36.8s | 20 | **Yaw Steering Polarity Inversion Discovery:** Evaluated differential thigh steering; discovered inverted polarity on left legs was pushing left legs forward during left turn, reinforcing drift ($+2.64^\circ/\text{s}$). |
+| `hardware_run_log/v149/` | 618 / 677 | 30.9s / 33.9s | 20 | **Corrected Steering Polarity Sweep ($k_\text{yaw}=0.40$ vs $0.80$):** Polarity fix cut drift by up to $39\%$ ($+1.61^\circ/\text{s}$). Doubling gain saturated against $\pm 0.04\text{ rad}$ authority clamp. |
+| `hardware_run_log/v150/` | 915 | 45.8s | 20 | **EMA Filtering & Deadband Evaluation:** Added EMA $\alpha=0.10$ and $0.02\text{ rad/s}$ deadband; drift persisted at $+1.57^\circ/\text{s}$, proving software filters cannot fix physical stance loading asymmetry. |
+| `hardware_run_log/v151/` | 656 | 32.8s | 20 | **Aggressive Sweep & Ground Extension Clamp Resolution:** High-speed run ($v_x=0.25$, $d_f=0.65$) diagnosed swing window compression foot-slamming and pitch height tilt. Resolved by clamping calf ground extension to $[495, 505]\text{ PWM}$ across all 4 legs. |
 
 
 
@@ -959,6 +973,20 @@ For complete pre-flight instructions, dependency checks, and command lines, see 
 | **v135** | [Log (0.8)](hardware_run_log/v135/omega_0.8.jsonl) / [Log (1.0)](hardware_run_log/v135/omega_1.0.jsonl) | 64.7s / 39.4s frequency scaling comparative runs |
 | **v136** | [Log](hardware_run_log/v136/pug_rl_20230302_210401.jsonl) | **60.3s continuous run:** 0 recoveries; duty factor 0.60 validation; timing baseline archived |
 | **v137** | [Log](hardware_run_log/v137/pug_rl_20230302_210348.jsonl) | **59.1s continuous run:** 0 recoveries; 0% rear stance saturation with [470, 540] & [460, 530] clamps; 0% thigh saturation; straight heading (-0.067°/s drift) |
+| **v138** | [README](hardware_run_log/v138/README.md) | New model deploy: 2x forward speed ($v_x = 0.183\text{ m/s}$); identified $+1.48^\circ/\text{s}$ left drift under $+6.9^\circ$ roll lean |
+| **v139** | [README](hardware_run_log/v139/README.md) | Roll gain sweep ($k_\text{roll}=0.15/0.25$); isolated zero-drift equilibrium at $0.08$ and rear swing knee ground strikes |
+| **v140** | [README](hardware_run_log/v140/README.md) | Rear calf swing lift safety clamping (`BR 470`, `BL 530`); eliminated knee strikes |
+| **v141** | [README](hardware_run_log/v141/README.md) | Intermediate roll gain validation ($k_\text{roll}=0.20$); observed rightward over-correction |
+| **v142** | [README](hardware_run_log/v142/README.md) | Near-equilibrium roll gain test ($k_\text{roll}=0.10$); stabilized diagonal support |
+| **v143** | [README](hardware_run_log/v143/README.md) | **Straight-line tracking:** $k_\text{roll}=0.40$ reduced yaw drift to $+0.0118\text{ rad/s}$ ($+0.68^\circ/\text{s}$, $R = 15.7\text{ m}$) |
+| **v144** | [README](hardware_run_log/v144/README.md) | Repeatability validation at $k_\text{roll}=0.40$; verified lateral stance margin |
+| **v145** | [README](hardware_run_log/v145/README.md) | Zero-roll ablation ($k_\text{roll}=0.0$); confirmed native left drift ($+1.83^\circ/\text{s}$) with neutral hips |
+| **v146** | [README](hardware_run_log/v146/README.md) | 38.4s run; active hip roll compensation reduced net drift by $26\%$ to $+1.35^\circ/\text{s}$ |
+| **v147** | [README](hardware_run_log/v147/README.md) | Measured uncompensated native left drift ($+2.85^\circ/\text{s}$) driven by diagonal thigh drive disparity (BL $+29.0$ vs BR $+15.9$) |
+| **v148** | [README](hardware_run_log/v148/README.md) | Diagnosed left-leg reactive thigh steering polarity inversion that reinforced leftward turning moment |
+| **v149** | [README](hardware_run_log/v149/README.md) | Corrected polarity sweep ($k_\text{yaw}=0.40/0.80$); cut drift by up to $39\%$ ($+1.61^\circ/\text{s}$) to clamp saturation plateau |
+| **v150** | [README](hardware_run_log/v150/README.md) | Evaluated EMA LPF ($\alpha=0.10$) and deadband on gyro Z; established rejection of layered control complexity |
+| **v151** | [README](hardware_run_log/v151/README.md) | Aggressive parameter sweep ($v_x=0.25$, $d_f=0.65$); diagnosed foot-slamming and height tilt; resolved via $[495, 505]\text{ PWM}$ calf ground clamps |
 
 The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
 
