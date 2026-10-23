@@ -3,15 +3,18 @@
 > Organised: 2026-09-09 | Last updated: 2026-10-21
 > Data are indexed by source file; not every legacy measurement has a verified source-code commit or immutable run manifest. See `MISSING_DATA.md` before citing results.
 > **Symlinked files** (model checkpoints, TFEvents) point into ~/rospug/logs/ — do not move that directory.
-> **Manuscript scope (2026-10-21):** the central planned study is observer
-> error across simulation and hardware, calibration on separate data with
-> held-out validation, and the locomotion effect of observer consistency.
-> These H1–H3 hypotheses are not results. The 2.7-Hz filter calculation, 5.5-Hz
-> coarse-grid unloaded register crossing, and roughly 2.9-Hz thigh step-response
-> estimate use different measurement chains; they motivate a matched test but
-> do not establish an observer mismatch. Static linkage/calibration checks are
-> secondary and resolution-limited. The unexplained 755-ms record interval is
-> a separate safety issue, not observer evidence.
+> **Manuscript scope (2026-10-23):** the code-derived simulation delay is a
+> previous-command mixture with ratio `r ~ U(0.33, 0.80)` at a 50-ms control
+> period, i.e. an effective 16.5–40-ms command delay. The same mixed target is
+> sent to the simulated actuator and used by the command-history observer; this
+> is ordinary command-delay randomization, not evidence of an observer-only
+> mismatch. The key unmeasured quantity is real command-to-link motion delay.
+> The 2.7-Hz filter calculation, 5.5-Hz coarse-grid unloaded servo-register
+> crossing, and roughly 2.9-Hz thigh step-response estimate use different
+> measurement chains and do not establish a bandwidth mismatch. No matched
+> observer or delay experiment has been run. Static linkage checks are
+> secondary and resolution-limited; the unexplained 755-ms record interval is a
+> separate safety issue.
 > **Paper evidence update (2026-10-19):** Use `MISSING_DATA.md` as the current
 > claim/evidence and experiment-priority checklist. The v136 deployment log
 > (`hardware_run_log/v136/pug_rl_20230302_210401.jsonl`) now provides 1,205
@@ -97,7 +100,7 @@ DATA/
 
 > Test 6 is an unloaded single-servo sweep. Test 21 adds 12-servo bus contention while the robot remains suspended; this is not mechanical loading during stance or locomotion. Its coarse-grid median is 5.5 Hz (range 3.5–6.5 Hz); repeatability and uncertainty are not available.
 
-> **Observer/plant interpretation (2026-10-20):** the 2.7-Hz value is the
+> **Observer, delay, and measurement interpretation (2026-10-23):** the 2.7-Hz value is the
 > modeled cutoff of the command-history observation filter, not the simulated
 > robot's actuator bandwidth. The filter is used in both Isaac Lab and hardware
 > deployment. The relevant sim-to-real test is its error against true simulated
@@ -105,12 +108,15 @@ DATA/
 > Those paired measurements have not been run. The current Isaac Lab robot
 > config uses `ActuatorNetMLPCfg` (torque prediction), with effort limit 2.94,
 > velocity limit 10.47 rad/s, armature 0.01, friction 0.05, and separately
-> randomized 25–50-ms command delay; explicit PD stiffness/damping gains are
-> not configured for that actuator entry. Preserve the exact actuator network,
-> data, simulation step, and config when reporting its behavior. The simulator
-> filters the delayed command target, while deployment filters the current
-> command after publication. The nominal recurrence/time constant matches, but
-> the filter input timing path does not.
+> randomized previous-command mixture `r ~ U(0.33, 0.80)` at `dt=50 ms`;
+> because the applied target is `(1-r)*current + r*previous`, the effective
+> delay is 16.5–40 ms. The same mixed target is sent to the simulated actuator
+> and filtered by the observer, so describe this as randomized command/plant
+> delay, not an observer-only mismatch. Deployment filters the current command;
+> code comparison alone does not establish a sim-to-real observer error. The
+> physical command-to-link delay remains unmeasured. The actuator entry has no
+> explicit PD stiffness/damping gains; preserve the exact network, data,
+> simulation step, and config when reporting simulated response.
 >
 > The observer's continuous-equivalent time constant is 61.6 ms, corresponding
 > to an estimated 10–90% rise near 135 ms. Servo-register step rises are 79.4 ms
@@ -121,7 +127,14 @@ DATA/
 > and possible rate limitation need investigation; do not headline the 5.5-Hz
 > figure as the physical actuator bandwidth.
 >
-> At 20.1-ms mean RTT, twelve serialized reads would take about 241 ms, beyond
+> The separate RTT test recorded 300 transactions at 10.974 V: mean 20.10 ms,
+> p95 23.18 ms, maximum 40.44 ms. This is a host request/reply round trip, not
+> command-to-motion delay. In SDK `bus_servo_read_and_unpack` (lines 467–479),
+> there is no fixed sleep; it blocks on a reply queue with a 100-ms timeout.
+> That wait includes software/controller/serial behavior and does not isolate
+> UART wire time. The unloaded frequency sweep was recorded at 12.061 V; the
+> lower RTT-test voltage can slow servo motion, so those results are not a
+> voltage-matched comparison. At 20.1-ms mean RTT, twelve serialized reads would take about 241 ms, beyond
 > the 50-ms control period. The checked ROS node and SDK issue individual
 > serialized requests and do not use a bulk-position read. Hiwonder's
 > [controller protocol](https://docs.hiwonder.com/projects/Bus-Servo-Controller/en/latest/docs/2.Bus_Servo_Controller_Secondary_Development.html)

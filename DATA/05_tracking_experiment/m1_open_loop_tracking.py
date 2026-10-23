@@ -122,7 +122,7 @@ def cubic_rad_to_pwm(angle_rad: float, leg: str) -> float:
             + (-6.740575e+00) * deg
             + 874.9579
         )
-    elif leg == "FR":
+    elif leg in ("FR", "BR"):
         return (
             ( 1.072350e-04) * deg**3
             + (-3.004986e-02) * deg**2
@@ -135,13 +135,6 @@ def cubic_rad_to_pwm(angle_rad: float, leg: str) -> float:
             + (-1.121981e-01) * deg**2
             + ( 5.751157e+00) * deg
             + 549.7928
-        )
-    elif leg == "BR":
-        return (
-            (-1.361909e-04) * deg**3
-            + ( 3.621880e-02) * deg**2
-            + ( 6.956334e-01) * deg
-            + 276.7853
         )
     return float(CALF_NEUTRAL[leg])
 
@@ -160,7 +153,7 @@ def cubic_pwm_to_rad(pwm: float, leg: str) -> float:
             + ( 3.029763e-01) * pwm
             + 118.9957
         )
-    elif leg == "FR":
+    elif leg in ("FR", "BR"):
         deg = (
             (-5.544683e-07) * pwm**3
             + ( 9.050995e-04) * pwm**2
@@ -173,13 +166,6 @@ def cubic_pwm_to_rad(pwm: float, leg: str) -> float:
             + ( 3.438906e-03) * pwm**2
             + (-1.882959e+00) * pwm
             + 464.5145
-        )
-    elif leg == "BR":
-        deg = (
-            ( 5.895320e-07) * pwm**3
-            + (-9.701379e-04) * pwm**2
-            + ( 7.876609e-01) * pwm
-            - 143.3346
         )
     else:
         deg = 80.63

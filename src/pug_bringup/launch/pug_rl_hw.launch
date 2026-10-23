@@ -37,22 +37,21 @@
   <arg name="open_loop"     default="false"/>
   <!-- Open Loop Gait: 'trot' or 'walk' (only used if open_loop is true) -->
   <arg name="open_loop_gait" default="trot"/>
-  <!-- Trot period in seconds: 1.00s default provides fast dynamic cadence to prevent 2-leg tilt -->
-  <arg name="trot_period_s" default="1.00"/>
+  <!-- Trot period in seconds: 1.25s default matches model_1800.pt training (0.80 Hz, 10-step swing) -->
+  <arg name="trot_period_s" default="1.25"/>
   <!-- Trot duty factor: 0.60 yields exactly 50ms (1 control step) of 4-leg support overlap -->
   <arg name="trot_duty_factor" default="0.60"/>
-  <!-- Front calf swing limit: 0.24 rad default (modestly lower than rear to soften touchdown impact) -->
-  <arg name="calf_swing_limit_front" default="0.24"/>
-  <!-- Rear calf swing limit: 0.14 rad default prevents rear knee ground strikes during swing -->
-  <arg name="calf_swing_limit_rear"  default="0.14"/>
+  <!-- Calf swing limits must match the PMTG training configuration. -->
+  <arg name="calf_swing_limit_front" default="0.38"/>
+  <arg name="calf_swing_limit_rear"  default="0.32"/>
   <!-- Multiplicative CPG frequency scale (applies in both RL and open-loop modes) -->
   <arg name="cpg_omega_scale" default="1.0"/>
   <!-- Legacy open_loop_omega_scale alias kept for backward compatibility -->
   <arg name="open_loop_omega_scale" default="$(arg cpg_omega_scale)"/>
   <!-- Recovery gate is opt-in; enable explicitly for supervised safety testing. -->
   <arg name="enable_recovery_gate" default="false"/>
-  <!-- Roll compensation gain: 0.08 default balances heading drift without over-correcting -->
-  <arg name="k_roll" default="0.08"/>
+  <!-- Roll compensation gain: 0.35 default provides proportional hip counter-torque (matches rospug_env_cfg.py) -->
+  <arg name="k_roll" default="0.35"/>
 
   <!-- RL inference node - owns Board() serial connection directly.
        IMU is polled via board.get_imu() inside the node.

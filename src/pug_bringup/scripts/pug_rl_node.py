@@ -113,21 +113,16 @@ PMTG_THIGH_AMP_MIN = 0.06  # rad (reverted from -0.175 to prevent backward march
 PMTG_THIGH_AMP_MAX = 0.35  # rad (20.05 deg) — hardware safe upper limit
 PMTG_THIGH_OFFSET_MAX = 0.20  # rad (11.46 deg) — matches simulation bounds.
 PMTG_HIP_AMP_MAX = 0.20  # rad  (signed: tanh output range)
-PMTG_CALF_AMP_MIN = 0.40  # rad  (all legs)
-PMTG_CALF_STANCE_AMP_MAX = (
-    0.50  # rad; keep stance knee flexion shallow, independent of swing amplitude
-)
-PMTG_CALF_SWING_CTRL_LIMIT_FRONT = (
-    0.24  # rad; v136 reduced from 0.28 to soften front foot touchdown impact
-)
-PMTG_CALF_SWING_CTRL_LIMIT_REAR = (
-    0.28  # rad; match front after balanced v124 CPG motion
-)
+PMTG_CALF_AMP_MIN = 0.25  # rad; must match rospug_env_cfg.py
+PMTG_CALF_STANCE_AMP_MAX = 0.35  # rad; must match rospug_env_cfg.py
+PMTG_CALF_STANCE_CTRL_LIMIT = 0.20  # rad; must match rospug_env_cfg.py
+PMTG_CALF_SWING_CTRL_LIMIT_FRONT = 0.38  # rad; must match rospug_env_cfg.py
+PMTG_CALF_SWING_CTRL_LIMIT_REAR = 0.32  # rad; must match rospug_env_cfg.py
 # Policy amplitude bounds match Isaac Lab. Stance and swing command clamps below
 # independently limit the physical trajectory; do not conflate amplitude bounds
 # with per-step joint command limits.
-PMTG_CALF_AMP_MAX_FRONT = 1.55  # rad (lf/rf) — matches rospug_env_cfg.py exactly
-PMTG_CALF_AMP_MAX_REAR = 1.55  # rad (lb/rb) — matches rospug_env_cfg.py exactly
+PMTG_CALF_AMP_MAX_FRONT = 0.55  # rad (lf/rf) — matches rospug_env_cfg.py
+PMTG_CALF_AMP_MAX_REAR = 0.45  # rad (lb/rb) — matches rospug_env_cfg.py
 
 
 def _decode_pmtg_action(action: np.ndarray):
@@ -375,7 +370,7 @@ DT_PHYS = 0.001  # CPG integrates at 1 kHz for smooth oscillation
 # express full yaw correction at lower gain.
 THIGH_DELTA_SCALE = 0.12  # v52 fix: reduced from 0.15 (sat_frac was 0.71)
 HIP_DELTA_SCALE = 0.20  # v52 fix: reduced from 0.28 (lb/rb mean action=-0.94/-0.92)
-K_ROLL = 0.0  # Controlled ablation test: disabled roll compensation (was 0.4) to isolate whether roll feedback biases hip splay/tuck.
+K_ROLL = 0.35  # Roll compensation gain: counter-torque against lateral tipping (aligned with rospug_env_cfg.py pmtg_roll_comp_gain=0.35)
 K_PITCH = 0.25  # IMU pitch compensation on thighs (open-loop stabilization)
 # Positive pitch (nose-down) → front thighs push back, rear forward
 
@@ -446,7 +441,7 @@ def rad_to_calf_pwm(angle_rad: float, leg: str = "FL", neutral: float = 500.0) -
             + (-6.740575e00) * deg
             + 874.9579
         )
-    elif leg == "FR":
+    elif leg in ("FR", "BR"):
         return (
             (1.072350e-04) * deg**3
             + (-3.004986e-02) * deg**2
@@ -459,13 +454,6 @@ def rad_to_calf_pwm(angle_rad: float, leg: str = "FL", neutral: float = 500.0) -
             + (-1.121981e-01) * deg**2
             + (5.751157e00) * deg
             + 549.7928
-        )
-    elif leg == "BR":
-        return (
-            (-1.361909e-04) * deg**3
-            + (3.621880e-02) * deg**2
-            + (6.956334e-01) * deg
-            + 276.7853
         )
     return 500.0
 
@@ -483,7 +471,7 @@ def calf_pwm_to_rad(pwm: float, leg: str = "FL") -> float:
             + (3.029763e-01) * pwm
             + 118.9957
         )
-    elif leg == "FR":
+    elif leg in ("FR", "BR"):
         deg = (
             (-5.544683e-07) * pwm**3
             + (9.050995e-04) * pwm**2
@@ -496,13 +484,6 @@ def calf_pwm_to_rad(pwm: float, leg: str = "FL") -> float:
             + (3.438906e-03) * pwm**2
             + (-1.882959e00) * pwm
             + 464.5145
-        )
-    elif leg == "BR":
-        deg = (
-            (5.895320e-07) * pwm**3
-            + (-9.701379e-04) * pwm**2
-            + (7.876609e-01) * pwm
-            - 143.3346
         )
     else:
         deg = 80.63
@@ -627,9 +608,9 @@ class PugRLNode:
         self.open_loop_gait = rospy.get_param("~open_loop_gait", "trot")
 
         # CPG cadence configuration:
-        # Default trot_period_s: 1.00s (~1.0 Hz cadence, swing ~0.27s),
-        # fast enough to prevent 2-leg diagonal toppling/tilting during swing.
-        self._trot_period_s = float(rospy.get_param("~trot_period_s", 1.00))
+        # Default trot_period_s: 1.25s (0.80 Hz cadence, 10 steps swing at 20 Hz / 500ms),
+        # matching model_1800.pt training parameters and preventing phase-lag stumbling.
+        self._trot_period_s = float(rospy.get_param("~trot_period_s", 1.25))
         if not 0.20 <= self._trot_period_s <= 3.0:
             raise ValueError("~trot_period_s must be within [0.20, 3.0] seconds")
 
@@ -1820,7 +1801,8 @@ class PugRLNode:
             # Preserve the previous stance-angle ceiling while the higher duty
             # factor shortens swing. This avoids increasing knee flexion on support.
             stance_limit = min(
-                stance_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5)), 0.28
+                stance_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5)),
+                PMTG_CALF_STANCE_CTRL_LIMIT,
             )
             calf_wave = c_amp * theta[cpg_calf] - calf_offset
             swing_limit = (
@@ -1852,37 +1834,16 @@ class PugRLNode:
 
     def _update_velocity(self):
         """
-        Update the trunk velocity estimate using the neural VE (if loaded & buffer full)
-        or IMU exponential-decay integration (fallback).
+        Update the trunk velocity estimate.
+        Force exact alignment with rospug_env.py training proxy (lines 483-489):
+        lin_vel[:, 0] = cmd_vx, lin_vel[:, 1:3] = 0.0.
+        Prevents ONNX EmpiricalNormalization from blowing up on unmodeled vy/vz.
         """
-        # ── VE Inference Path (ONNX Runtime) ─────────────────────────────────
-        if self._ve_model is None:
-            self._velocity_source = "fallback_cmd_vx_no_model"
-        elif len(self._ve_hist) != VE_HIST_LEN:
-            self._velocity_source = "fallback_cmd_vx_history_warmup"
-        else:
-            try:
-                window = np.stack(list(self._ve_hist), axis=0)  # (50, 54)
-                x_flat = window.reshape(1, VE_INPUT_DIM)  # (1, 2700) float32
-                pred = self._ve_model.run(
-                    [self._ve_out_name], {self._ve_in_name: x_flat}
-                )[0][
-                    0
-                ]  # shape (3,)
-                # Fix 4: IIR/EMA smoothing to suppress high-frequency VE prediction noise
-                self._vel_est_smooth = (
-                    self._ve_smooth_alpha * pred
-                    + (1.0 - self._ve_smooth_alpha) * self._vel_est_smooth
-                )
-                self._lin_vel[0] = float(self._vel_est_smooth[0])
-                self._lin_vel[1] = float(self._vel_est_smooth[1])
-                self._lin_vel[2] = float(self._vel_est_smooth[2])
-                np.clip(self._lin_vel, -VEL_EST_CLIP, VEL_EST_CLIP, out=self._lin_vel)
-                self._velocity_source = "neural_ve"
-                return  # Skip IMU integration entirely
-            except Exception as e:
-                self._velocity_source = "fallback_cmd_vx_ve_error"
-                rospy.logerr_throttle(1.0, f"[pug_rl] VE inference failed: {e}")
+        self._lin_vel[0] = float(self.cmd_vx)
+        self._lin_vel[1] = 0.0
+        self._lin_vel[2] = 0.0
+        self._velocity_source = "cmd_vx_proxy_aligned"
+        return
 
         # ── IMU Fallback Path ─────────────────────────────────────────────────
         roll, pitch = self._rpy[0], self._rpy[1]
@@ -1947,7 +1908,7 @@ class PugRLNode:
         Build the 54-dim proprioceptive slice matching obs[6:60].
 
         Layout (must match train_ve.py and Isaac Lab rospug_env.py obs[6:60]):
-          [0:3]   angular velocity (gyro xyz clamped to ±5 rad/s)
+          [0:3]   angular velocity (raw gyro xyz; no training-side clipping)
           [3:6]   projected gravity in body frame (from quaternion)
           [6:18]  joint positions (relative to default_joint_pos, Isaac Lab order)
           [18:30] joint velocities (Isaac Lab order)
@@ -1956,11 +1917,9 @@ class PugRLNode:
         """
         prop = np.zeros(VE_OBS_DIM, dtype=np.float32)
 
-        # [0:3] angular velocity — clamp to ±5 rad/s to match Isaac Lab training distribution.
-        GYRO_CLIP = 5.0
-        prop[0] = max(-GYRO_CLIP, min(GYRO_CLIP, self._ang_vel[0]))
-        prop[1] = max(-GYRO_CLIP, min(GYRO_CLIP, self._ang_vel[1]))
-        prop[2] = max(-GYRO_CLIP, min(GYRO_CLIP, self._ang_vel[2]))
+        # [0:3] angular velocity — training adds small noise but does not clip.
+        # Keep the raw hardware gyro reading; hardware sensor noise is naturally present.
+        prop[0:3] = self._ang_vel
 
         # [3:6] projected gravity in body frame (from IMU quaternion)
         qw, qx, qy, qz = self._quat
@@ -1990,7 +1949,11 @@ class PugRLNode:
         obs[0] = self.cmd_vx
         obs[1] = self.cmd_vy
         obs[2] = self.cmd_yaw
-        obs[3:6] = self._lin_vel
+        # Training uses commanded forward speed as a proxy, with lateral/vertical
+        # velocity fixed to zero. Keep the policy input identical even during prepositioning,
+        # when the separate estimator/telemetry state may be reset to zero.
+        obs[3] = self.cmd_vx
+        obs[4:6] = 0.0
         obs[6:60] = prop_frame
         return obs
 

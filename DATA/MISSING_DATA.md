@@ -1,60 +1,62 @@
 # Paper evidence gaps and next steps
 
-> Updated: 2026-10-21<br>
+> Updated: 2026-10-23<br>
 > Purpose: keep paper claims tied to existing artifacts and identify the next
 > measurements needed. This replaces the older checklist that treated a
 > backlash-vs-bandwidth-vs-latency hierarchy as the paper's established thesis.
 
 ## Current recommendation
 
-Frame the paper around one planned study: whether a command-derived joint-state
-observer has different error against true state in simulation and hardware,
-whether calibration reduces physical error on held-out commands, and whether
-observer consistency changes locomotion. None of these outcomes is established
-by current records. Do not compare the 2.7-Hz filter calculation directly with
-the unlike 5.5-Hz and 2.9-Hz servo-register estimates. Keep timing anomalies,
-sparse static calibration, and unrelated policy debugging outside the central
-scientific argument.
+The strongest code-grounded question is whether Isaac Lab's randomized
+command/plant delay (effective 16.5–40 ms) represents the real
+command-to-link-motion delay. The simulator mixes the previous and current
+targets and sends that same mixed target to both the actuator and its
+command-history observer; this is ordinary delay randomization, not an
+observer-only mismatch. The physical delay has not been measured with valid
+link-side ground truth, and no test has been run to compare it with the
+simulated range. Frame the work as that open measurement question, not as a
+demonstrated observer mismatch. The 2.7-Hz filter calculation, 5.5-Hz coarse
+servo-register sweep, and roughly 2.9-Hz thigh step estimate use different
+measurement chains and do not establish a bandwidth mismatch.
 
-## H1–H3 study plan — prospective, not a result
+## Prospective study plan — no tests run
 
-- **H1, cross-domain error:** run matched command profiles in simulation and
-  hardware. Compare the observer with true simulated joint state and
-  synchronized external physical linkage state. Report per-joint signed error,
-  bias, MAE, temporal lag, and uncertainty; validate sensor accuracy and clock
-  alignment.
-- **H2, held-out calibration:** identify observer dynamics using calibration
-  profiles only. Evaluate on held-out profiles over multiple frequencies and
-  amplitudes, known supply voltages, and representative loads where feasible.
-- **H3, locomotion effect:** compare controlled training/deployment observer
-  conditions after verifying checkpoint, normalizer, training configuration,
-  and policy source. Measure forward distance, heading error, velocity
-  tracking, falls, and recovery. Report every trial and uncertainty; trials,
-  not within-trial samples, are the replication unit.
+- **P0, delay representation:** first measure command-to-output-link delay on
+  hardware with a synchronized encoder/camera, then compare the resulting
+  distribution with the 16.5–40-ms simulated command-delay randomization.
+- **P1, observer error (secondary):** under matched commands, compare the
+  command-history estimate against true simulated joint state and externally
+  measured physical linkage state. Report per-joint signed error, bias, MAE,
+  lag, and uncertainty; validate sensor accuracy and clock alignment.
+- **P2, policy effect:** only after delay/provenance checks, compare controlled
+  conditions with a frozen, verified checkpoint. Measure distance, heading,
+  velocity tracking, falls, and recovery; report each trial and uncertainty.
 - **Baselines:** include training-time observer-time-constant randomization and
   a recurrent or explicitly time-aware policy. Match training budgets, seeds,
   sensing, and non-treatment settings. Do not treat inference-only replacement
   as a matched condition without including its distribution shift in the design.
 - **Interpretation:** a null or adverse result is informative. H1–H3 have not
-  been run; no observer correction or locomotion improvement is established.
+  been run; no delay mismatch, observer correction, or locomotion improvement
+  is established.
   Verified checkpoint provenance and synchronized physical ground truth are
   prerequisites for interpreting policy effects.
 
 ## Critical observer/plant comparison — P0
 
-The command-history joint-state observer is implemented in both Isaac Lab and
-hardware deployment. The sim-to-real question is not simply whether the
-2.7-Hz observer is slower than the 5.5-Hz servo estimate. It is whether
-observer error against true simulated joint state differs from observer error
-against measured physical joint/linkage state under matched commands. Current
-data do not make this paired comparison.
+The policy uses a command-history joint-state observer in simulation and
+deployment. The code-derived delay range should not be described as an
+observer-only discrepancy: in simulation the interpolated target drives both
+the actuator and the observer. The decisive unmeasured quantity is the
+physical command-to-link-motion delay under the deployment command path.
 
-- In simulation, `rospug_env.py` uses `tau=0.04 s` and a command-history
-  first-order filter, while true simulated joint state is available. It filters
-  the delayed target; the target is separately delayed using a randomized
-  25–50 ms range at a 20-Hz control rate. Deployment uses the same nominal
-  recurrence/time constant but filters the current command after publication,
-  so the filter input timing path is not identical across the two code paths.
+- In simulation, `rospug_env.py` uses `tau=0.04 s`, `dt=0.05 s`, and a
+  previous-command ratio `r ~ U(0.33, 0.80)`. The target sent to the plant is
+  `(1-r)*current + r*previous`, equivalent to 16.5–40 ms of command delay at
+  20 Hz. The observer filters that same mixed target. Treat this as ordinary
+  command-delay randomization affecting the simulated plant and observation
+  input together—not an observer-only mismatch. Deployment filters the current
+  command; this code difference alone does not show that the simulated delay
+  fails to represent the hardware.
 - The robot uses `ActuatorNetMLPCfg` to predict actuator torque; this actuator
   entry does not specify explicit PD stiffness/damping gains. The checked
   config records effort limit 2.94, velocity limit 10.47 rad/s, armature 0.01,
@@ -82,23 +84,58 @@ data do not make this paired comparison.
   infeasible until this is tested. The current round-robin implementation reads
   one servo per step, refreshing each about every 0.6 s at 20 Hz.
 
+### P0 — Measure real command-to-link delay against the simulated range
+
+No valid hardware command-to-motion delay measurement exists. Do not use the
+approximately 97-ms servo-register phase estimate as the real plant delay: its
+blocking read, coarse sampling, missing raw timestamps, interpolation of
+irregular samples, and motor-side rather than output-link sensing make that
+interpretation unsafe. The 20.1-ms RTT is also only a host request/reply
+measurement.
+
+- **Simulation value:** current code applies a previous-command mixture
+  `r ~ U(0.33, 0.80)` at a 50-ms step, giving an effective delay range of
+  16.5–40 ms. Verify the exact active training revision/config and retain the
+  raw sampled ratios or per-environment delays for each test.
+- **Hardware measurement:** synchronize policy command timestamps with an
+  encoder or calibrated high-speed camera tracking the output link (not only
+  the servo register). Define delay from command publication to a preregistered
+  physical response threshold; validate clock alignment and sensor resolution.
+  Repeat over multiple commands, amplitudes, representative loads, and battery
+  voltages; report trial-level distribution and uncertainty.
+- **Compare:** apply matched command profiles in sim and on hardware, then
+  assess whether the physical delay distribution is covered by 16.5–40 ms.
+  Only after this test should the paper claim that the simulator's delay range
+  is representative or mismatched. A follow-up policy experiment can then test
+  whether matching the range changes locomotion.
+- **RTT and voltage controls:** the existing RTT dataset has 300 transactions
+  at 10.974 V (mean 20.10 ms, p95 23.18 ms, max 40.44 ms). The unloaded servo
+  frequency sweep was recorded at 12.061 V. Lower supply voltage can slow servo
+  motion, so these are not voltage-matched measurements. In
+  `bus_servo_read_and_unpack` (SDK lines 467–479), no fixed sleep was found; it
+  blocks on a reply queue with a 100-ms timeout. Thus the 20.1-ms RTT includes
+  software/controller/serial path effects and is not wire-only time. Isolate
+  bare transaction timing separately if needed.
+- **Bulk-read check:** the documented multi-servo read remains untested on the
+  actual controller/firmware; benchmark compatibility, latency, and reliability
+  before claiming that full-state readback is infeasible.
+
 The next observer experiment must compare the fixed/calibrated observer with
 both (1) observer-time-constant randomization during training and (2) a
 recurrent or explicitly time-aware policy. These are proposed baselines, not
 completed experiments. Match training budget, seeds, checkpoint provenance,
 command profiles, external sensing, and repeated hardware trials.
 
-The full text of [Weddington et al.](https://arxiv.org/html/2607.26434) has
-been checked. It reports a measured 76-ms Mini Pupper 2 transport delay,
-compares MLP/LSTM/GRU/Transformer policies, deploys an MLP with synthetic PD
-observations and an LSTM with a learned per-joint servo MLP, and ablates noisy
-versus zeroed joint-state channels. Synthetic joint observations and temporal
-policies are therefore already covered by the closest prior work. Do not claim
-them as novelty. The candidate gap to test is narrower: pair the same observer's
-error against true simulated joint state with its error against externally
-measured physical four-bar output, then test whether that error changes gait.
-This distinction remains provisional until a broader related-work check and the
-paired experiment are complete.
+The full [Weddington et al. paper](https://arxiv.org/pdf/2607.26434) has been
+checked. It reports a measured 76-ms Mini Pupper 2 transport delay; compares
+MLP/LSTM/GRU/Transformer policies; uses synthetic PD observations for an MLP
+and a learned per-joint servo MLP for an LSTM; and compares noisy with zeroed
+joint-state channels. Do not claim synthetic observations, servo models, or
+temporal policies as novel. This prior work makes the remaining candidate
+question narrower: whether the 16.5–40-ms simulated command-delay randomization
+matches physical command-to-link delay on this bus-servo platform. That gap is
+not established until the synchronized hardware measurement and comparison are
+completed; no such test has been run.
 
 ## Evidence already available — with limits
 
