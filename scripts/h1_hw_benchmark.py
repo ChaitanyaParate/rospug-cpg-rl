@@ -66,6 +66,20 @@ def calf_pwm_to_rad(pwm: float, leg: str = "FL") -> float:
             + (3.029763e-01) * pwm
             + 118.9957
         )
+    elif leg in ("FR", "BR"):
+        deg = (
+            (-5.544683e-07) * pwm**3
+            + (9.050995e-04) * pwm**2
+            + (-2.057977e-01) * pwm
+            + 26.58375
+        )
+    elif leg == "BL":
+        deg = (
+            (-2.402947e-06) * pwm**3
+            + (3.438906e-03) * pwm**2
+            + (-1.882959e00) * pwm
+            + 464.5145
+        )
     else:
         deg = 80.63
     return math.radians(deg)
@@ -81,6 +95,20 @@ def rad_to_calf_pwm(angle_rad: float, leg: str = "FL") -> float:
             + (-6.740575e00) * deg
             + 874.9579
         )
+    elif leg in ("FR", "BR"):
+        return (
+            (1.072350e-04) * deg**3
+            + (-3.004986e-02) * deg**2
+            + (6.277253e00) * deg
+            + 133.0520
+        )
+    elif leg == "BL":
+        return (
+            (4.259231e-04) * deg**3
+            + (-1.121981e-01) * deg**2
+            + (5.751157e00) * deg
+            + 549.7928
+        )
     return 500.0
 
 
@@ -93,9 +121,22 @@ NEUTRAL_PWM = {
     10: 500, 11: 700, 12: 500, # BL hip, thigh, calf
 }
 
+SERVO_IDS = {
+    "FR_hip": 1, "FR_thigh": 2, "FR_calf": 3,
+    "FL_hip": 4, "FL_thigh": 5, "FL_calf": 6,
+    "BR_hip": 7, "BR_thigh": 8, "BR_calf": 9,
+    "BL_hip": 10, "BL_thigh": 11, "BL_calf": 12,
+}
+
 CLAMPS_PWM = {
+    "FR_calf": (450, 505),
     "FL_calf": (480, 550),
+    "BR_calf": (450, 505),
+    "BL_calf": (480, 545),
+    "FR_thigh": (260, 340),
     "FL_thigh": (632, 710),
+    "BR_thigh": (260, 340),
+    "BL_thigh": (632, 710),
 }
 
 
@@ -169,7 +210,7 @@ def run_benchmark(leg: str = "FL", joint: str = "calf", load: str = "unloaded",
     print("=" * 75)
 
     board = None
-    target_sid = 6 if (leg == "FL" and joint == "calf") else 5
+    target_sid = SERVO_IDS[f"{leg}_{joint}"]
     clamp_min, clamp_max = CLAMPS_PWM[f"{leg}_{joint}"]
 
     if not mock:
@@ -250,13 +291,17 @@ def run_benchmark(leg: str = "FL", joint: str = "calf", load: str = "unloaded",
 
                 # Convert target delta to PWM command
                 if joint == "calf":
-                    # Nominal calf neutral is 515 PWM
-                    cn_rad = calf_pwm_to_rad(515.0, leg=leg)
+                    neutral_val = float(NEUTRAL_PWM[target_sid])
+                    cn_rad = calf_pwm_to_rad(neutral_val, leg=leg)
                     # Policy/CPG convention: command is relative to neutral
                     cmd_pwm = rad_to_calf_pwm(cn_rad - target_delta_rad, leg=leg)
                 else:
-                    # Thigh: positive target is forward (PWM < 700 on FL)
-                    cmd_pwm = -(target_delta_rad) * RAD_TO_PWM + 700.0
+                    neutral_val = float(NEUTRAL_PWM[target_sid])
+                    # Thigh: positive target is forward
+                    if leg in ("FL", "BL"):
+                        cmd_pwm = -(target_delta_rad) * RAD_TO_PWM + neutral_val
+                    else:
+                        cmd_pwm = +(target_delta_rad) * RAD_TO_PWM + neutral_val
 
                 # Enforce physical software safety clamps
                 cmd_pwm_clamped = int(np.clip(cmd_pwm, clamp_min, clamp_max))
@@ -286,7 +331,8 @@ def run_benchmark(leg: str = "FL", joint: str = "calf", load: str = "unloaded",
 
                 # Convert readback PWM to true linkage angle (rad)
                 if joint == "calf":
-                    cn_rad = calf_pwm_to_rad(515.0, leg=leg)
+                    neutral_pwm = float(NEUTRAL_PWM.get(target_sid, 500.0))
+                    cn_rad = calf_pwm_to_rad(neutral_pwm, leg=leg)
                     q_meas_rad = float(cn_rad - calf_pwm_to_rad(float(read_pwm), leg=leg))
                 else:
                     q_meas_rad = float(-(read_pwm - 700.0) / RAD_TO_PWM)
@@ -335,7 +381,7 @@ def run_benchmark(leg: str = "FL", joint: str = "calf", load: str = "unloaded",
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="ROSPug H1 Hardware Actuator Benchmark")
-    parser.add_argument("--leg", type=str, default="FL", choices=["FL", "FR"], help="Leg to test")
+    parser.add_argument("--leg", type=str, default="FL", choices=["FL", "FR", "BL", "BR"], help="Leg to test")
     parser.add_argument("--joint", type=str, default="calf", choices=["calf", "thigh"], help="Joint to test")
     parser.add_argument("--load", type=str, default="unloaded", choices=["unloaded", "4.05N"], help="Stance load")
     parser.add_argument("--repeat", type=int, default=1, help="Repetition index (1-3)")

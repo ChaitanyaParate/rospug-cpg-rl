@@ -116,23 +116,46 @@ def run_calibration(leg="FL", joint="calf", data_dir=None, out_dir=None):
         out_dir = SCRIPT_DIR
     os.makedirs(out_dir, exist_ok=True)
 
-    cand_hw = os.path.join(data_dir, "h1_hw_benchmarks")
-    hw_dir = cand_hw if os.path.isdir(cand_hw) else data_dir
-
-    # Calibration dataset profiles: 0.5 Hz, 1.5 Hz sinusoids and step responses
+    cand_dirs = [
+        data_dir,
+        os.path.join(data_dir, "h1_benchmark"),
+        os.path.join(data_dir, "h1_hw_benchmarks"),
+        os.path.join(SCRIPT_DIR, "h1_benchmark"),
+        os.path.join(SCRIPT_DIR, "h1_hw_benchmarks"),
+    ]
+    hw_dir = data_dir
     cal_profiles = ["sine_f0.5", "sine_f1.5", "step_pos", "step_neg"]
-    all_files = os.listdir(hw_dir)
-    cal_files = [f for f in all_files if f.startswith(f"h1_hw_{leg}_{joint}_") and any(cp in f for cp in cal_profiles) and f.endswith(".jsonl")]
+    cal_files = []
+    for cd in cand_dirs:
+        if cd and os.path.isdir(cd):
+            found = [f for f in os.listdir(cd) if f.startswith(f"h1_hw_{leg}_{joint}_") and any(cp in f for cp in cal_profiles) and f.endswith(".jsonl")]
+            if found:
+                hw_dir = cd
+                cal_files = found
+                break
 
-    print(f"  Found {len(cal_files)} calibration dataset files.")
+    print(f"  Found {len(cal_files)} calibration dataset files in {hw_dir}.")
+
+def get_q_meas(r, leg="FL", joint="calf"):
+    if joint == "calf" and "readback_pwm" in r:
+        try:
+            from h1_hw_benchmark import calf_pwm_to_rad, NEUTRAL_PWM, SERVO_IDS
+            sid = SERVO_IDS.get(f"{leg}_calf", 6)
+            n_pwm = float(NEUTRAL_PWM.get(sid, 500.0 if leg != "FL" else 515.0))
+            cn_rad = calf_pwm_to_rad(n_pwm, leg=leg)
+            return float(cn_rad - calf_pwm_to_rad(float(r["readback_pwm"]), leg=leg))
+        except Exception:
+            pass
+    return r.get("q_meas_rad", 0.0)
+
 
     # In case fewer files exist, load available or generate mock calibration pool
     data_pool = []
     if cal_files:
         for cf in cal_files:
             _, rows = load_jsonl(os.path.join(hw_dir, cf))
-            u = np.array([r["u_cmd_rad"] for r in rows])
-            y = np.array([r["q_meas_rad"] for r in rows])
+            u = np.array([r["u_cmd_rad"] for r in rows if "u_cmd_rad" in r])
+            y = np.array([get_q_meas(r, leg=leg, joint=joint) for r in rows if "u_cmd_rad" in r])
             data_pool.append({"u": u, "y": y, "file": cf})
     else:
         print("  Generating synthetic calibration dataset folds for demonstration...")
@@ -166,36 +189,25 @@ def run_calibration(leg="FL", joint="calf", data_dir=None, out_dir=None):
         val_idx = folds[fold_idx]
         train_idx = [i for i in indices if i not in val_idx]
 
-        train_u = np.concatenate([data_pool[i]["u"] for i in train_idx])
-        train_y = np.concatenate([data_pool[i]["y"] for i in train_idx])
-        val_u = np.concatenate([data_pool[i]["u"] for i in val_idx])
-        val_y = np.concatenate([data_pool[i]["y"] for i in val_idx])
-
         # 1. Fit Model A: tau in [0.005, 0.200]
         def loss_a(p):
-            y_pred = simulate_model_a(p[0], train_u, dt)
-            return np.mean((train_y - y_pred)**2)
+            return sum(np.mean((data_pool[i]["y"] - simulate_model_a(p[0], data_pool[i]["u"], dt))**2) for i in train_idx)
         res_a = scipy.optimize.minimize(loss_a, [0.040], bounds=[(0.005, 0.200)])
-        val_pred_a = simulate_model_a(res_a.x[0], val_u, dt)
-        rmse_a = math.sqrt(np.mean((val_y - val_pred_a)**2))
+        rmse_a = math.sqrt(np.mean([np.mean((data_pool[i]["y"] - simulate_model_a(res_a.x[0], data_pool[i]["u"], dt))**2) for i in val_idx]))
         cv_scores["Model_A"].append(rmse_a)
 
         # 2. Fit Model B: delay in [0.0, 0.100], tau in [0.005, 0.200]
         def loss_b(p):
-            y_pred = simulate_model_b(p, train_u, dt)
-            return np.mean((train_y - y_pred)**2)
+            return sum(np.mean((data_pool[i]["y"] - simulate_model_b(p, data_pool[i]["u"], dt))**2) for i in train_idx)
         res_b = scipy.optimize.minimize(loss_b, [0.015, 0.035], bounds=[(0.000, 0.100), (0.005, 0.200)])
-        val_pred_b = simulate_model_b(res_b.x, val_u, dt)
-        rmse_b = math.sqrt(np.mean((val_y - val_pred_b)**2))
+        rmse_b = math.sqrt(np.mean([np.mean((data_pool[i]["y"] - simulate_model_b(res_b.x, data_pool[i]["u"], dt))**2) for i in val_idx]))
         cv_scores["Model_B"].append(rmse_b)
 
         # 3. Fit Model C: wn in [5, 50], zeta in [0.3, 1.5]
         def loss_c(p):
-            y_pred = simulate_model_c(p, train_u, dt)
-            return np.mean((train_y - y_pred)**2)
+            return sum(np.mean((data_pool[i]["y"] - simulate_model_c(p, data_pool[i]["u"], dt))**2) for i in train_idx)
         res_c = scipy.optimize.minimize(loss_c, [20.0, 0.8], bounds=[(5.0, 60.0), (0.3, 2.0)])
-        val_pred_c = simulate_model_c(res_c.x, val_u, dt)
-        rmse_c = math.sqrt(np.mean((val_y - val_pred_c)**2))
+        rmse_c = math.sqrt(np.mean([np.mean((data_pool[i]["y"] - simulate_model_c(res_c.x, data_pool[i]["u"], dt))**2) for i in val_idx]))
         cv_scores["Model_C"].append(rmse_c)
 
     mean_scores = {m: float(np.mean(cv_scores[m])) for m in cv_scores}
@@ -211,20 +223,17 @@ def run_calibration(leg="FL", joint="calf", data_dir=None, out_dir=None):
     print(f"\n  Winning Architecture: {winning_model} (Minimum Cross-Validation RMSE)")
 
     # Fit winning architecture on the full calibration dataset
-    full_u = np.concatenate([d["u"] for d in data_pool])
-    full_y = np.concatenate([d["y"] for d in data_pool])
-
     if winning_model == "Model_A":
-        res_final = scipy.optimize.minimize(lambda p: np.mean((full_y - simulate_model_a(p[0], full_u, dt))**2), [0.04], bounds=[(0.005, 0.200)])
+        res_final = scipy.optimize.minimize(lambda p: sum(np.mean((d["y"] - simulate_model_a(p[0], d["u"], dt))**2) for d in data_pool), [0.04], bounds=[(0.005, 0.200)])
         fitted_params = {"tau_s": round(float(res_final.x[0]), 5)}
     elif winning_model == "Model_B":
-        res_final = scipy.optimize.minimize(lambda p: np.mean((full_y - simulate_model_b(p, full_u, dt))**2), [0.015, 0.035], bounds=[(0.000, 0.100), (0.005, 0.200)])
+        res_final = scipy.optimize.minimize(lambda p: sum(np.mean((d["y"] - simulate_model_b(p, d["u"], dt))**2) for d in data_pool), [0.015, 0.035], bounds=[(0.000, 0.100), (0.005, 0.200)])
         fitted_params = {
             "transport_delay_s": round(float(res_final.x[0]), 5),
             "tau_s": round(float(res_final.x[1]), 5),
         }
     else:
-        res_final = scipy.optimize.minimize(lambda p: np.mean((full_y - simulate_model_c(p, full_u, dt))**2), [20.0, 0.8], bounds=[(5.0, 60.0), (0.3, 2.0)])
+        res_final = scipy.optimize.minimize(lambda p: sum(np.mean((d["y"] - simulate_model_c(p, d["u"], dt))**2) for d in data_pool), [20.0, 0.8], bounds=[(5.0, 60.0), (0.3, 2.0)])
         fitted_params = {
             "omega_n_rad_s": round(float(res_final.x[0]), 3),
             "zeta": round(float(res_final.x[1]), 3),

@@ -652,8 +652,34 @@ class PugRLNode:
         self._dt = 1.0 / ctrl_hz
         self._actuator_tau = float(
             rospy.get_param("~actuator_tau", 0.04)
-        )  # 40ms servo latency
+        )  # 40ms servo latency (legacy fallback)
         self._k_roll = float(rospy.get_param("~k_roll", K_ROLL))
+
+        # ── Actuator Joint State Observer (H2 Calibrated 2nd-Order vs Nominal) ──
+        # Options: "calibrated_2nd_order", "nominal_1st_order"
+        self._observer_type = rospy.get_param("~observer_type", "calibrated_2nd_order")
+        self._observer_wn = float(rospy.get_param("~observer_wn", 22.492))
+        self._observer_zeta = float(rospy.get_param("~observer_zeta", 0.889))
+
+        # Precompute discrete bilinear / Tustin coefficients for Model C
+        _denom = (
+            (4.0 / (self._dt**2))
+            + (4.0 * self._observer_zeta * self._observer_wn / self._dt)
+            + (self._observer_wn**2)
+        )
+        self._obs_b0 = (self._observer_wn**2) / _denom
+        self._obs_b1 = (2.0 * self._observer_wn**2) / _denom
+        self._obs_b2 = (self._observer_wn**2) / _denom
+        self._obs_a1 = (-8.0 / (self._dt**2) + 2.0 * (self._observer_wn**2)) / _denom
+        self._obs_a2 = (
+            4.0 / (self._dt**2)
+            - 4.0 * self._observer_zeta * self._observer_wn / self._dt
+            + (self._observer_wn**2)
+        ) / _denom
+
+        rospy.loginfo(
+            f"[pug_rl] Joint Observer: type={self._observer_type}, wn={self._observer_wn:.3f} rad/s, zeta={self._observer_zeta:.3f}"
+        )
         # ── Recovery Gate parameters ───────────────────────────────────────────
         # Fail safe on hardware by default; can be explicitly disabled with the ROS param.
         self._enable_recovery_gate = bool(
@@ -765,6 +791,10 @@ class PugRLNode:
         # ── State buffers ──────────────────────────────────────────────────────
         self._joint_pos = np.zeros(12)
         self._joint_vel = np.zeros(12)
+        self._obs_u_prev1 = np.zeros(12, dtype=np.float64)
+        self._obs_u_prev2 = np.zeros(12, dtype=np.float64)
+        self._obs_y_prev1 = np.zeros(12, dtype=np.float64)
+        self._obs_y_prev2 = np.zeros(12, dtype=np.float64)
         self._rpy = np.zeros(3)  # roll, pitch, yaw
         self._imu_pitch_bias = (
             0.0  # physical IMU mounting offset (calibrated at startup)
@@ -1141,6 +1171,9 @@ class PugRLNode:
             "imu_gyro_units": "rad/s",
             "imu_attitude_estimator": "gyro_complementary_accel_gated",
             "actuator_tau": self._actuator_tau,
+            "observer_type": self._observer_type,
+            "observer_wn": self._observer_wn,
+            "observer_zeta": self._observer_zeta,
             "open_loop": self.open_loop,
             "open_loop_gait": self.open_loop_gait,
             "open_loop_omega_scale": self._cpg_omega_scale,
@@ -1363,6 +1396,10 @@ class PugRLNode:
             # Update internal state to match the confirmed hardware position.
             # _joint_pos must equal default_joint_pos so obs[12:24]=_joint_pos-default=0.
             self._joint_pos[:] = NEUTRAL_STAND
+            self._obs_u_prev1[:] = NEUTRAL_STAND
+            self._obs_u_prev2[:] = NEUTRAL_STAND
+            self._obs_y_prev1[:] = NEUTRAL_STAND
+            self._obs_y_prev2[:] = NEUTRAL_STAND
             # Fix 3: Set initial joint state timestamp on standup completion
             self._js_stamp = rospy.Time.now().to_sec()
             # Seed EMA from the actual standup PWMs to eliminate step-1 EMA artifact.
@@ -2155,9 +2192,23 @@ class PugRLNode:
                 rospy.logerr(f"[pug_rl] Hardware write failed during step: {e}")
 
             # Software actuator model (no encoders on PWM servos)
-            # First-order LPF simulates 40ms servo lag for obs feedback
-            alpha = self._dt / (self._actuator_tau + self._dt)
-            new_pos = (1.0 - alpha) * self._joint_pos + alpha * ctrl
+            if self._observer_type == "calibrated_2nd_order":
+                new_pos = (
+                    self._obs_b0 * ctrl
+                    + self._obs_b1 * self._obs_u_prev1
+                    + self._obs_b2 * self._obs_u_prev2
+                    - self._obs_a1 * self._obs_y_prev1
+                    - self._obs_a2 * self._obs_y_prev2
+                )
+                self._obs_u_prev2[:] = self._obs_u_prev1
+                self._obs_u_prev1[:] = ctrl
+                self._obs_y_prev2[:] = self._obs_y_prev1
+                self._obs_y_prev1[:] = new_pos
+            else:
+                # First-order LPF simulates 40ms servo lag for obs feedback
+                alpha = self._dt / (self._actuator_tau + self._dt)
+                new_pos = (1.0 - alpha) * self._joint_pos + alpha * ctrl
+
             self._joint_vel[:] = (new_pos - self._joint_pos) / self._dt
             self._joint_pos[:] = new_pos
             # Fix 3: Update js_stamp on every software joint step so timestamp is never 0 on hardware
@@ -2348,6 +2399,10 @@ class PugRLNode:
                     self._recovery_stable_since = None
                     self._prev_action[:] = 0.0  # Clear biased history
                     self._prev_action_bounded[:] = 0.0  # Clear biased history
+                    self._obs_u_prev1[:] = self._joint_pos
+                    self._obs_u_prev2[:] = self._joint_pos
+                    self._obs_y_prev1[:] = self._joint_pos
+                    self._obs_y_prev2[:] = self._joint_pos
                     # Block re-entry for 1.0s so servo vibrations from the
                     # recovery command don't instantly re-trip the gate.
                     self._recovery_cooldown_until = now + 1.0
@@ -3129,4 +3184,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v152--
+# EOF - v153--

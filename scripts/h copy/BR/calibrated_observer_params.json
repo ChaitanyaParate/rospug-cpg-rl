@@ -1,0 +1,17 @@
+{
+  "timestamp": "2023-03-02 21:12:33",
+  "leg": "BR",
+  "joint": "calf",
+  "k_folds": 5,
+  "cv_validation_rmse_deg": {
+    "Model_A": 5.678,
+    "Model_B": 5.678,
+    "Model_C": 5.6623
+  },
+  "winning_model_architecture": "Model_C",
+  "fitted_parameters": {
+    "omega_n_rad_s": 26.698,
+    "zeta": 2.0
+  },
+  "frozen_status": "FROZEN (Ready for single-pass evaluation on held-out dataset)"
+}

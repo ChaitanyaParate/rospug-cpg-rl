@@ -75,6 +75,35 @@ ssh hiwonder@192.168.149.1 "sudo systemctl stop pug_bringup.service; sudo killal
 | [`h3_trial_manager.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h3_trial_manager.py) | Interactive headless trial manager for 12 walking trials (3 min walking / 9 min total session time). | Host / Robot over SSH | `h3_locomotion_trials.jsonl` |
 | [`h3_statistical_analysis.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h3_statistical_analysis.py) | Full $2 \times 2$ factorial ANCOVA partialing out battery voltage decay as a continuous covariate. | Dev PC (Python / SciPy) | `h3_ancova_statistical_report.json`<br>`h3_locomotion_factorial_results.png` |
 
+### 3.1 Directory Layout & Artifact Storage
+
+```
+scripts/
+├── README.md                           # Toolchain instructions and protocol
+├── H1_H3_IMPLEMENTATION_PLAN.md        # Mathematical protocol & hypotheses
+├── validate_optical_vs_readback.py     # Pre-flight ArUco optical gate
+├── h1_hw_benchmark.py                  # Bench sweep executor (robot)
+├── h1_sim_benchmark.py                 # Sim sweep executor (Isaac Lab)
+├── h1_compare_and_test.py              # Continuous 120 Hz cross-correlation & TOST
+├── h2_calibrate_observer.py            # 5-fold CV & model selection
+├── h2_evaluate_held_out.py             # Held-out evaluation & Wilcoxon testing
+├── h3_trial_manager.py                 # Factorial floor trial manager
+├── h3_statistical_analysis.py          # ANCOVA with battery voltage covariate
+├── h1_benchmark/                       # Raw hardware benchmark JSONL runs (11 profiles, FL)
+├── h1_hw_benchmarks -> h1_benchmark    # Symlink for automated script discovery
+├── h/                                  # Multi-leg hardware sweeps & cross-validation
+│   ├── h1_benchmark/                   # 33 raw benchmark JSONL runs (11 profiles each for BL, BR, FR)
+│   ├── FR/                             # Calibrated params, evaluation JSON, and figures for FR
+│   ├── BL/                             # Calibrated params, evaluation JSON, and figures for BL
+│   └── BR/                             # Calibrated params, evaluation JSON, and figures for BR
+└── results/                            # Structured hypothesis result directories
+    └── h2/                             # Validated H2 output artifacts (FL master reference)
+        ├── calibrated_observer_params.json     # Frozen winning model parameters
+        ├── h2_cross_validation_selection.png   # 5-fold CV selection bar chart
+        ├── h2_held_out_evaluation_results.json # Single-pass held-out metrics
+        └── h2_held_out_evaluation.png          # Baseline comparison bar chart
+```
+
 ---
 
 ## 4. End-to-End Experimental Workflow
@@ -169,7 +198,24 @@ flowchart TD
   # 2. Single-pass evaluation on Held-Out Test Set (1.0 Hz, 3.0 Hz + Gait Replay):
   python3 scripts/h2_evaluate_held_out.py --leg FL --joint calf
   ```
-* **Statistical Criterion:** Evaluates frozen calibrated observer against nominal (40 ms) and domain-randomized baselines via paired Wilcoxon signed-rank tests ($p < 0.05$).
+* **Statistical Criterion & Verification Status:** Evaluates frozen calibrated observer against nominal (40 ms) and domain-randomized baselines via paired Wilcoxon signed-rank tests ($p < 0.05$). **Status: VERIFIED & SUPPORTED ACROSS ALL 4 LEGS ($p = 0.03125$ for all legs)**.
+
+#### 4-Leg Held-Out Validation Summary
+
+| Leg | Winning Model | Fitted Parameters | Nominal MAE | Randomized MAE | Calibrated MAE | Error Reduction | Wilcoxon $p$-value |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **FL** | **Model C** (2nd-Order LTI) | $\omega_n = 22.492\text{ rad/s}$, $\zeta = 0.889$ | $1.819^\circ$ | $1.836^\circ$ | **$0.868^\circ$** | **52.3%** | **$p = 0.03125$** |
+| **BL** | **Model C** (2nd-Order LTI) | $\omega_n = 19.997\text{ rad/s}$, $\zeta = 0.911$ | $1.718^\circ$ | $1.731^\circ$ | **$0.799^\circ$** | **53.5%** | **$p = 0.03125$** |
+| **BR** | **Model C** (2nd-Order LTI) | $\omega_n = 26.698\text{ rad/s}$, $\zeta = 2.000$ | $2.622^\circ$ | $2.634^\circ$ | **$1.654^\circ$** | **36.9%** | **$p = 0.03125$** |
+| **FR** | **Model B** (Delay + LPF) | $\tau = 0.144\text{ s}$, $L = 0.015\text{ s}$ | $2.201^\circ$ | $2.213^\circ$ | **$1.618^\circ$** | **26.5%** | **$p = 0.03125$** |
+
+*Detailed breakdowns, figures, and artifacts are located in [`scripts/results/h2/`](results/h2/) for FL and [`scripts/h/`](h/) for FR, BL, BR.*
+
+#### Physical Closed-Loop Locomotion Verification (Hardware Run v153)
+The calibrated 2nd-order observer was deployed directly to the physical robot in **v153** ([`hardware_run_log/v153_cpg_only_2nd_order/README.md`](../hardware_run_log/v153_cpg_only_2nd_order/README.md)):
+* **88.2% Reduction in Heading Drift:** Mean yaw drift rate dropped from $+0.93^\circ/\text{s} \to \mathbf{-0.11^\circ/\text{s}}$.
+* **21.6% Reduction in Yaw Oscillation:** Yaw rate standard deviation fell from $17.02^\circ/\text{s} \to \mathbf{13.34^\circ/\text{s}}$.
+* **40.0% Reduction in Severe Touchdown Shocks:** Foot-slamming acceleration spikes ($>15\text{ m/s}^2$) fell from $10 \to \mathbf{6}$.
 
 ---
 

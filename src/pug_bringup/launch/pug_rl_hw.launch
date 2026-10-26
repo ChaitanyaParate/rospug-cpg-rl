@@ -52,6 +52,10 @@
   <arg name="enable_recovery_gate" default="false"/>
   <!-- Roll compensation gain: 0.35 default provides proportional hip counter-torque (matches rospug_env_cfg.py) -->
   <arg name="k_roll" default="0.35"/>
+  <!-- Actuator joint observer configuration (H2 calibrated 2nd-order vs nominal 1st-order) -->
+  <arg name="observer_type" default="calibrated_2nd_order"/>
+  <arg name="observer_wn"   default="22.492"/>
+  <arg name="observer_zeta" default="0.889"/>
 
   <!-- RL inference node - owns Board() serial connection directly.
        IMU is polled via board.get_imu() inside the node.
@@ -77,6 +81,9 @@
     <param name="open_loop_omega_scale" value="$(arg open_loop_omega_scale)"/>
     <param name="enable_recovery_gate" value="$(arg enable_recovery_gate)"/>
     <param name="k_roll"        value="$(arg k_roll)"/>
+    <param name="observer_type" value="$(arg observer_type)"/>
+    <param name="observer_wn"   value="$(arg observer_wn)"/>
+    <param name="observer_zeta" value="$(arg observer_zeta)"/>
     <!-- Startup ramp: linearly scale CPG from 0→100% over N steps.
          At ctrl_hz=20: 40 steps = 2s ramp. -->
     <param name="startup_ramp_steps" value="40"/>

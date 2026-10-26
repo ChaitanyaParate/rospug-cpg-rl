@@ -77,6 +77,17 @@ def simulate_delayed_lpf(delay_s, tau, u_arr, dt=0.05):
     return y
 
 
+def simulate_model_c(wn, zeta, u_arr, dt=0.05):
+    import scipy.signal
+    num = [wn**2]
+    den = [1.0, 2.0 * zeta * wn, wn**2]
+    try:
+        sys_d = scipy.signal.cont2discrete((num, den), dt, method="bilinear")
+        return scipy.signal.lfilter(sys_d[0].flatten(), sys_d[1].flatten(), u_arr)
+    except Exception:
+        return np.zeros_like(u_arr)
+
+
 def run_held_out_evaluation(leg="FL", joint="calf", data_dir=None, params_file=None, out_dir=None):
     print("=" * 75)
     print("  ROSPug H2 Evaluation: Single-Pass Testing on Held-Out Test Set")
@@ -90,7 +101,17 @@ def run_held_out_evaluation(leg="FL", joint="calf", data_dir=None, params_file=N
     os.makedirs(out_dir, exist_ok=True)
 
     if params_file is None:
-        params_file = os.path.join(data_dir, "calibrated_observer_params.json")
+        cand_params = [
+            os.path.join(data_dir, "calibrated_observer_params.json"),
+            os.path.join(out_dir, "calibrated_observer_params.json"),
+            os.path.join(SCRIPT_DIR, "calibrated_observer_params.json"),
+        ]
+        for cp in cand_params:
+            if os.path.exists(cp):
+                params_file = cp
+                break
+        if params_file is None:
+            params_file = os.path.join(SCRIPT_DIR, "calibrated_observer_params.json")
 
     if not os.path.exists(params_file):
         print(f"ERROR: Calibrated params file not found: {params_file}. Run h2_calibrate_observer.py first.")
@@ -103,25 +124,46 @@ def run_held_out_evaluation(leg="FL", joint="calf", data_dir=None, params_file=N
     params = cal_meta["fitted_parameters"]
     print(f"  Loaded FROZEN Observer: {arch} | Parameters: {params}")
 
-    cand_hw = os.path.join(data_dir, "h1_hw_benchmarks")
-    hw_dir = cand_hw if os.path.isdir(cand_hw) else data_dir
+    cand_dirs = [
+        data_dir,
+        os.path.join(data_dir, "h1_benchmark"),
+        os.path.join(data_dir, "h1_hw_benchmarks"),
+        os.path.join(SCRIPT_DIR, "h1_benchmark"),
+        os.path.join(SCRIPT_DIR, "h1_hw_benchmarks"),
+    ]
+    hw_dir = data_dir
     held_out_keywords = ["sine_f1.0", "sine_f3.0", "gait_replay"]
-
     held_out_files = []
-    if os.path.exists(hw_dir):
-        all_files = os.listdir(hw_dir)
-        held_out_files = [f for f in all_files if f.startswith(f"h1_hw_{leg}_{joint}_") and any(hk in f for hk in held_out_keywords) and f.endswith(".jsonl")]
+    for cd in cand_dirs:
+        if cd and os.path.isdir(cd):
+            found = [f for f in os.listdir(cd) if f.startswith(f"h1_hw_{leg}_{joint}_") and any(hk in f for hk in held_out_keywords) and f.endswith(".jsonl")]
+            if found:
+                hw_dir = cd
+                held_out_files = found
+                break
 
     print(f"  Found {len(held_out_files)} held-out hardware files in {hw_dir}.")
 
     dt = 0.05
     test_runs = []
 
+    def get_q_meas(r, leg="FL", joint="calf"):
+        if joint == "calf" and "readback_pwm" in r:
+            try:
+                from h1_hw_benchmark import calf_pwm_to_rad, NEUTRAL_PWM, SERVO_IDS
+                sid = SERVO_IDS.get(f"{leg}_calf", 6)
+                n_pwm = float(NEUTRAL_PWM.get(sid, 500.0 if leg != "FL" else 515.0))
+                cn_rad = calf_pwm_to_rad(n_pwm, leg=leg)
+                return float(cn_rad - calf_pwm_to_rad(float(r["readback_pwm"]), leg=leg))
+            except Exception:
+                pass
+        return r.get("q_meas_rad", 0.0)
+
     if held_out_files:
         for hf in held_out_files:
             _, rows = load_jsonl(os.path.join(hw_dir, hf))
-            u = np.array([r["u_cmd_rad"] for r in rows])
-            y = np.array([r["q_meas_rad"] for r in rows])
+            u = np.array([r["u_cmd_rad"] for r in rows if "u_cmd_rad" in r])
+            y = np.array([get_q_meas(r, leg=leg, joint=joint) for r in rows if "u_cmd_rad" in r])
             test_runs.append({"name": hf.replace(".jsonl", ""), "u": u, "y_meas": y})
     else:
         print("  Generating held-out test suite (1.0 Hz, 3.0 Hz, gait replay) for evaluation...")
@@ -159,6 +201,8 @@ def run_held_out_evaluation(leg="FL", joint="calf", data_dir=None, params_file=N
             pred_cal = simulate_lpf(params["tau_s"], u, dt)
         elif arch == "Model_B":
             pred_cal = simulate_delayed_lpf(params["transport_delay_s"], params["tau_s"], u, dt)
+        elif arch == "Model_C":
+            pred_cal = simulate_model_c(params["omega_n_rad_s"], params["zeta"], u, dt)
         else:
             pred_cal = simulate_lpf(params.get("tau_s", 0.038), u, dt)
 
