@@ -1,0 +1,262 @@
+{
+  "FL": {
+    "calibration_parameters": {
+      "static_bias_deg": -0.302,
+      "model_a_tau_opt_s": 0.0861,
+      "model_b_tau_opt_with_1del_s": 0.0387,
+      "model_c_wn_rad_s": 19.779,
+      "model_c_zeta": 0.829,
+      "model_c_tau_eff_s": 0.0838
+    },
+    "held_out_mean_mae_deg": {
+      "nominal_40ms": 1.851,
+      "tuned_1st_order": 1.432,
+      "nominal_plus_1delay": 0.961,
+      "tuned_plus_1delay": 0.962,
+      "calibrated_2nd_order": 0.907
+    },
+    "error_reduction_pct": {
+      "calibrated_vs_nominal": 51.0,
+      "calibrated_vs_tuned_1st": 36.7,
+      "nominal_plus_1del_vs_nominal": 48.1,
+      "tuned_1st_vs_nominal": 22.6
+    },
+    "per_held_details": [
+      {
+        "profile": "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 1.131,
+        "mae_tuned_1st_deg": 0.949,
+        "mae_nom_plus_1del_deg": 0.787,
+        "mae_tuned_plus_1del_deg": 0.786,
+        "mae_model_c_2nd_deg": 0.782
+      },
+      {
+        "profile": "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 0.59,
+        "mae_tuned_1st_deg": 0.457,
+        "mae_nom_plus_1del_deg": 0.371,
+        "mae_tuned_plus_1del_deg": 0.356,
+        "mae_model_c_2nd_deg": 0.337
+      },
+      {
+        "profile": "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 1.108,
+        "mae_tuned_1st_deg": 0.8,
+        "mae_nom_plus_1del_deg": 0.514,
+        "mae_tuned_plus_1del_deg": 0.509,
+        "mae_model_c_2nd_deg": 0.498
+      },
+      {
+        "profile": "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 2.483,
+        "mae_tuned_1st_deg": 1.917,
+        "mae_nom_plus_1del_deg": 1.087,
+        "mae_tuned_plus_1del_deg": 1.093,
+        "mae_model_c_2nd_deg": 0.995
+      },
+      {
+        "profile": "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 3.942,
+        "mae_tuned_1st_deg": 3.038,
+        "mae_nom_plus_1del_deg": 2.047,
+        "mae_tuned_plus_1del_deg": 2.066,
+        "mae_model_c_2nd_deg": 1.924
+      }
+    ]
+  },
+  "FR": {
+    "calibration_parameters": {
+      "static_bias_deg": 0.216,
+      "model_a_tau_opt_s": 0.0927,
+      "model_b_tau_opt_with_1del_s": 0.045,
+      "model_c_wn_rad_s": 17.345,
+      "model_c_zeta": 0.763,
+      "model_c_tau_eff_s": 0.0879
+    },
+    "held_out_mean_mae_deg": {
+      "nominal_40ms": 1.85,
+      "tuned_1st_order": 1.292,
+      "nominal_plus_1delay": 0.715,
+      "tuned_plus_1delay": 0.733,
+      "calibrated_2nd_order": 0.719
+    },
+    "error_reduction_pct": {
+      "calibrated_vs_nominal": 61.1,
+      "calibrated_vs_tuned_1st": 44.4,
+      "nominal_plus_1del_vs_nominal": 61.4,
+      "tuned_1st_vs_nominal": 30.2
+    },
+    "per_held_details": [
+      {
+        "profile": "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 1.179,
+        "mae_tuned_1st_deg": 0.707,
+        "mae_nom_plus_1del_deg": 0.283,
+        "mae_tuned_plus_1del_deg": 0.332,
+        "mae_model_c_2nd_deg": 0.32
+      },
+      {
+        "profile": "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 0.781,
+        "mae_tuned_1st_deg": 0.5,
+        "mae_nom_plus_1del_deg": 0.241,
+        "mae_tuned_plus_1del_deg": 0.287,
+        "mae_model_c_2nd_deg": 0.269
+      },
+      {
+        "profile": "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 1.319,
+        "mae_tuned_1st_deg": 0.794,
+        "mae_nom_plus_1del_deg": 0.403,
+        "mae_tuned_plus_1del_deg": 0.417,
+        "mae_model_c_2nd_deg": 0.407
+      },
+      {
+        "profile": "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 2.31,
+        "mae_tuned_1st_deg": 1.718,
+        "mae_nom_plus_1del_deg": 0.899,
+        "mae_tuned_plus_1del_deg": 0.887,
+        "mae_model_c_2nd_deg": 0.865
+      },
+      {
+        "profile": "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 3.662,
+        "mae_tuned_1st_deg": 2.742,
+        "mae_nom_plus_1del_deg": 1.748,
+        "mae_tuned_plus_1del_deg": 1.742,
+        "mae_model_c_2nd_deg": 1.734
+      }
+    ]
+  },
+  "BL": {
+    "calibration_parameters": {
+      "static_bias_deg": -0.267,
+      "model_a_tau_opt_s": 0.0876,
+      "model_b_tau_opt_with_1del_s": 0.0396,
+      "model_c_wn_rad_s": 21.054,
+      "model_c_zeta": 0.895,
+      "model_c_tau_eff_s": 0.0851
+    },
+    "held_out_mean_mae_deg": {
+      "nominal_40ms": 1.922,
+      "tuned_1st_order": 1.35,
+      "nominal_plus_1delay": 0.921,
+      "tuned_plus_1delay": 0.921,
+      "calibrated_2nd_order": 0.916
+    },
+    "error_reduction_pct": {
+      "calibrated_vs_nominal": 52.3,
+      "calibrated_vs_tuned_1st": 32.1,
+      "nominal_plus_1del_vs_nominal": 52.0,
+      "tuned_1st_vs_nominal": 29.8
+    },
+    "per_held_details": [
+      {
+        "profile": "h1_hw_BL_calf_gait_replay_v137_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 1.5,
+        "mae_tuned_1st_deg": 0.928,
+        "mae_nom_plus_1del_deg": 0.793,
+        "mae_tuned_plus_1del_deg": 0.794,
+        "mae_model_c_2nd_deg": 0.786
+      },
+      {
+        "profile": "h1_hw_BL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 0.766,
+        "mae_tuned_1st_deg": 0.486,
+        "mae_nom_plus_1del_deg": 0.277,
+        "mae_tuned_plus_1del_deg": 0.275,
+        "mae_model_c_2nd_deg": 0.268
+      },
+      {
+        "profile": "h1_hw_BL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 1.438,
+        "mae_tuned_1st_deg": 0.84,
+        "mae_nom_plus_1del_deg": 0.478,
+        "mae_tuned_plus_1del_deg": 0.478,
+        "mae_model_c_2nd_deg": 0.474
+      },
+      {
+        "profile": "h1_hw_BL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 2.267,
+        "mae_tuned_1st_deg": 1.723,
+        "mae_nom_plus_1del_deg": 1.184,
+        "mae_tuned_plus_1del_deg": 1.184,
+        "mae_model_c_2nd_deg": 1.185
+      },
+      {
+        "profile": "h1_hw_BL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 3.636,
+        "mae_tuned_1st_deg": 2.772,
+        "mae_nom_plus_1del_deg": 1.875,
+        "mae_tuned_plus_1del_deg": 1.876,
+        "mae_model_c_2nd_deg": 1.868
+      }
+    ]
+  },
+  "BR": {
+    "calibration_parameters": {
+      "static_bias_deg": 0.167,
+      "model_a_tau_opt_s": 0.1079,
+      "model_b_tau_opt_with_1del_s": 0.0589,
+      "model_c_wn_rad_s": 13.679,
+      "model_c_zeta": 0.649,
+      "model_c_tau_eff_s": 0.0949
+    },
+    "held_out_mean_mae_deg": {
+      "nominal_40ms": 2.447,
+      "tuned_1st_order": 1.71,
+      "nominal_plus_1delay": 1.18,
+      "tuned_plus_1delay": 1.098,
+      "calibrated_2nd_order": 0.804
+    },
+    "error_reduction_pct": {
+      "calibrated_vs_nominal": 67.1,
+      "calibrated_vs_tuned_1st": 52.9,
+      "nominal_plus_1del_vs_nominal": 51.8,
+      "tuned_1st_vs_nominal": 30.1
+    },
+    "per_held_details": [
+      {
+        "profile": "h1_hw_BR_calf_gait_replay_v137_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 1.704,
+        "mae_tuned_1st_deg": 1.098,
+        "mae_nom_plus_1del_deg": 0.595,
+        "mae_tuned_plus_1del_deg": 0.646,
+        "mae_model_c_2nd_deg": 0.33
+      },
+      {
+        "profile": "h1_hw_BR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 1.241,
+        "mae_tuned_1st_deg": 0.854,
+        "mae_nom_plus_1del_deg": 0.466,
+        "mae_tuned_plus_1del_deg": 0.519,
+        "mae_model_c_2nd_deg": 0.342
+      },
+      {
+        "profile": "h1_hw_BR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 1.889,
+        "mae_tuned_1st_deg": 1.149,
+        "mae_nom_plus_1del_deg": 0.681,
+        "mae_tuned_plus_1del_deg": 0.622,
+        "mae_model_c_2nd_deg": 0.398
+      },
+      {
+        "profile": "h1_hw_BR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 3.142,
+        "mae_tuned_1st_deg": 2.306,
+        "mae_nom_plus_1del_deg": 1.839,
+        "mae_tuned_plus_1del_deg": 1.608,
+        "mae_model_c_2nd_deg": 1.158
+      },
+      {
+        "profile": "h1_hw_BR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl",
+        "mae_nominal_40ms_deg": 4.261,
+        "mae_tuned_1st_deg": 3.141,
+        "mae_nom_plus_1del_deg": 2.321,
+        "mae_tuned_plus_1del_deg": 2.097,
+        "mae_model_c_2nd_deg": 1.794
+      }
+    ]
+  }
+}

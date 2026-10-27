@@ -1,17 +1,1 @@
-{
-  "timestamp": "2026-10-26 12:06:06",
-  "leg": "FL",
-  "joint": "calf",
-  "k_folds": 5,
-  "cv_validation_rmse_deg": {
-    "Model_A": 0.6761,
-    "Model_B": 0.6761,
-    "Model_C": 0.5472
-  },
-  "winning_model_architecture": "Model_C",
-  "fitted_parameters": {
-    "omega_n_rad_s": 22.492,
-    "zeta": 0.889
-  },
-  "frozen_status": "FROZEN (Ready for single-pass evaluation on held-out dataset)"
-}
+results/h2/calibrated_observer_params.json

@@ -103,6 +103,19 @@ def simulate_model_c(params, u_arr, dt=0.05):
         return np.zeros_like(u_arr)
 
 
+def get_q_meas(r, leg="FL", joint="calf"):
+    if joint == "calf" and "readback_pwm" in r:
+        try:
+            from h1_hw_benchmark import calf_pwm_to_rad, NEUTRAL_PWM, SERVO_IDS
+            sid = SERVO_IDS.get(f"{leg}_calf", 6)
+            n_pwm = float(NEUTRAL_PWM.get(sid, 500.0 if leg != "FL" else 515.0))
+            cn_rad = calf_pwm_to_rad(n_pwm, leg=leg)
+            return float(cn_rad - calf_pwm_to_rad(float(r["readback_pwm"]), leg=leg))
+        except Exception:
+            pass
+    return r.get("q_meas_rad", 0.0)
+
+
 # ── Calibration & Cross-Validation Runner ───────────────────────────────────────
 def run_calibration(leg="FL", joint="calf", data_dir=None, out_dir=None):
     print("=" * 75)
@@ -113,7 +126,7 @@ def run_calibration(leg="FL", joint="calf", data_dir=None, out_dir=None):
     if data_dir is None:
         data_dir = SCRIPT_DIR
     if out_dir is None:
-        out_dir = SCRIPT_DIR
+        out_dir = os.path.join(SCRIPT_DIR, "results", "h2")
     os.makedirs(out_dir, exist_ok=True)
 
     cand_dirs = [
@@ -135,19 +148,6 @@ def run_calibration(leg="FL", joint="calf", data_dir=None, out_dir=None):
                 break
 
     print(f"  Found {len(cal_files)} calibration dataset files in {hw_dir}.")
-
-def get_q_meas(r, leg="FL", joint="calf"):
-    if joint == "calf" and "readback_pwm" in r:
-        try:
-            from h1_hw_benchmark import calf_pwm_to_rad, NEUTRAL_PWM, SERVO_IDS
-            sid = SERVO_IDS.get(f"{leg}_calf", 6)
-            n_pwm = float(NEUTRAL_PWM.get(sid, 500.0 if leg != "FL" else 515.0))
-            cn_rad = calf_pwm_to_rad(n_pwm, leg=leg)
-            return float(cn_rad - calf_pwm_to_rad(float(r["readback_pwm"]), leg=leg))
-        except Exception:
-            pass
-    return r.get("q_meas_rad", 0.0)
-
 
     # In case fewer files exist, load available or generate mock calibration pool
     data_pool = []
@@ -203,10 +203,10 @@ def get_q_meas(r, leg="FL", joint="calf"):
         rmse_b = math.sqrt(np.mean([np.mean((data_pool[i]["y"] - simulate_model_b(res_b.x, data_pool[i]["u"], dt))**2) for i in val_idx]))
         cv_scores["Model_B"].append(rmse_b)
 
-        # 3. Fit Model C: wn in [5, 50], zeta in [0.3, 1.5]
+        # 3. Fit Model C: wn in [5, 60], zeta in [0.2, 3.5] (unpinned)
         def loss_c(p):
             return sum(np.mean((data_pool[i]["y"] - simulate_model_c(p, data_pool[i]["u"], dt))**2) for i in train_idx)
-        res_c = scipy.optimize.minimize(loss_c, [20.0, 0.8], bounds=[(5.0, 60.0), (0.3, 2.0)])
+        res_c = scipy.optimize.minimize(loss_c, [20.0, 0.8], bounds=[(5.0, 60.0), (0.2, 3.5)])
         rmse_c = math.sqrt(np.mean([np.mean((data_pool[i]["y"] - simulate_model_c(res_c.x, data_pool[i]["u"], dt))**2) for i in val_idx]))
         cv_scores["Model_C"].append(rmse_c)
 
@@ -233,7 +233,7 @@ def get_q_meas(r, leg="FL", joint="calf"):
             "tau_s": round(float(res_final.x[1]), 5),
         }
     else:
-        res_final = scipy.optimize.minimize(lambda p: sum(np.mean((d["y"] - simulate_model_c(p, d["u"], dt))**2) for d in data_pool), [20.0, 0.8], bounds=[(5.0, 60.0), (0.3, 2.0)])
+        res_final = scipy.optimize.minimize(lambda p: sum(np.mean((d["y"] - simulate_model_c(p, d["u"], dt))**2) for d in data_pool), [20.0, 0.8], bounds=[(5.0, 60.0), (0.2, 3.5)])
         fitted_params = {
             "omega_n_rad_s": round(float(res_final.x[0]), 3),
             "zeta": round(float(res_final.x[1]), 3),

@@ -1,0 +1,61 @@
+{
+  "timestamp": "2026-10-27 12:04:38",
+  "leg": "FR",
+  "joint": "calf",
+  "frozen_architecture": "Model_C",
+  "frozen_parameters": {
+    "omega_n_rad_s": 17.35,
+    "zeta": 0.763
+  },
+  "held_out_run_count": 5,
+  "mean_mae_nominal_deg": 1.85,
+  "mean_mae_randomized_deg": 1.867,
+  "mean_mae_calibrated_deg": 0.719,
+  "wilcoxon_vs_nominal": {
+    "statistic": 15.0,
+    "p_value": 0.03125
+  },
+  "wilcoxon_vs_randomized": {
+    "statistic": 15.0,
+    "p_value": 0.03125
+  },
+  "h2_supported": true,
+  "conclusion": "Calibrated observer significantly outperforms nominal and randomized baselines on held-out profiles (H2 Supported)",
+  "run_details": [
+    {
+      "run_name": "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1",
+      "mae_nominal_deg": 0.781,
+      "mae_randomized_deg": 0.787,
+      "mae_calibrated_deg": 0.27,
+      "improvement_pct_vs_nom": 65.4
+    },
+    {
+      "run_name": "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1",
+      "mae_nominal_deg": 1.179,
+      "mae_randomized_deg": 1.188,
+      "mae_calibrated_deg": 0.322,
+      "improvement_pct_vs_nom": 72.7
+    },
+    {
+      "run_name": "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1",
+      "mae_nominal_deg": 3.662,
+      "mae_randomized_deg": 3.697,
+      "mae_calibrated_deg": 1.733,
+      "improvement_pct_vs_nom": 52.7
+    },
+    {
+      "run_name": "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1",
+      "mae_nominal_deg": 2.31,
+      "mae_randomized_deg": 2.333,
+      "mae_calibrated_deg": 0.867,
+      "improvement_pct_vs_nom": 62.5
+    },
+    {
+      "run_name": "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1",
+      "mae_nominal_deg": 1.319,
+      "mae_randomized_deg": 1.328,
+      "mae_calibrated_deg": 0.408,
+      "improvement_pct_vs_nom": 69.1
+    }
+  ]
+}

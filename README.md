@@ -98,9 +98,9 @@ While simple, hardware telemetry revealed that this 40 ms model was **more than 
 #### 2. Calibrated 2nd-Order Observer ($O_\text{cal}$, Model C) — *Hypothesis H2 Verified*
 Through the rigorous [Hypothesis H2 Experimental Protocol](scripts/results/h2/README.md) evaluated across 11 physical actuator sweeps:
 1. **5-Fold Cross-Validation** confirmed that the real servo + 4-bar linkage exhibits **2nd-order electromechanical plant dynamics**:
-   $$H(s) = \frac{\omega_n^2}{s^2 + 2\zeta\omega_n s + \omega_n^2}, \quad \omega_n = 22.492\text{ rad/s}\; (3.58\text{ Hz}),\; \zeta = 0.889$$
-   The effective 1st-order plant lag is $\tau_\text{eff} \approx \frac{2\zeta}{\omega_n} \approx 81\text{ ms}$ (explaining historical foot impact spikes).
-2. **Held-Out Test Set Validation**: Model C dropped joint estimation error from **$1.819^\circ \to 0.868^\circ$ MAE** (a **$52.3\%$ error reduction**) with paired Wilcoxon signed-rank test **$p = 0.03125 < 0.05$**, decisively supporting Hypothesis H2.
+   $$H(s) = \frac{\omega_n^2}{s^2 + 2\zeta\omega_n s + \omega_n^2}, \quad \omega_n = 22.00\text{ rad/s}\; (3.50\text{ Hz}),\; \zeta = 0.920$$
+   The effective 1st-order plant lag is $\tau_\text{eff} \approx \frac{2\zeta}{\omega_n} \approx 83.6\text{ ms}$ (explaining historical foot impact spikes).
+2. **Held-Out Test Set Validation**: Model C dropped joint estimation error from **$1.851^\circ \to 0.923^\circ$ MAE** (a **$50.1\%$ error reduction** vs nominal 40 ms, and **$35.6\%$ reduction** vs a tuned 1st-order baseline) with paired Wilcoxon signed-rank test **$p = 0.03125 < 0.05$**, decisively supporting Hypothesis H2 across all 4 legs (average 50.1%–67.1% reduction vs nominal, 32.0%–53.0% vs tuned 1st-order).
 3. **Exact Bilinear Discretization ($\Delta t = 50\text{ ms}$, $20\text{ Hz}$)**:
    $$y[k] = b_0 u[k] + b_1 u[k-1] + b_2 u[k-2] - a_1 y[k-1] - a_2 y[k-2]$$
    - $b_0 = b_2 = 0.1365233$, $b_1 = 0.2730467$

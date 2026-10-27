@@ -1,16 +1,16 @@
 {
-  "timestamp": "2026-10-26 12:06:07",
+  "timestamp": "2026-10-27 12:25:45",
   "leg": "FL",
   "joint": "calf",
   "frozen_architecture": "Model_C",
   "frozen_parameters": {
-    "omega_n_rad_s": 22.492,
-    "zeta": 0.889
+    "omega_n_rad_s": 19.998,
+    "zeta": 0.836
   },
   "held_out_run_count": 5,
-  "mean_mae_nominal_deg": 1.819,
-  "mean_mae_randomized_deg": 1.836,
-  "mean_mae_calibrated_deg": 0.868,
+  "mean_mae_nominal_deg": 1.851,
+  "mean_mae_randomized_deg": 1.867,
+  "mean_mae_calibrated_deg": 0.906,
   "wilcoxon_vs_nominal": {
     "statistic": 15.0,
     "p_value": 0.03125
@@ -24,38 +24,38 @@
   "run_details": [
     {
       "run_name": "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1",
-      "mae_nominal_deg": 3.716,
-      "mae_randomized_deg": 3.752,
-      "mae_calibrated_deg": 1.834,
-      "improvement_pct_vs_nom": 50.6
+      "mae_nominal_deg": 3.942,
+      "mae_randomized_deg": 3.974,
+      "mae_calibrated_deg": 1.926,
+      "improvement_pct_vs_nom": 51.2
     },
     {
       "run_name": "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1",
-      "mae_nominal_deg": 0.702,
-      "mae_randomized_deg": 0.708,
-      "mae_calibrated_deg": 0.292,
-      "improvement_pct_vs_nom": 58.4
+      "mae_nominal_deg": 0.59,
+      "mae_randomized_deg": 0.596,
+      "mae_calibrated_deg": 0.332,
+      "improvement_pct_vs_nom": 43.7
     },
     {
       "run_name": "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1",
-      "mae_nominal_deg": 1.094,
-      "mae_randomized_deg": 1.103,
-      "mae_calibrated_deg": 0.747,
-      "improvement_pct_vs_nom": 31.7
+      "mae_nominal_deg": 1.131,
+      "mae_randomized_deg": 1.139,
+      "mae_calibrated_deg": 0.782,
+      "improvement_pct_vs_nom": 30.9
     },
     {
       "run_name": "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1",
-      "mae_nominal_deg": 2.337,
-      "mae_randomized_deg": 2.361,
-      "mae_calibrated_deg": 0.974,
-      "improvement_pct_vs_nom": 58.3
+      "mae_nominal_deg": 2.483,
+      "mae_randomized_deg": 2.507,
+      "mae_calibrated_deg": 0.996,
+      "improvement_pct_vs_nom": 59.9
     },
     {
       "run_name": "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1",
-      "mae_nominal_deg": 1.246,
-      "mae_randomized_deg": 1.255,
-      "mae_calibrated_deg": 0.492,
-      "improvement_pct_vs_nom": 60.5
+      "mae_nominal_deg": 1.108,
+      "mae_randomized_deg": 1.117,
+      "mae_calibrated_deg": 0.495,
+      "improvement_pct_vs_nom": 55.3
     }
   ]
 }

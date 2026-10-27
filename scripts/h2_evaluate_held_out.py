@@ -97,13 +97,14 @@ def run_held_out_evaluation(leg="FL", joint="calf", data_dir=None, params_file=N
     if data_dir is None:
         data_dir = SCRIPT_DIR
     if out_dir is None:
-        out_dir = SCRIPT_DIR
+        out_dir = os.path.join(SCRIPT_DIR, "results", "h2")
     os.makedirs(out_dir, exist_ok=True)
 
     if params_file is None:
         cand_params = [
-            os.path.join(data_dir, "calibrated_observer_params.json"),
             os.path.join(out_dir, "calibrated_observer_params.json"),
+            os.path.join(SCRIPT_DIR, "results", "h2", "calibrated_observer_params.json"),
+            os.path.join(data_dir, "calibrated_observer_params.json"),
             os.path.join(SCRIPT_DIR, "calibrated_observer_params.json"),
         ]
         for cp in cand_params:
@@ -111,7 +112,7 @@ def run_held_out_evaluation(leg="FL", joint="calf", data_dir=None, params_file=N
                 params_file = cp
                 break
         if params_file is None:
-            params_file = os.path.join(SCRIPT_DIR, "calibrated_observer_params.json")
+            params_file = os.path.join(SCRIPT_DIR, "results", "h2", "calibrated_observer_params.json")
 
     if not os.path.exists(params_file):
         print(f"ERROR: Calibrated params file not found: {params_file}. Run h2_calibrate_observer.py first.")

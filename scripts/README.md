@@ -57,23 +57,25 @@ ssh hiwonder@192.168.149.1
 ### 2.3 Pre-Flight Jetson Port Unlocking (Mandatory Before Running Hardware Tests)
 On the robot, background ROS systemd services may lock the STM32 serial bus (`/dev/rrc`). Before executing hardware sweeps, run:
 ```bash
-ssh hiwonder@192.168.149.1 "sudo systemctl stop pug_bringup.service; sudo killall -9 python python3 rosmaster roslaunch 2>/dev/null"
+ssh hiwonder@192.168.149.1 "sudo systemctl stop pug_bringup.service; sudo killall -9 rosmaster roslaunch 2>/dev/null || true"
 ```
 
 ---
 
 ## 3. Script Inventory & Directory Manifest
 
-| Script | Purpose | Execution Mode | Output Artifacts (in script directory) |
+| Script | Purpose | Execution Mode | Output Artifacts |
 |---|---|---|---|
-| [`validate_optical_vs_readback.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/validate_optical_vs_readback.py) | 1-time 20s live webcam validation of 3rd-order linkage polynomial vs ArUco markers. | Host PC (Live USB Camera) | `optical_vs_readback_validation.json`<br>`optical_vs_readback_validation.png` |
-| [`h1_hw_benchmark.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h1_hw_benchmark.py) | Executes matched 11 profiles on robot at 20 Hz with 40 Hz single-servo serial readbacks. | Robot / SSH (`/dev/rrc`) | `h1_hw_*.jsonl` |
+| [`validate_optical_vs_readback.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/validate_optical_vs_readback.py) | 1-time 20s live webcam validation of 3rd-order linkage polynomial vs ArUco markers. | Host PC (Live USB Camera) | `results/optical/` |
+| [`h1_hw_benchmark.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h1_hw_benchmark.py) | Executes matched 11 profiles on robot at 20 Hz with 40 Hz single-servo serial readbacks. | Robot / SSH (`/dev/rrc`) | `h1_benchmark/*.jsonl` |
 | [`h1_sim_benchmark.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h1_sim_benchmark.py) | Executes matched 11 profiles in Isaac Lab simulation (120 Hz PhysX, 25-50ms latency ring buffer). | Dev PC (Isaac Lab / Mock) | `h1_sim_*.jsonl` |
-| [`h1_compare_and_test.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h1_compare_and_test.py) | 120 Hz continuous cross-correlation with parabolic peak fit; TOST equivalence test ($\pm 15\text{ ms}$). | Dev PC (Python / SciPy) | `h1_tost_statistical_results.json`<br>`h1_sim_vs_hw_comparison.png` |
-| [`h2_calibrate_observer.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h2_calibrate_observer.py) | 5-fold cross-validation across Models A–D on calibration set; selects & freezes winning model. | Dev PC (Python / SciPy) | `calibrated_observer_params.json`<br>`h2_cross_validation_selection.png` |
-| [`h2_evaluate_held_out.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h2_evaluate_held_out.py) | Single-pass evaluation of frozen observer on held-out test data vs nominal & randomized baselines. | Dev PC (Python / SciPy) | `h2_held_out_evaluation_results.json`<br>`h2_held_out_evaluation.png` |
-| [`h3_trial_manager.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h3_trial_manager.py) | Interactive headless trial manager for 12 walking trials (3 min walking / 9 min total session time). | Host / Robot over SSH | `h3_locomotion_trials.jsonl` |
-| [`h3_statistical_analysis.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h3_statistical_analysis.py) | Full $2 \times 2$ factorial ANCOVA partialing out battery voltage decay as a continuous covariate. | Dev PC (Python / SciPy) | `h3_ancova_statistical_report.json`<br>`h3_locomotion_factorial_results.png` |
+| [`h1_compare_and_test.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h1_compare_and_test.py) | 120 Hz continuous cross-correlation with parabolic peak fit; TOST equivalence test ($\pm 15\text{ ms}$). | Dev PC (Python / SciPy) | `results/h1/` |
+| [`h2_calibrate_observer.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h2_calibrate_observer.py) | 5-fold cross-validation across Models A–D on calibration set; selects & freezes winning Model C. | Dev PC (Python / SciPy) | `results/h2/` |
+| [`h2_evaluate_held_out.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h2_evaluate_held_out.py) | Single-pass evaluation of frozen observer on held-out test data vs nominal & randomized baselines. | Dev PC (Python / SciPy) | `results/h2/` |
+| [`h2_evaluate_fair_baselines.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h2_evaluate_fair_baselines.py) | 4-way multi-baseline comparison (Nominal 40ms, Tuned 1st, Tuned Delay, 2nd-Order LTI) across all 4 legs. | Dev PC (Python / SciPy) | `results/h2/h2_fair_baselines_evaluation_results.json` |
+| [`analyze_h2_timing_and_shifts.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/analyze_h2_timing_and_shifts.py) | Monotonic sample-period jitter & discrete sample shift sensitivity diagnostic ($\{-2, -1, 0, +1, +2\}$). | Dev PC (Python / SciPy) | `results/h2/h2_timing_and_shifts_analysis.json` |
+| [`h3_trial_manager.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h3_trial_manager.py) | Interactive headless trial manager for 12 walking trials (3 min walking / 9 min total session time). | Host / Robot over SSH | `results/h3/h3_locomotion_trials.jsonl` |
+| [`h3_statistical_analysis.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h3_statistical_analysis.py) | Full $2 \times 2$ factorial ANCOVA partialing out battery voltage decay as a continuous covariate. | Dev PC (Python / SciPy) | `results/h3/` |
 
 ### 3.1 Directory Layout & Artifact Storage
 
@@ -87,21 +89,30 @@ scripts/
 ├── h1_compare_and_test.py              # Continuous 120 Hz cross-correlation & TOST
 ├── h2_calibrate_observer.py            # 5-fold CV & model selection
 ├── h2_evaluate_held_out.py             # Held-out evaluation & Wilcoxon testing
+├── h2_evaluate_fair_baselines.py       # 4-way baseline evaluation across 4 legs
+├── analyze_h2_timing_and_shifts.py     # Monotonic timing & shift sensitivity diagnostic
 ├── h3_trial_manager.py                 # Factorial floor trial manager
 ├── h3_statistical_analysis.py          # ANCOVA with battery voltage covariate
-├── h1_benchmark/                       # Raw hardware benchmark JSONL runs (11 profiles, FL)
-├── h1_hw_benchmarks -> h1_benchmark    # Symlink for automated script discovery
-├── h/                                  # Multi-leg hardware sweeps & cross-validation
-│   ├── h1_benchmark/                   # 33 raw benchmark JSONL runs (11 profiles each for BL, BR, FR)
-│   ├── FR/                             # Calibrated params, evaluation JSON, and figures for FR
-│   ├── BL/                             # Calibrated params, evaluation JSON, and figures for BL
-│   └── BR/                             # Calibrated params, evaluation JSON, and figures for BR
-└── results/                            # Structured hypothesis result directories
-    └── h2/                             # Validated H2 output artifacts (FL master reference)
-        ├── calibrated_observer_params.json     # Frozen winning model parameters
-        ├── h2_cross_validation_selection.png   # 5-fold CV selection bar chart
-        ├── h2_held_out_evaluation_results.json # Single-pass held-out metrics
-        └── h2_held_out_evaluation.png          # Baseline comparison bar chart
+├── calibrated_observer_params.json -> results/h2/calibrated_observer_params.json
+├── h1_benchmark/                       # Pristine hardware benchmark JSONL runs (44 profiles: FL, FR, BL, BR)
+├── h1_hw_benchmarks -> h1_benchmark    # Symlink for backward compatibility
+└── results/                            # Structured experimental result directories
+    ├── optical/                        # Optical validation JSON and plots
+    ├── h1/                             # H1 TOST equivalence statistics & Bode plots
+    ├── h2/                             # Validated H2 output artifacts
+    │   ├── README.md                   # Full H2 empirical report & reviewer resolutions
+    │   ├── calibrated_observer_params.json          # Primary frozen Model C parameters
+    │   ├── h2_cross_validation_selection.png        # 5-fold CV selection bar chart
+    │   ├── h2_held_out_evaluation_results.json      # Single-pass held-out test report
+    │   ├── h2_held_out_evaluation.png               # Baseline comparison bar chart
+    │   ├── h2_fair_baselines_evaluation_results.json# Comprehensive Table II evaluation
+    │   ├── h2_timing_and_shifts_analysis.json       # Monotonic dt & sample shift telemetry
+    │   └── per_leg/                                 # Per-quadrant detailed outputs
+    │       ├── FL/                     # FL calibrated params, held-out JSON, CV & held-out plots
+    │       ├── FR/                     # FR calibrated params, held-out JSON, CV & held-out plots
+    │       ├── BL/                     # BL calibrated params, held-out JSON, CV & held-out plots
+    │       └── BR/                     # BR calibrated params, held-out JSON, CV & held-out plots
+    └── h3/                             # H3 floor locomotion trial manifests & ANCOVA reports
 ```
 
 ---
@@ -200,16 +211,16 @@ flowchart TD
   ```
 * **Statistical Criterion & Verification Status:** Evaluates frozen calibrated observer against nominal (40 ms) and domain-randomized baselines via paired Wilcoxon signed-rank tests ($p < 0.05$). **Status: VERIFIED & SUPPORTED ACROSS ALL 4 LEGS ($p = 0.03125$ for all legs)**.
 
-#### 4-Leg Held-Out Validation Summary
+#### 4-Leg Held-Out Validation Summary (Table II Multi-Baseline)
 
-| Leg | Winning Model | Fitted Parameters | Nominal MAE | Randomized MAE | Calibrated MAE | Error Reduction | Wilcoxon $p$-value |
-|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **FL** | **Model C** (2nd-Order LTI) | $\omega_n = 22.492\text{ rad/s}$, $\zeta = 0.889$ | $1.819^\circ$ | $1.836^\circ$ | **$0.868^\circ$** | **52.3%** | **$p = 0.03125$** |
-| **BL** | **Model C** (2nd-Order LTI) | $\omega_n = 19.997\text{ rad/s}$, $\zeta = 0.911$ | $1.718^\circ$ | $1.731^\circ$ | **$0.799^\circ$** | **53.5%** | **$p = 0.03125$** |
-| **BR** | **Model C** (2nd-Order LTI) | $\omega_n = 26.698\text{ rad/s}$, $\zeta = 2.000$ | $2.622^\circ$ | $2.634^\circ$ | **$1.654^\circ$** | **36.9%** | **$p = 0.03125$** |
-| **FR** | **Model B** (Delay + LPF) | $\tau = 0.144\text{ s}$, $L = 0.015\text{ s}$ | $2.201^\circ$ | $2.213^\circ$ | **$1.618^\circ$** | **26.5%** | **$p = 0.03125$** |
+| Leg | Winning Model | Fitted Parameters | Nominal 40ms MAE | Tuned 1st-Order MAE | Calibrated Model C MAE | Error Red. vs Nom | Error Red. vs T1 | Wilcoxon $p$-value |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **FL** | **Model C** (2nd-Order LTI) | $\omega_n = 22.00\text{ rad/s}$, $\zeta = 0.920$ ($\tau_\text{eff} = 83.6\text{ ms}$) | $1.851^\circ$ | $1.432^\circ$ | **$0.923^\circ$** | **50.1%** | **35.6%** | **$p = 0.03125$** |
+| **FR** | **Model C** (2nd-Order LTI) | $\omega_n = 17.26\text{ rad/s}$, $\zeta = 0.759$ ($\tau_\text{eff} = 87.9\text{ ms}$) | $1.850^\circ$ | $1.292^\circ$ | **$0.720^\circ$** | **61.1%** | **44.2%** | **$p = 0.03125$** |
+| **BL** | **Model C** (2nd-Order LTI) | $\omega_n = 22.00\text{ rad/s}$, $\zeta = 0.935$ ($\tau_\text{eff} = 85.0\text{ ms}$) | $1.922^\circ$ | $1.350^\circ$ | **$0.918^\circ$** | **52.2%** | **32.0%** | **$p = 0.03125$** |
+| **BR** | **Model C** (2nd-Order LTI) | $\omega_n = 13.66\text{ rad/s}$, $\zeta = 0.648$ ($\tau_\text{eff} = 94.9\text{ ms}$) | $2.447^\circ$ | $1.710^\circ$ | **$0.804^\circ$** | **67.1%** | **53.0%** | **$p = 0.03125$** |
 
-*Detailed breakdowns, figures, and artifacts are located in [`scripts/results/h2/`](results/h2/) for FL and [`scripts/h/`](h/) for FR, BL, BR.*
+*All 44 hardware telemetry files carry explicit provenance (`"execution_mode": "physical_serial_readback"`, `"mock_enabled": false`) and monotonic nanosecond timestamps in [`scripts/h1_benchmark/`](h1_benchmark/). Full multi-baseline comparisons, discrete sample shift tests ($\Delta t = 50.00 \pm 0.88\text{ ms}$), and artifacts are located in [`scripts/results/h2/`](results/h2/).*
 
 #### Physical Closed-Loop Locomotion Verification (Hardware Run v153)
 The calibrated 2nd-order observer was deployed directly to the physical robot in **v153** ([`hardware_run_log/v153_cpg_only_2nd_order/README.md`](../hardware_run_log/v153_cpg_only_2nd_order/README.md)):

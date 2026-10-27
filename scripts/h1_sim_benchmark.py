@@ -112,10 +112,11 @@ def run_sim_benchmark(leg: str = "FL", joint: str = "calf", repeat: int = 1,
 
         total_ctrl_steps = int(p_dur * ctrl_hz)
         
-        # Latency buffer: sampled uniformly from [25, 50] ms on reset
-        delay_ms = np.random.uniform(25.0, 50.0)
-        delay_steps_sim = int(round((delay_ms / 1000.0) / dt_sim))  # 3 to 6 sim steps
-        delay_buffer = [0.0] * (delay_steps_sim + 1)
+        # Latency model matching rospug_env.py:
+        # Continuous sub-step delay ratio: delay_ms in [16.5, 40.0] ms
+        delay_ms = np.random.uniform(16.5, 40.0)
+        delay_ratio = delay_ms / (dt_ctrl * 1000.0)  # fraction in [0.33, 0.80]
+        u_prev = 0.0
 
         q_obs_sim = 0.0
         q_physx_truth = 0.0
@@ -150,9 +151,10 @@ def run_sim_benchmark(leg: str = "FL", joint: str = "calf", repeat: int = 1,
                 t_k = k * dt_ctrl
                 u_cmd = p_fn(t_k)
 
-                # Push to latency ring buffer
-                delay_buffer.append(u_cmd)
-                delayed_u = delay_buffer.pop(0)
+                # Continuous delay interpolation matching rospug_env.py lines 420-425:
+                # delayed_target = (1.0 - delay_ratio) * u_cmd + delay_ratio * u_prev
+                delayed_u = (1.0 - delay_ratio) * u_cmd + delay_ratio * u_prev
+                u_prev = u_cmd
 
                 # In rospug_env.py: observer filters delayed_target_pos
                 q_obs_sim = (1.0 - alpha_nom) * q_obs_sim + alpha_nom * delayed_u
@@ -199,7 +201,7 @@ def run_sim_benchmark(leg: str = "FL", joint: str = "calf", repeat: int = 1,
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="ROSPug H1 Simulation Benchmark")
-    parser.add_argument("--leg", type=str, default="FL", choices=["FL", "FR"], help="Leg to test")
+    parser.add_argument("--leg", type=str, default="FL", choices=["FL", "FR", "BL", "BR"], help="Leg to test")
     parser.add_argument("--joint", type=str, default="calf", choices=["calf", "thigh"], help="Joint to test")
     parser.add_argument("--repeat", type=int, default=1, help="Repetition index")
     parser.add_argument("--profile", type=str, default=None, help="Filter to profile substring")

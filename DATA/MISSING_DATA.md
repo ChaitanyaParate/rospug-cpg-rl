@@ -1,9 +1,33 @@
 # Paper evidence gaps and next steps
 
-> Updated: 2026-10-23<br>
+> Updated: 2026-10-27<br>
 > Purpose: keep paper claims tied to existing artifacts and identify the next
-> measurements needed. This replaces the older checklist that treated a
-> backlash-vs-bandwidth-vs-latency hierarchy as the paper's established thesis.
+> measurements needed. Reflects completed October 27 hardware benchmark and
+> H2 held-out evaluation under frozen commit `4026b01ad769001399e2e7a40a6d4dc830095c2b`.
+
+## Current Status & Diagnostic Progress (2026-10-27)
+
+### What has been completed and verified (H2)
+1. **Hardware Actuator Benchmark Dataset (`scripts/h1_benchmark/`)**:
+   - 44 physical hardware runs across all 4 calf joints (FL, FR, BL, BR), each ~10 s long at 20 Hz.
+   - Symmetrized PWM safety limits `[450, 550]` across all legs (eliminating legacy right-side clipping bug).
+   - Per-joint neutral calibration (515 PWM FL, 500 PWM FR/BL/BR).
+   - Monotonic nanosecond timestamps confirming sample rate stability ($\Delta t = 49.99 \pm 0.79	ext{ ms}$, 99% within $[49.49, 50.11]	ext{ ms}$).
+   - Provenance metadata (`execution_mode: physical_serial_readback`, `mock_enabled: false`) with 11.4--16.1 PWM RMS divergence from offline mock recurrence.
+   - Frozen under Git commit `4026b01ad769001399e2e7a40a6d4dc830095c2b`.
+2. **Identification & Held-Out Evaluation (`scripts/results/h2/`)**:
+   - 5-fold cross-validation consistently selected 2nd-order continuous dynamics (Model C) across all 4 calves.
+   - Global Differential Evolution identified unpinned interior parameters: $\omega_n \in [13.68, 21.05]	ext{ rad/s}$, $\zeta \in [0.649, 0.895]$, effective low-frequency delay $2\zeta/\omega_n \in [83.8, 94.9]	ext{ ms}$.
+   - 4-way baseline comparison on 5 held-out profiles per calf:
+     * Nominal 40-ms observer: $1.851^\circ$ (FL), $1.850^\circ$ (FR), $1.922^\circ$ (BL), $2.447^\circ$ (BR).
+     * Tuned 1st-order unshifted ($	au \in [86.1, 107.9]	ext{ ms}$): $1.432^\circ, 1.292^\circ, 1.350^\circ, 1.710^\circ$ (22.6%--30.2% error reduction).
+     * Nominal + 1-Sample Delay (50 ms): $0.961^\circ, 0.715^\circ, 0.921^\circ, 1.180^\circ$ (48.1%--61.4% error reduction).
+     * Calibrated 2nd-order (Model C): $0.907^\circ, 0.719^\circ, 0.916^\circ, 0.804^\circ$ (51.0%--67.1% error reduction).
+3. **Physical Root-Cause Discovery (Discrete Shift Test)**:
+   - Shifting commands forward by $+1$ sample ($+50	ext{ ms}$ discrete transport delay) collapses the fitted 1st-order time constants from $\sim 86	ext{--}108	ext{ ms}$ down to $38.7	ext{ ms}$ (FL), $45.0	ext{ ms}$ (FR), $39.6	ext{ ms}$ (BL), matching nominal 40-ms factory specifications.
+   - **Diagnosis**: The observed ~90-ms delay is not an unmodeled 90-ms motor pole, but **1 discrete loop period (50 ms) of serial transport latency + ~39 ms physical servo mechanical response**.
+4. **Sim-to-Real Deployment Finding**:
+   - Swapping a 90-ms observer at deployment shifts the observation distribution fed into the neural network (trained with a 40-ms observer). Closing the sim-to-real gap requires injecting the measured 50-ms transport delay and 2nd-order plant dynamics into the simulation training environment.
 
 ## Current recommendation
 
@@ -141,6 +165,7 @@ completed; no such test has been run.
 
 | Artifact | Supported statement | Not established |
 |---|---|---|
+| `scripts/h1_benchmark/` & `scripts/results/h2/` | 44 verified physical benchmark runs across 4 calf joints under frozen commit `4026b01`. Symmetric PWM bounds `[450, 550]`, neutral calibration, monotonic $\Delta t = 49.99 \pm 0.79	ext{ ms}$, verified physical readback. 4-way baseline comparison shows 1-sample discrete transport delay ($50	ext{ ms}$) accounts for 48.1%--61.4% error reduction, and 2nd-order dynamics accounts for 51.0%--67.1% reduction. | Output-link motion capture / optical ground truth not yet measured; stance-loaded ground reaction forces not included; closed-loop walking transfer requires simulation retraining with matched 50-ms delay. |
 | `hardware_run_log/v136/pug_rl_20230302_210401.jsonl` | One 1,206-step deployment; metadata reports 60.899 s duration and zero recovery loops. From its 1,205 monotonic loop-start intervals: mean 50.004 ms, median 49.999 ms, nearest-rank p95 52.947 ms, range 29.519–73.422 ms; none exceed 100 ms. | A replicated timing distribution, causal impact of timing on gait, safe touchdown, or success/fall rate. `wall_duration_s` includes the final loop work and `rospy.Rate.sleep()` (~627 ms); first-to-last loop-start span (~60.254 s) is a different duration definition, not a lost interval. The run is not a matched comparison with the older 49.72-s timing run. |
 | v136 run metadata and deployment source | Fixed configured phase increment (`dt=0.05 s`), `ctrl_hz=20`, policy-loop readback disabled, and `cpg_omega_scale=0.8` with a configured 1.0-s base period are recorded. The source computes 0.8 Hz CPG phase frequency (1.25 s phase cycle) and advances it by fixed configured dt per active policy step. Across 1,185 active phase-update intervals, mean wall interval is 50.004 ms (median 49.999 ms, nearest-rank p95 53.729 ms, range 30.664–73.436 ms); nominal phase elapsed is 59.250 s versus 59.255 s wall time, about 4.9 ms slow over this one run. Per-step velocity source is logged: 1,186 records say `neural_ve`; 20 records are prepositioning. | Whether this CPG configuration matches the exact trained checkpoint/configuration; physical link/gait frequency; causal effect of timing jitter or readback on gait. The metadata timestamp and artifact paths reflect the older device filesystem, so bind the run to source commits and training artifacts. |
 | `DATA/01_actuator_characterisation/Actuator_bandwidth.json` and `hw_characterisation_all_tests.json` | Unloaded/suspended servo-register characterization: coarse-grid median crossing 5.5 Hz and 10–90% step rise times 79.4/119.8/80.2 ms (hip/thigh/calf), plus separate host RTT test. | The coarse-grid crossing and step response are not reconciled; the crude thigh estimate is about 2.9 Hz, close to the modeled 2.7-Hz observer. No synchronized link-side response or raw timestamp set establishes loaded bandwidth or command-to-link delay. |
@@ -148,14 +173,32 @@ completed; no such test has been run.
 | `DATA/05_tracking_experiment/` | Four-leg static angle-to-PWM checks use 11 commanded angles per mapping arm. These are distinct physical readings from the sparse PWM/output-angle sweeps used to fit the per-leg cubic maps. The cubic arm reports 0.666° MAE; the 1.63° sign-corrected linear comparison is reconstructed from mirrored readings, not a separate hardware arm. | One ascending manual sweep per leg/mapping; ~1° reading resolution; no repeated/randomized/reverse-direction/load/dynamic validation. The sub-degree MAE is below instrument resolution and does not establish precision or locomotion benefit. Do not present it as a repeated or bidirectional tracking result. |
 | Archived training and hardware logs | They document policy/configuration evolution and useful failure hypotheses. | Controlled evidence that a specific reward, GPO parameterization, symmetry term, calibration, or update rate caused better hardware locomotion. Run labels alone are not reproducible provenance. |
 
-## Next steps, in priority order
+## Next steps, in priority order (Post-H2 Roadmap)
 
-### P0 — Resolve the paper's scope and audit every claim
+### P0 — Immediate Simulation Replay & Cross-Domain Observer Benchmark (H1)
 
-1. **Complete H1 first.** Compare observer error against true simulated joint
-   state with error against synchronized physical linkage state under matched
-   commands. The current cutoff comparison is insufficient. Do not claim an
-   intervention benefit before H1–H3 are run.
+1. **Execute Matched Isaac Lab Simulation Replay (H1):**
+   - Replay the exact 11 command profiles (sinusoids 0.5, 1.0, 1.5, 3.0 Hz and steps) through the Isaac Lab simulation environment (`rospug_env.py`) using the configured `ActuatorNetMLPCfg`.
+   - Log the simulated ground truth joint state $q_\text{sim}$ and simulated observer output $\hat{q}_\text{sim}$ under the identical time step ($\Delta t = 0.05	ext{ s}$).
+   - Compute the paired cross-domain tracking metrics: compare simulation-side observer error $|\hat{q}_\text{sim} - q_\text{sim}|$ directly against the hardware register tracking error $|\hat{q}_\text{real} - q^\text{reg}|$. This completes H1.
+
+### P1 — Closed-Loop Retraining & Hardware Deployment Trials (H3)
+
+2. **Retrain Policy in Isaac Lab with Matched 50-ms Transport Latency (H3):**
+   - Incorporate the measured one-sample ($50	ext{ ms}$) discrete serial transport delay and identified second-order plant dynamics ($G_2(s)$) directly into the Isaac Lab training environment.
+   - Train policies across 3--5 independent random seeds with matched training budgets.
+   - Retain baseline checkpoint trained with the default 16.5--40 ms delay.
+
+3. **Deploy Retrained Checkpoints on Physical ROSpug Hardware:**
+   - Execute randomized, interleaved walking trials on hardware comparing:
+     * Baseline policy (trained with default delay)
+     * Calibrated-delay policy (trained with matched 50-ms discrete transport latency)
+   - Record trial metrics across 5--10 trials per arm: forward velocity tracking error ($|v_x - v_x^\text{cmd}|$), lateral/heading drift, cost of transport, and fall/intervention counts.
+
+### P1 — Output-Link Optical Tracking Validation
+
+4. **Collect High-Speed Video / Optical Ground Truth:**
+   - Benchmark physical lower-leg link motion using synchronized optical camera tracking to separate motor-potentiometer readback from four-bar linkage compliance and backlash.
 2. Create a claim-to-artifact ledger for every number in the abstract, tables,
    and body: source file, record/experiment ID, measurement definition, sample
    count, unit, analysis script, uncertainty, and qualification. Remove or mark

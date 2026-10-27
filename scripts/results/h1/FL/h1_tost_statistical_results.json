@@ -1,0 +1,132 @@
+{
+  "timestamp": "2026-10-27 14:16:36",
+  "leg": "FL",
+  "joint": "calf",
+  "num_profile_pairs": 11,
+  "pre_registered_margin_ms": 15.0,
+  "mean_delta_lag_ms": 45.04,
+  "std_delta_lag_ms": 24.9,
+  "se_delta_lag_ms": 7.51,
+  "ci_95_ms": [
+    28.31,
+    61.76
+  ],
+  "cohens_d": 1.809,
+  "tost_p1": 1e-05,
+  "tost_p2": 0.99874,
+  "tost_overall_p": 0.99874,
+  "tost_equivalent": false,
+  "conclusion": "Significant domain mismatch confirmed: hardware phase lag differs significantly from simulation.",
+  "profile_details": [
+    {
+      "profile": "gait_replay_v137",
+      "hw_file": "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl",
+      "sim_file": "h1_sim_FL_calf_gait_replay_v137_rep1.jsonl",
+      "lag_hw_ms": 81.77,
+      "lag_sim_ms": 28.65,
+      "delta_lag_ms": 53.12,
+      "mae_hw_deg": 1.136,
+      "mae_sim_deg": 0.95
+    },
+    {
+      "profile": "sine_f0.5_a0.08",
+      "hw_file": "h1_hw_FL_calf_sine_f0.5_a0.08_unloaded_rep1.jsonl",
+      "sim_file": "h1_sim_FL_calf_sine_f0.5_a0.08_rep1.jsonl",
+      "lag_hw_ms": 76.56,
+      "lag_sim_ms": 35.82,
+      "delta_lag_ms": 40.73,
+      "mae_hw_deg": 0.344,
+      "mae_sim_deg": 0.371
+    },
+    {
+      "profile": "sine_f0.5_a0.12",
+      "hw_file": "h1_hw_FL_calf_sine_f0.5_a0.12_unloaded_rep1.jsonl",
+      "sim_file": "h1_sim_FL_calf_sine_f0.5_a0.12_rep1.jsonl",
+      "lag_hw_ms": 56.1,
+      "lag_sim_ms": 26.35,
+      "delta_lag_ms": 29.75,
+      "mae_hw_deg": 0.353,
+      "mae_sim_deg": 0.557
+    },
+    {
+      "profile": "sine_f1.0_a0.08",
+      "hw_file": "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl",
+      "sim_file": "h1_sim_FL_calf_sine_f1.0_a0.08_rep1.jsonl",
+      "lag_hw_ms": 65.2,
+      "lag_sim_ms": 26.94,
+      "delta_lag_ms": 38.26,
+      "mae_hw_deg": 0.59,
+      "mae_sim_deg": 0.703
+    },
+    {
+      "profile": "sine_f1.0_a0.12",
+      "hw_file": "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl",
+      "sim_file": "h1_sim_FL_calf_sine_f1.0_a0.12_rep1.jsonl",
+      "lag_hw_ms": 74.03,
+      "lag_sim_ms": 15.17,
+      "delta_lag_ms": 58.86,
+      "mae_hw_deg": 1.108,
+      "mae_sim_deg": 1.057
+    },
+    {
+      "profile": "sine_f1.5_a0.08",
+      "hw_file": "h1_hw_FL_calf_sine_f1.5_a0.08_unloaded_rep1.jsonl",
+      "sim_file": "h1_sim_FL_calf_sine_f1.5_a0.08_rep1.jsonl",
+      "lag_hw_ms": 73.24,
+      "lag_sim_ms": 16.4,
+      "delta_lag_ms": 56.83,
+      "mae_hw_deg": 1.108,
+      "mae_sim_deg": 0.969
+    },
+    {
+      "profile": "sine_f1.5_a0.12",
+      "hw_file": "h1_hw_FL_calf_sine_f1.5_a0.12_unloaded_rep1.jsonl",
+      "sim_file": "h1_sim_FL_calf_sine_f1.5_a0.12_rep1.jsonl",
+      "lag_hw_ms": 91.92,
+      "lag_sim_ms": 28.45,
+      "delta_lag_ms": 63.48,
+      "mae_hw_deg": 2.176,
+      "mae_sim_deg": 1.448
+    },
+    {
+      "profile": "sine_f3.0_a0.08",
+      "hw_file": "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl",
+      "sim_file": "h1_sim_FL_calf_sine_f3.0_a0.08_rep1.jsonl",
+      "lag_hw_ms": 91.97,
+      "lag_sim_ms": 18.89,
+      "delta_lag_ms": 73.08,
+      "mae_hw_deg": 2.484,
+      "mae_sim_deg": 1.378
+    },
+    {
+      "profile": "sine_f3.0_a0.12",
+      "hw_file": "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl",
+      "sim_file": "h1_sim_FL_calf_sine_f3.0_a0.12_rep1.jsonl",
+      "lag_hw_ms": 101.58,
+      "lag_sim_ms": 26.77,
+      "delta_lag_ms": 74.81,
+      "mae_hw_deg": 3.974,
+      "mae_sim_deg": 2.055
+    },
+    {
+      "profile": "step_neg_0.10",
+      "hw_file": "h1_hw_FL_calf_step_neg_0.10_unloaded_rep1.jsonl",
+      "sim_file": "h1_sim_FL_calf_step_neg_0.10_rep1.jsonl",
+      "lag_hw_ms": -0.3,
+      "lag_sim_ms": -3.61,
+      "delta_lag_ms": 3.31,
+      "mae_hw_deg": 0.289,
+      "mae_sim_deg": 0.024
+    },
+    {
+      "profile": "step_pos_0.10",
+      "hw_file": "h1_hw_FL_calf_step_pos_0.10_unloaded_rep1.jsonl",
+      "sim_file": "h1_sim_FL_calf_step_pos_0.10_rep1.jsonl",
+      "lag_hw_ms": -0.4,
+      "lag_sim_ms": -3.59,
+      "delta_lag_ms": 3.19,
+      "mae_hw_deg": 0.364,
+      "mae_sim_deg": 0.024
+    }
+  ]
+}

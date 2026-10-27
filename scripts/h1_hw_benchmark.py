@@ -129,10 +129,10 @@ SERVO_IDS = {
 }
 
 CLAMPS_PWM = {
-    "FR_calf": (450, 505),
-    "FL_calf": (480, 550),
-    "BR_calf": (450, 505),
-    "BL_calf": (480, 545),
+    "FR_calf": (450, 550),  # Symmetrical ±50 PWM around 500 (physical safe limits: 370-660)
+    "FL_calf": (465, 565),  # Symmetrical ±50 PWM around 515 (physical safe limits: 400-630)
+    "BR_calf": (450, 550),  # Symmetrical ±50 PWM around 500 (physical safe limits: 375-620)
+    "BL_calf": (450, 550),  # Symmetrical ±50 PWM around 500 (physical safe limits: 385-590)
     "FR_thigh": (260, 340),
     "FL_thigh": (632, 710),
     "BR_thigh": (260, 340),
@@ -270,6 +270,8 @@ def run_benchmark(leg: str = "FL", joint: str = "calf", load: str = "unloaded",
             header = {
                 "_type": "metadata",
                 "test": "h1_hw_benchmark",
+                "execution_mode": "physical_serial_readback" if (not mock and board is not None) else "mock_simulation",
+                "mock_enabled": bool(mock or board is None),
                 "profile_name": p_name,
                 "profile_type": p["type"],
                 "leg": leg,
@@ -281,12 +283,18 @@ def run_benchmark(leg: str = "FL", joint: str = "calf", load: str = "unloaded",
                 "nominal_tau_s": 0.04,
                 "clamp_pwm_min": clamp_min,
                 "clamp_pwm_max": clamp_max,
-                "timestamp_start": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "timestamp_start_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "timestamp_start_local": time.strftime("%Y-%m-%d %H:%M:%S"),
+                "t_monotonic_start_s": round(t0, 6),
             }
             f_out.write(json.dumps(header) + "\n")
 
+            t_prev_step = t0
             for k in range(total_steps):
-                t_k = time.monotonic() - t0
+                t_step_mono = time.monotonic()
+                t_k = t_step_mono - t0
+                dt_actual = t_step_mono - t_prev_step if k > 0 else dt_ctrl
+                t_prev_step = t_step_mono
                 target_delta_rad = p_fn(t_k)
 
                 # Convert target delta to PWM command
@@ -341,6 +349,8 @@ def run_benchmark(leg: str = "FL", joint: str = "calf", load: str = "unloaded",
                 record = {
                     "k": k,
                     "t_sec": round(t_k, 5),
+                    "t_monotonic_s": round(t_step_mono, 6),
+                    "dt_actual_ms": round(dt_actual * 1000.0, 3),
                     "u_cmd_rad": round(target_delta_rad, 5),
                     "cmd_pwm": cmd_pwm_clamped,
                     "q_obs_nom_rad": round(q_obs, 5),

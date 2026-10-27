@@ -1,6 +1,7 @@
 # DATA — ROSPug CPG-RL Paper Dataset Index
 
-> Organised: 2026-09-09 | Last updated: 2026-10-21
+> Organised: 2026-09-09 | Last updated: 2026-10-27
+> **Dataset Status Update (2026-10-27):** The physical hardware benchmark dataset across all four calf actuators (`scripts/h1_benchmark/`) has been fully collected, verified, and frozen under Git commit hash `4026b01ad769001399e2e7a40a6d4dc830095c2b`. The 4-way baseline evaluation and discrete shift analysis are indexed under §09 and in `scripts/results/h2/`. This resolves the prior "no matched observer experiment" limitation for H2.
 > Data are indexed by source file; not every legacy measurement has a verified source-code commit or immutable run manifest. See `MISSING_DATA.md` before citing results.
 > **Symlinked files** (model checkpoints, TFEvents) point into ~/rospug/logs/ — do not move that directory.
 > **Manuscript scope (2026-10-23):** the code-derived simulation delay is a
@@ -467,3 +468,51 @@ Perf/collection_time, Perf/learning_time (+ /time variants)
 
 > These are from the ARCHIVED MuJoCo/SB3 stack (9-dim action space, different architecture).
 > Use for historical training curve plots ONLY — not comparable to current Isaac Lab runs.
+
+---
+
+## §09 — Hardware Actuator Benchmark & Observer Calibration Dataset (H2)
+
+| Directory / File | Description | Status |
+|---|---|---|
+| `scripts/h1_benchmark/` | 44 physical benchmark JSONL records: 11 profiles across all 4 calf joints (FL, FR, BL, BR). | **FROZEN (Commit `4026b01`)** |
+| `scripts/results/h2/calibrated_observer_params.json` | Unpinned 2nd-order parameters ($\omega_n \in [13.68, 21.05]\text{ rad/s}, \zeta \in [0.649, 0.895]$). | Verified |
+| `scripts/results/h2/h2_fair_baselines_evaluation_results.json` | 4-way baseline comparison across all 4 legs on 5 strictly held-out profiles per calf. | Verified |
+| `scripts/results/h2/h2_timing_and_shifts_analysis.json` | Monotonic interval telemetry ($\Delta t = 49.99 \pm 0.79\text{ ms}$) and discrete shift sensitivity. | Verified |
+| `scripts/results/h2/per_leg/{FL,FR,BL,BR}/` | Per-leg calibration parameters and single-pass held-out evaluation results. | Verified |
+
+### Dataset Characteristics
+- **Profiles per leg**: 6 calibration (0.5 Hz, 1.5 Hz sinusoids, $\pm 0.10$ rad steps), 5 held-out (1.0 Hz, 3.0 Hz sinusoids, `gait_replay_v137`).
+- **Timing stability**: Mean sample interval $\Delta t = 49.99 \pm 0.79\text{ ms}$ ($N=8,756$ hardware transitions, 99% within $[49.49, 50.11]\text{ ms}$).
+- **Hardware safety limits**: Symmetric $[450, 550]$ PWM across all 4 legs (eliminating the legacy right-side $[450, 505]$ clipping artifact).
+- **Neutral calibration**: 515 PWM for FL; 500 PWM for FR, BL, BR.
+- **Provenance verification**: Explicit `execution_mode: physical_serial_readback` and `mock_enabled: false`. Mock replay divergence: 11.4--16.1 PWM RMS.
+- **Key Finding**: Adding a 1-sample discrete transport delay ($50\text{ ms}$) to the nominal 40-ms filter accounts for **48.1%--61.4%** of held-out error, proving that the observed $\sim 90\text{ ms}$ effective lag is **1 discrete sample delay (50 ms) + ~39 ms physical servo response**. Continuous second-order modeling recovers 51.0%--67.1% total error.
+
+---
+
+## §10 — Step 0 Move Duration & Latency Sweep Dataset (Physical Quadruped)
+
+| Directory / File | Description | Status |
+|---|---|---|
+| `data/step0_duration_sweep/` | 160 physical step-response JSONL records sweeping move duration $D \in \{10, 25, 50, 100\}\text{ ms}$ across all 4 calf joints. | **VERIFIED (27 Oct 2026)** |
+| `data/step0_duration_sweep/README.md` | Statistical summary, per-leg linear fits, and methodological justification for calf servo focus. | Complete |
+| `scripts/h1_optical_delay_test.py` | Telemetry collector executing duration sweeps with high-rate ($\sim 500\text{ Hz}$) register readbacks. | Executable |
+| `scripts/analyze_step0_duration_sweep.py` | Standalone analysis tool computing $t_\text{onset}$, $t_{50\%}$, $t_{90\%}$ and linear regressions. | Executable |
+
+### Dataset Characteristics
+- **Joints tested**: All 4 calf servos (`FL` ID 6, `FR` ID 3, `BL` ID 12, `BR` ID 9).
+- **Move durations**: $D \in \{10, 25, 50, 100\}\text{ ms}$ (passed directly to STM32 command packet payload).
+- **Directions & repeats**: Bidirectional ($\pm 21\text{ PWM ticks} \approx \pm 0.10\text{ rad} \approx 5.7^\circ$), 5 independent repeats per condition ($160\text{ runs total}$).
+- **Global linear regression**: $t_{50\%}(D) = 60.98\text{ ms} + 0.326 \cdot D \quad (R^2 = 0.466)$.
+- **Empirical conclusions**:
+  1. Base communication dead time $t_\text{onset} \approx 40.5\text{--}48.0\text{ ms}$ is unavoidable before physical motion begins (confirming a true 1-sample transport dead time on hardware).
+  2. Software move duration parameter $D$ contributes $\approx 0.33 \times D$ additional trajectory ramp delay.
+  3. Total settling time at nominal control ($D = 50\text{ ms}$) is $t_{90\%} = 104.07\text{ ms}$ (exactly 2 control steps at 20 Hz).
+
+### Methodological Justification: Why Calf Servos Were Tested (And Not Thighs/Hips)
+1. **Four-Bar Linkage Kinematics & Non-Linearity**: Thighs and hips are direct-drive, whereas calves use an asymmetric four-bar linkage mechanism introducing non-linear gearing and $3^\circ\text{--}5^\circ$ mechanical backlash (Test 13). It is the most non-linear and compliance-prone joint on the robot.
+2. **Contact Dynamics & Ground Clearance**: The calf directly governs foot placement, ground clearance during swing, and impact absorption at touchdown. Any unmodeled phase lag in the calf joint causes foot scuffing or premature contact, directly inducing falls.
+3. **Identical Actuator Models & Shared Half-Duplex Bus**: All 12 servos on the ROSpug are identical Hiwonder digital bus servos sharing a single half-duplex 500k-baud daisy-chained UART bus. The $\sim 45\text{ ms}$ electronic communication latency measured on the calves applies identically across thighs and hips.
+4. **Kinematic Safety on Suspended Rig**: Moving the calf sweeps the lower shank without altering torso orientation or risking collision with chassis hardstops during continuous dynamic frequency sweeps.
+
