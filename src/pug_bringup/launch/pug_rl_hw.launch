@@ -21,6 +21,9 @@
 
   <arg name="model_path"    default="$(find pug_bringup)/scripts/exported/policy.onnx"/>
   <arg name="ve_model_path" default="$(find pug_bringup)/scripts/exported/ve_best_scripted.onnx"/>
+  <!-- Velocity Estimator Mode: false = commanded forward speed proxy (default baseline),
+       true = evaluate learned neural VE ONNX model over 50-step proprioceptive history -->
+  <arg name="use_learned_ve" default="false"/>
   <!-- offsets_path: intentionally unused on HW (calibration baked into _action_to_pwm).
        Kept as a parameter for traceability and potential future soft-correction. -->
   <arg name="offsets_path"  default="$(find pug_bringup)/../../actuator_data/final_dataset/actuator_dataset_merged.json"/>
@@ -65,6 +68,7 @@
         output="screen" launch-prefix="$(env HOME)/rl_venv/bin/python">
     <param name="model_path"    value="$(arg model_path)"/>
     <param name="ve_model_path" value="$(arg ve_model_path)"/>
+    <param name="use_learned_ve" value="$(arg use_learned_ve)"/>
     <param name="offsets_path"  value="$(arg offsets_path)"/>
     <param name="ctrl_hz"       value="$(arg ctrl_hz)"/>
     <param name="cmd_vx"        value="$(arg cmd_vx)"/>

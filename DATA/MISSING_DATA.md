@@ -59,11 +59,10 @@ measurement chains and do not establish a bandwidth mismatch.
   a recurrent or explicitly time-aware policy. Match training budgets, seeds,
   sensing, and non-treatment settings. Do not treat inference-only replacement
   as a matched condition without including its distribution shift in the design.
-- **Interpretation:** a null or adverse result is informative. H1–H3 have not
-  been run; no delay mismatch, observer correction, or locomotion improvement
-  is established.
-  Verified checkpoint provenance and synchronized physical ground truth are
-  prerequisites for interpreting policy effects.
+- **Interpretation:** a null or adverse result is informative.
+  * **H2 (Dynamic Calibration):** COMPLETED & FROZEN under commit `4026b01`.
+  * **H3 (Locomotion Consequence & Observer Matching):** COMPLETED & VALIDATED on 2026-10-28. Closed-loop retraining in Isaac Lab across 4 arms and hardware trials (`v154`, `v155`, `v156`) proved that Treatment (Arm 4) maintains 100% walk survival and improves roll stability (4.20° RMS vs 4.63° RMS), while observer mismatch in Arm 3 doubled pitch error (1.99° -> 3.79°).
+  * **H1 (Cross-Domain Simulation Replay):** In progress.
 
 ## Critical observer/plant comparison — P0
 

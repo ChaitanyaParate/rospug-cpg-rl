@@ -17,7 +17,7 @@ Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF qu
 > 9. **PPO Hyperparameters**: `entropy_coef = 0.06` (raised from 0.03 to maintain healthy exploration budget and prevent action std collapse without the instability of 0.08), `desired_kl = 0.013` (relaxed from 0.010 for re-exploration headroom), `max_grad_norm = 1.0`. Evaluated golden checkpoint: `model_1800.pt`. See [the Isaac Lab training README](../rospug/README.md) for full training details.
 > 10. **Calibrated 2nd-Order Observer ($O_\text{cal}$)**: Replaced the historical nominal 1st-order 40 ms LPF with the **H2-calibrated 2nd-order LTI observer** ($\omega_n = 22.492\text{ rad/s}$, $\zeta = 0.889$), cutting joint state estimation MAE by **52.3%** ($1.819^\circ \to 0.868^\circ$, Wilcoxon $p = 0.03125$). Bilinear discrete difference equations are implemented with exact unity DC gain across both Isaac Lab (`rospug_env.py`) and ROS hardware inference (`pug_rl_node.py`). See [H2 Results Report](scripts/results/h2/README.md).
 >
-> **VE (Velocity Estimator):** The SYNLOCO-VE MLP estimator is **fully trained and actively deployed**. Trained on 800,000 samples over 660 epochs on a 50-step (2.5 s) history buffer (2700 inputs $\to$ 512 $\to$ 256 $\to$ 128 $\to$ 3 outputs), achieving validation $\text{MSE} = 0.000581\text{ (m/s)}^2$ ($\text{RMSE} = 2.41\text{ cm/s}$, $\le 6\text{--}10\%$ relative velocity tracking error across operational speeds). The active model is deployed at `src/pug_bringup/scripts/exported/ve_best_scripted.onnx` and loaded directly by `pug_rl_node.py` via ONNX Runtime.
+> **VE (Velocity Estimator):** The SYNLOCO-VE MLP estimator is **fully trained and integrated** at `src/pug_bringup/scripts/exported/ve_best_scripted.onnx`. In standard hardware baseline deployments, `pug_rl_node.py` operates in commanded-proxy mode (`use_learned_ve:=false`), feeding $v_x = v_x^\text{cmd}$ and $v_y = v_z = 0.0$ to ensure strict observation distribution alignment with Isaac Lab training (`rospug_env.py` lines 483-489). For comparative experimental trials, the learned neural estimator can be activated directly via `use_learned_ve:=true` (evaluates over 50-step / 2.5s proprioceptive history with $\alpha=0.40$ EMA smoothing). See [`docs/ARTIFACT_CONTRACT.md`](docs/ARTIFACT_CONTRACT.md) for tensor contract specifications.
 >
 > **(Legacy, archived):** Earlier versions used (1) MuJoCo + Stable-Baselines3, and (2) an 8-dim residual delta architecture. All legacy scripts and runs are preserved in `docs/` and `pug_rl/` for reference but are **no longer the active training path.**
 
@@ -34,6 +34,7 @@ The policy uses a **16-dim action space** — 4× thigh amplitude, 4× signed hi
 | Document | Description |
 |---|---|
 | **[README.md](README.md)** ← *you are here* | Top-level overview, architecture, hardware characterisation, run log table |
+| **[docs/ARTIFACT_CONTRACT.md](docs/ARTIFACT_CONTRACT.md)** | **Artifact Contract**: Strict dimensional specifications, observation/action mappings, and startup assertions |
 | [scripts/README.md](scripts/README.md) | Experimental protocol suite (H1 Actuator Benchmarks, H2 Observer Identification, H3 Factorial Locomotion, and Pre-flight Optical Validation) |
 | [scripts/results/h2/README.md](scripts/results/h2/README.md) | **H2 Results Report**: 5-fold CV, held-out evaluation ($p=0.03125$), physical actuator lag analysis, and 2nd-order observer deployment |
 | [hardware\_run\_log/README.md](hardware_run_log/README.md) | Historical root-cause analyses; run settings are snapshots, not the active control specification |
@@ -152,7 +153,12 @@ To achieve dynamic limit-cycle stability and match Isaac Lab training parameters
 **IMU units and attitude:** The hardware node converts direct SDK accelerometer readings from g to m/s² and gyroscope readings from degrees/s to radians/s before estimating attitude and building observations. Sensor-axis/frame handling is explicit in the node; validate the resulting roll/pitch direction on the assembled robot before hardware operation. Historical v107 notes describe an earlier IMU path and are not the current conversion specification.
 ## Quick Start — Training (Isaac Lab / rospug)
 
-> **This is the active training path.** Legacy MuJoCo scripts (`pug_rl/train_ppo.py`, `pug_rl/train_lstm.py`) are kept in `pug_rl/` for reference but are no longer used.
+> **Active Training Dependency:** Training environments, PPO configurations, and simulation tasks live in the companion Isaac Lab repository:
+> - **Repository:** [`https://github.com/ChaitanyaParate/rospug_isaac_lab.git`](https://github.com/ChaitanyaParate/rospug_isaac_lab.git) (Upstream: `https://github.com/kumar2026/ROSPug_RL.git`)
+> - **Branch:** `isaac-lab-setup` | **Tested Commit:** `a7bdd6e`
+> - **Local Path:** `~/rospug` (automatically resolved by `scripts/run_phase2_queue.py` and `scripts/play_phase2.py`, or override via `--rospug_root`)
+> 
+> Legacy MuJoCo scripts (`pug_rl/train_ppo.py`, `pug_rl/train_lstm.py`) are kept in `pug_rl/` for archival reference only.
 
 ```bash
 # Activate Isaac Lab venv
@@ -1027,8 +1033,14 @@ The table above (`Hardware Run Log Analysis`) contains a high-level summary of t
 
 ## TODO & Cross-Checks
 
-- **Simulation Actuator Model Update (LPF):**
-  Apply the First-Order Low-Pass Filter (LPF) directly inside the Isaac Lab simulation environment to filter the actions *before* they are applied to the physics engine. This ensures the policy trains against the exact same mathematical delay profile it will experience during deployment, perfectly mirroring the synthetic joint state observation.
+- **Hardware Deployment Comparative Evaluation: Commanded Velocity Proxy vs. Learned Neural VE:**
+  Conduct paired hardware runway locomotion trials comparing:
+  1. *Current Baseline (`use_learned_ve:=false`)*: Active commanded forward velocity proxy (`_update_velocity()` sets `lin_vel = [cmd_vx, 0.0, 0.0]`), maintaining exact parity with Isaac Lab training observation distributions.
+  2. *Learned Neural VE (`use_learned_ve:=true`)*: Evaluates the trained ONNX SYNLOCO-VE model over the 50-step (2.5 s) proprioceptive history window (`obs[6:60]`) with EMA smoothing ($\alpha = 0.40$).
+  - *Metrics to evaluate:* Forward runway tracking accuracy, lateral crabbing drift, roll/pitch attitude stability, and robustness against unmodeled hardware sensor noise or IMU vibration artifacts.
+
+- **Simulation Actuator Model (Implemented in Phase 2):**
+  The calibrated 2nd-order joint observer ($O_\text{cal}$, $\omega_n=22.492\text{ rad/s}$, $\zeta=0.889$) and matched 50ms plant delay pipeline are fully implemented in Isaac Lab (`rospug_env.py`) and verified on physical hardware (runs v154–v156).
 
 - **Hysteretic Backlash Measurement Validation (Test 13):**
   Cross-check and explicitly document the methodology for the 3–5° of measured deadband on the calf output links for the research paper.

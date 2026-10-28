@@ -501,6 +501,10 @@ IMU_ACCEL_BIAS = np.array(
     [-0.081, -0.730, 0.000]
 )  # m/s²  [x, y, z] (z excluded: absorbed by gravity subtraction)
 
+# Artifact Contract Dimensions (must match Isaac Lab rospug_env.py & ARTIFACT_CONTRACT.md)
+POLICY_OBS_DIM = 60  # 60-dim actor input
+POLICY_ACT_DIM = 16  # 16-dim action output
+
 # SYNLOCO-VE constants (must match train_ve.py / collect_ve_data.py)
 VE_HIST_LEN = 50  # 50-step history window
 VE_OBS_DIM = 54  # proprioceptive dims per step (obs[6:60] = 54-dim)
@@ -592,6 +596,7 @@ class PugRLNode:
             "~ve_model_path",
             "/home/hiwonder/pug/src/pug_bringup/scripts/exported/ve_best_scripted.onnx",
         )
+        self.use_learned_ve = bool(rospy.get_param("~use_learned_ve", False))
         self.target_vx = float(rospy.get_param("~cmd_vx", 0.2))
         self.target_vy = float(rospy.get_param("~cmd_vy", 0.0))
         self.target_yaw = float(rospy.get_param("~cmd_yaw", 0.0))
@@ -898,11 +903,19 @@ class PugRLNode:
                 f"output={self._output_name}{self._sess.get_outputs()[0].shape}"
             )
 
+            # Contract Validation: verify model matches the 60-in / 16-out architecture
+            _obs_dim = self._sess.get_inputs()[0].shape[1]
+            _act_dim = self._sess.get_outputs()[0].shape[1]
+            if _obs_dim != POLICY_OBS_DIM or _act_dim != POLICY_ACT_DIM:
+                raise ValueError(
+                    f"[pug_rl] Artifact Contract Violation! Expected ONNX policy shape "
+                    f"([B, {POLICY_OBS_DIM}] -> [B, {POLICY_ACT_DIM}]), but loaded model has "
+                    f"input shape {self._sess.get_inputs()[0].shape} and output shape {self._sess.get_outputs()[0].shape}. "
+                    f"See docs/ARTIFACT_CONTRACT.md for contract specifications."
+                )
+
             # Warm-up: pre-compile ONNX JIT kernels so Step 1 latency is normal
             rospy.loginfo("[pug_rl] Running ONNX warm-up pass ...")
-            _obs_dim = self._sess.get_inputs()[0].shape[
-                1
-            ]  # read from model, not hardcoded
             _dummy = np.zeros((1, _obs_dim), dtype=np.float32)
             for _ in range(3):
                 self._sess.run([self._output_name], {self._input_name: _dummy})
@@ -1150,10 +1163,11 @@ class PugRLNode:
                 "cpg_phase_sin_cos_8",
             ],
             "velocity_estimator": {
+                "use_learned_ve": self.use_learned_ve,
                 "model_loaded": self._ve_model is not None,
                 "history_required_steps": VE_HIST_LEN,
                 "smoothing_alpha": self._ve_smooth_alpha,
-                "fallback_velocity_semantics": "imu_integrated_then_command_vx_fallback",
+                "active_mode": "learned_ve" if self.use_learned_ve else "cmd_vx_proxy_aligned",
             },
             "observation_normalization": {
                 "enabled": self._obs_mean is not None,
@@ -1872,54 +1886,40 @@ class PugRLNode:
     def _update_velocity(self):
         """
         Update the trunk velocity estimate.
-        Force exact alignment with rospug_env.py training proxy (lines 483-489):
-        lin_vel[:, 0] = cmd_vx, lin_vel[:, 1:3] = 0.0.
-        Prevents ONNX EmpiricalNormalization from blowing up on unmodeled vy/vz.
-        """
-        self._lin_vel[0] = float(self.cmd_vx)
-        self._lin_vel[1] = 0.0
-        self._lin_vel[2] = 0.0
-        self._velocity_source = "cmd_vx_proxy_aligned"
-        return
 
-        # ── IMU Fallback Path ─────────────────────────────────────────────────
-        roll, pitch = self._rpy[0], self._rpy[1]
-        ax, ay, az = remove_gravity(
-            self._accel_body[0], self._accel_body[1], self._accel_body[2], roll, pitch
-        )
-        self._lin_vel[0] += ax * self._dt
-        self._lin_vel[1] += ay * self._dt
-        self._lin_vel[2] += az * self._dt
-        decay = math.exp(-self._dt / VEL_DECAY_TAU)
-        self._lin_vel *= decay
-        # Bug Fix (Finding 4): Hard clip velocity estimate.
-        # At 22° pitch, gravity leak injects 3.7 m/s² into horizontal channel,
-        # driving vel_est to >1 m/s while cmd_vx=0.15. Clip prevents the policy
-        # from seeing a vel_est 7× larger than its commanded velocity.
-        np.clip(self._lin_vel, -VEL_EST_CLIP, VEL_EST_CLIP, out=self._lin_vel)
-        # Zero out vertical velocity: robot walks on flat ground so vz is always
-        # corrupted by gravity-subtraction error (confirmed: vz stuck at -1.5 in log).
-        self._lin_vel[2] = 0.0
-        # Bug Fix (v5 run): Zero out lateral velocity estimate.
-        # Hardware IMU has a Y-axis accel bias of +0.589 m/s² (measured in hw_characterisation.json).
-        # This permanently injects ~0.59 m/s² into the lateral channel, causing vy_est to grow
-        # to -0.15...-0.33 m/s from the very first step even when the robot is stationary.
-        # The policy then commands large hip offsets to "correct" the phantom lateral motion,
-        # producing the sideways drift observed in v5 hardware run.
-        # Safe to zero: we command cmd_vy=0.0 for all current runs; the policy has no need
-        # for accurate lateral velocity with zero lateral command.
-        self._lin_vel[1] = 0.0
-        # v18 Fix: Feed cmd_vx as a proxy for the forward velocity estimate.
-        # History:
-        #   v6 fix: zeroed vel_x because IMU gravity-leak at 4–5° roll corrupted integration
-        #           to −0.71..+0.42 m/s range, causing the policy to see permanent max error.
-        #   v17 result: vel_x=0 with cmd_vx=0.2 gave the policy a CONSTANT large positive
-        #           velocity error on every step. It responded by saturating delta_thigh[rf]
-        #           at −0.98, flipping curr_amp_rf negative → inverted RF swing → backward motion.
-        # Fix: pass vel_x = cmd_vx (assume tracking achieved). This sets vel_error = 0,
-        # giving the policy a neutral operating point that matches the Isaac Lab distribution.
-        # The IMU integrator drift is still discarded; we just use the command as a stand-in.
+        Modes:
+          1. use_learned_ve=True: Evaluates the trained ONNX/TorchScript Velocity Estimator
+             over the 50-step (2.5s) sliding proprioceptive history buffer (obs[6:60]).
+             Applies exponential moving average (EMA) smoothing with alpha=self._ve_smooth_alpha.
+             Falls back to commanded velocity proxy if VE model is unavailable or history is priming.
+          2. use_learned_ve=False (Default): Uses commanded forward velocity proxy:
+             lin_vel[0] = cmd_vx, lin_vel[1:3] = 0.0.
+             This maintains exact observation distribution parity with Isaac Lab training
+             (rospug_env.py lines 483-489) and avoids unmodeled lateral/vertical velocity drift.
+        """
+        if self.use_learned_ve and self._ve_model is not None and len(self._ve_hist) == VE_HIST_LEN:
+            try:
+                # Shape: [1, VE_INPUT_DIM] = [1, 2700]
+                ve_in = np.asarray(self._ve_hist, dtype=np.float32).reshape(1, VE_INPUT_DIM)
+                ve_raw = self._ve_model.run([self._ve_out_name], {self._ve_in_name: ve_in})[0][0]
+
+                # Apply EMA smoothing to suppress step-to-step neural estimation noise
+                alpha = self._ve_smooth_alpha
+                self._vel_est_smooth = alpha * ve_raw + (1.0 - alpha) * self._vel_est_smooth
+
+                # Clip to physical limits
+                np.clip(self._vel_est_smooth, -VEL_EST_CLIP, VEL_EST_CLIP, out=self._vel_est_smooth)
+                self._lin_vel[:] = self._vel_est_smooth
+                self._velocity_source = "learned_ve"
+                return
+            except Exception as e:
+                rospy.logwarn_throttle(2.0, f"[pug_rl] Learned VE inference failed ({e}), falling back to cmd_vx proxy")
+
+        # Commanded velocity proxy (default active deployment)
         self._lin_vel[0] = float(self.cmd_vx)
+        self._lin_vel[1] = 0.0
+        self._lin_vel[2] = 0.0
+        self._velocity_source = "cmd_vx_proxy_aligned" 
 
     # ── Observation builder ───────────────────────────────────────────────────
 
@@ -3042,9 +3042,11 @@ class PugRLNode:
                 },
                 "previous_iteration_timing_scope": "previous loop; excludes current row serialization/write",
                 "velocity_estimator": {
+                    "use_learned_ve": self.use_learned_ve,
                     "model_loaded": self._ve_model is not None,
                     "history_steps": len(self._ve_hist),
                     "history_required_steps": VE_HIST_LEN,
+                    "velocity_source": self._velocity_source,
                 },
                 "execution_diagnostics": self._diagnostics_snapshot(),
                 "observation": {
@@ -3184,4 +3186,4 @@ if __name__ == "__main__":
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v153--
+# EOF - v154--

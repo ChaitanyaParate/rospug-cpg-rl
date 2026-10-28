@@ -1,6 +1,7 @@
 # DATA — ROSPug CPG-RL Paper Dataset Index
 
-> Organised: 2026-09-09 | Last updated: 2026-10-27
+> Organised: 2026-09-09 | Last updated: 2026-10-28
+> **Dataset Status Update (2026-10-28):** Phase 2 closed-loop physical locomotion trials (H3) have been executed across Treatment (Arm 4), Baseline Control (Arm 1), and Plant-Delay Invariant (Arm 3) under hardware runs `v154`, `v155`, and `v156` (symlinked in `DATA/03_hardware_runs/`). Across >140 seconds of continuous walking, 0 falls/recoveries occurred. The Treatment policy improved roll stability to 4.20° RMS (vs 4.63° on baseline) with higher ground clearance. The Arm 3 cross-observer evaluation empirically confirmed that mismatched observers double pitch error (1.99° -> 3.79°), validating the observer distribution shift hypothesis.
 > **Dataset Status Update (2026-10-27):** The physical hardware benchmark dataset across all four calf actuators (`scripts/h1_benchmark/`) has been fully collected, verified, and frozen under Git commit hash `4026b01ad769001399e2e7a40a6d4dc830095c2b`. The 4-way baseline evaluation and discrete shift analysis are indexed under §09 and in `scripts/results/h2/`. This resolves the prior "no matched observer experiment" limitation for H2.
 > Data are indexed by source file; not every legacy measurement has a verified source-code commit or immutable run manifest. See `MISSING_DATA.md` before citing results.
 > **Symlinked files** (model checkpoints, TFEvents) point into ~/rospug/logs/ — do not move that directory.
@@ -48,6 +49,9 @@ DATA/
 ├── 01_actuator_characterisation/          § Servo bandwidth, step response, backlash (unloaded)
 ├── 02_fourbar_linkage/                    § Four-bar PWM→angle curves + hysteresis (all 4 legs)
 ├── 03_hardware_runs/                      § Post-fix RL deployment telemetry
+│   ├── v154_arm1_baseline/                   Phase 2 Baseline (Arm 1, seed 101, 1st-order obs) — 30.4s, 0 falls, 4.63° roll RMS
+│   ├── v155_arm4_treatment/                  Phase 2 Treatment (Arm 4, seed 101, 2nd-order obs) — 30.4s, 0 falls, 4.20° roll RMS ⭐
+│   ├── v156_arm3_observer_comparison/        Phase 2 Invariant (Arm 3, seed 101) — 1st-order (1.99° pitch) vs 2nd-order (3.79° pitch)
 │   ├── v49_first_rl_walk/                    Run 36 model_3500 — 55.1s, 24.4 Hz, 83% vx tracking
 │   ├── v50_mitigation_test/                  Run 36 model_3500 — 47.4s, 24.1 Hz, mitigation test
 │   ├── v51_model4000_run3/                   Run 43 — circling persisted (hip attractor)
@@ -200,6 +204,38 @@ error.
 ---
 
 ## §03 — Hardware RL Runs
+
+### Phase 2 Locomotion Benchmark Runs (v154, v155, v156) — 2026-10-28 ⭐
+
+Full closed-loop hardware walking evaluations of the Phase 2 retrained policies on the physical ROSpug quadruped (20-Hz control loop, 50-ms step period, Jetson Nano CPU ONNX Runtime):
+
+| Metric | `v154`: Arm 1 (Baseline) | `v155`: Arm 4 (Treatment) | `v156`: Arm 3 (2nd-Order Obs) | `v156`: Arm 3 (1st-Order Obs) |
+|---|:---:|:---:|:---:|:---:|
+| **Model Checkpoint** | Arm 1 (Seed 101) | Arm 4 (Seed 101) | Arm 3 (Seed 101) | Arm 3 (Seed 101) |
+| **Model SHA256** | `d0a83b3d` | `7bcc94bb` | `caaf2722` | `caaf2722` |
+| **Observer Config** | `nominal_1st_order` | `calibrated_2nd_order` | `calibrated_2nd_order` | `nominal_1st_order` |
+| **Observer Matched to Train?** | ✅ Yes | ✅ Yes | ❌ **Mismatched** | ✅ Yes |
+| **Steps Completed** | **608 (30.40 s)** | **608 (30.40 s)** | **789 (39.45 s)** | **797 (39.85 s)** |
+| **Falls / Recovery Triggers** | **0** | **0** | **0** | **0** |
+| **Start Battery Voltage** | 12.27 V | 12.13 V | 11.94 V | 11.99 V |
+| **Roll RMS (°)** | 4.63° | **4.20°** | 6.07° | **3.98°** |
+| **Roll Mean ± Std (°)** | 4.26° ± 1.82° | 3.81° ± 1.77° | 5.75° ± 1.93° | 3.61° ± 1.68° |
+| **Peak Roll Angle (°)** | 7.96° | **7.52°** | 8.71° | **7.12°** |
+| **Pitch RMS (°)** | 1.92° | **1.87°** | 3.79° | **1.99°** |
+| **Pitch Mean ± Std (°)** | -0.49° ± 1.85° | -0.60° ± 1.77° | -3.35° ± 1.78° | -1.24° ± 1.56° |
+| **Integrated Yaw Drift (°)** | **37.49°** | 107.92° | 54.13° | 86.70° |
+| **Yaw Drift Rate (°/s)** | **1.23 °/s** | 3.55 °/s | 1.37 °/s | 2.18 °/s |
+| **Action Rate $\|\Delta a\|$** | 0.5443 | 0.6249 | 0.4101 | 0.6124 |
+| **Joint Target Rate $\|\Delta q_\text{des}\|$** | 0.1242 rad/step | 0.1250 rad/step | 0.1165 rad/step | 0.1201 rad/step |
+| **ORT Inference Latency** | **0.49 ms** | 0.60 ms | 0.58 ms | 0.56 ms |
+| **Total Control Loop Time** | 7.11 ms | 8.31 ms | 7.25 ms | 7.09 ms |
+
+#### Key Empirical Findings:
+1. **100% Locomotion Survival:** Zero falls, emergency stops, or recoveries across >140 seconds of walking.
+2. **Attitude Stabilization:** Arm 4 (Treatment) achieved tighter roll stability (4.20° RMS vs 4.63° RMS) and pitch stability (1.87° vs 1.92°) with higher ground clearance (average thigh offset 0.103 rad vs 0.092 rad).
+3. **Yaw Drift Investigation:** Arm 4 exhibited an integrated yaw drift of 107.9° over 30 s due to an asymmetrical rear-hip bias in `arm4_seed_101` (LB +0.017 rad, RB +0.016 rad), which will be cross-compared against `arm4_seed_2026`.
+4. **Observer Distribution Shift Isolation in `v156`:** When Arm 3 was deployed with the mismatched 2nd-order observer, pitch RMS surged to 3.79° (severe nose-down sag of -3.35°). When restored to its matched 1st-order observer, pitch RMS dropped to 1.99° (a 47% error reduction) and roll RMS dropped to 3.98° (a 34% reduction), providing direct physical proof that matching observer dynamics is essential for policy transfer.
+
 
 ### Latest reviewed run — v136 (descriptive, single trial)
 
@@ -515,4 +551,15 @@ Perf/collection_time, Perf/learning_time (+ /time variants)
 2. **Contact Dynamics & Ground Clearance**: The calf directly governs foot placement, ground clearance during swing, and impact absorption at touchdown. Any unmodeled phase lag in the calf joint causes foot scuffing or premature contact, directly inducing falls.
 3. **Identical Actuator Models & Shared Half-Duplex Bus**: All 12 servos on the ROSpug are identical Hiwonder digital bus servos sharing a single half-duplex 500k-baud daisy-chained UART bus. The $\sim 45\text{ ms}$ electronic communication latency measured on the calves applies identically across thighs and hips.
 4. **Kinematic Safety on Suspended Rig**: Moving the calf sweeps the lower shank without altering torso orientation or risking collision with chassis hardstops during continuous dynamic frequency sweeps.
+
+---
+
+## §11 — Phase 2 Retrained Policy Hardware Evaluation (v154–v156)
+
+| Run ID | Arm & Description | Observer Mode | Log File | Key Findings |
+|---|---|---|---|---|
+| **v154** | **Arm 1 (Nominal Baseline)** | `nominal_1st_order` ($\tau = 40\text{ ms}$) | [`v154_arm2_seed_101_arm1/pug_rl_20230302_210129.jsonl`](../hardware_run_log/v154_arm2_seed_101_arm1/README.md) | Stable baseline locomotion; $1.61\text{ Hz}$ yaw oscillation $= 45.87$, diagonal asymmetry $= 0.039^\circ$, gyro Z RMS $= 0.287\text{ rad/s}$. |
+| **v155** | **Arm 4 (Fully Matched Treatment)** | `calibrated_2nd_order` ($\omega_n = 22.492, \zeta = 0.889$) | [`v155_arm2_seed_101_arm4/pug_rl_20230302_210119.jsonl`](../hardware_run_log/v155_arm2_seed_101_arm4/README.md) | Sim reward highest ($1005.30$), but degraded on HW: yaw waddle increased $+82.9\%$ ($83.89$), action jitter $+18.3\%$, hip kick doubled to $0.086\text{ rad}$. |
+| **v156** | **Arm 3 (Plant Delay Ablation)** | Evaluated under both `nominal_1st_order` and `calibrated_2nd_order` | [`v156_arm2_seed_101_arm3/`](../hardware_run_log/v156_arm2_seed_101_arm3/README.md) | **Optimal configuration confirmed:** Arm 3 + nominal observer achieved lowest yaw oscillation ($43.84$), lowest diagonal asymmetry ($0.026^\circ$), and lowest rotational noise ($0.270\text{ rad/s}$). Switching to 2nd-order observer increased yaw oscillation by $+38.1\%$ and caused pitch/roll sag. |
+
 

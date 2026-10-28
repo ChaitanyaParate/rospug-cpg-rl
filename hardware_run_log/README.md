@@ -444,3 +444,23 @@ Thigh amplitudes settled in `[0.14, 0.26]` rad — well within the `[0.06, 0.35]
 - 5 recovery events at 2000 iterations; expected to reduce significantly by 5000+ iterations.
 
 Hardware run log: [`hardware_run_log/v60/README.md`](hardware_run_log/v60/README.md)
+
+---
+
+## Phase 2 Factorial Retraining Evaluation: Sim-to-Real Latency Mitigation (v154–v156)
+
+During the Phase 2 campaign for RSS 2027, the unconfounded factorial arms testing **Hypothesis H3 (Sim-to-Real Latency Mitigation)** and **Hypothesis H2 (Actuator Observer Calibration)** were deployed on physical hardware at 20 Hz control:
+
+### [v154: Arm 1 (Nominal Baseline Control)](v154_arm2_seed_101_arm1/README.md)
+* **Model:** `2026-10-28_01-29-09_arm1_nominal_baseline_seed_101` (nominal delay in sim, nominal 1st-order observer $\tau = 40\text{ ms}$).
+* **Outcome:** Clean, level baseline gait ($\text{pitch } -0.49^\circ \pm 1.85^\circ$, $\text{roll } +4.26^\circ \pm 1.82^\circ$, diagonal asymmetry $0.039^\circ$, 1.61 Hz yaw peak $45.87$).
+
+### [v155: Arm 4 (Fully Matched Treatment)](v155_arm2_seed_101_arm4/README.md)
+* **Model:** `2026-10-27_23-28-57_arm4_fully_matched_treatment_seed_101` (50 ms plant delay in sim, calibrated 2nd-order observer $\omega_n=22.492, \zeta=0.889$).
+* **Outcome:** Highest reward in Isaac Lab ($1005.30$), but degraded on physical hardware: severe body yaw waddling (+82.9% yaw oscillation at 1.61 Hz), higher action jitter (+18.3%), and aggressive hip hunting ($0.086\text{ rad}$ peak). Caused by underdamped observer velocity feedback peaking 50 ms late and eroding closed-loop phase margin.
+
+### [v156: Arm 3 (Plant Delay Ablation & Observer Comparison)](v156_arm2_seed_101_arm3/README.md)
+* **Model:** `2026-10-28_03-29-52_arm3_matched_plant_nominal_obs_seed_101` (50 ms plant delay in sim, nominal 1st-order observer in training).
+* **Controlled Comparison on HW:** Evaluated with BOTH `nominal_1st_order` and `calibrated_2nd_order` observers.
+* **Outcome:** **Arm 3 + nominal observer is the winning system configuration:** lowest yaw oscillation in the campaign ($43.84$), best diagonal symmetry ($0.026^\circ$), and lowest rotational noise ($0.270\text{ rad/s}$). Confirms that matching physical transport delay in simulation is highly beneficial, but the policy observation feedback must remain on a 1st-order non-peaking observer.
+
