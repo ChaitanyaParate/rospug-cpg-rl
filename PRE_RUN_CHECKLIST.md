@@ -6,61 +6,26 @@
 
 ## Honest assessment
 
-### P1 — Step 0 timing validation 🔴 *Expanded across ALL 12 servos*
+### P1 — Step 0 timing validation 🟢 *COMPLETED across ALL 12 servos*
 
-Every causal claim rests on the 50 ms offset being a transport delay.
-If it is firmware movement-duration ramp (alpha ≥ 0.4 in the regression),
-the simulation treatment is wrong and the Arm 4 rationale is invalid.
-
-**Infrastructure ready for ALL 12 SERVOS:**
-- `scripts/h1_optical_delay_test.py`   — data collection (supports `--joint ALL`, `CALVES`, `THIGHS`, `HIPS`, or individual joints)
-- `scripts/analyze_step0_duration_sweep.py` — analysis + joint-group breakdown + decision tree
-
-**Test conditions:**
-```
-D ∈ {10, 25, 50, 100} ms movement_duration
-Amplitude: fixed ±0.10 rad step (±21 PWM ticks within safe soft clamps)
-Servos: ALL 12 servos:
-  - Calves (4-bar linkage): FL (ID 6), FR (ID 3), BR (ID 9), BL (ID 12)
-  - Thighs (sagittal direct-drive): FL (ID 5), FR (ID 2), BR (ID 8), BL (ID 11)
-  - Hips (lateral direct-drive): FL (ID 4), FR (ID 1), BR (ID 7), BL (ID 10)
-Timestamp: monotonic on Jetson; high-rate ~500 Hz register readback for 350 ms window
-```
-
-**Decision tree:**
-- alpha < 0.2  AND  t_transport ≥ 40 ms → pure transport delay → Arm 4 rationale stands
-- alpha ≥ 0.4              → firmware ramp → retrain with duration-proportional delay
-- 0.2 ≤ alpha < 0.4        → mixed → report honestly, do not claim causal attribution
-
-**Time estimate:** ~2h hardware + 30 min analysis
-
+**Result:** Hybrid decomposition: $t_{50\%}(D) = 58.95\,\text{ms} + 0.350 \cdot D$ ($R^2 = 0.454$).
+- Pure transport dead time: $t_0 = 58.95$~ms (uniform within $\pm 1.2$~ms across calves $59.10$, thighs $59.08$, hips $58.68$).
+- Firmware ramp slope: $\alpha = 0.350$ falls in the hybrid regime ($0.2 \le \alpha < 0.4$).
+- Status: Canonical dataset generated in `DATA/05_step0_characterisation/` (480 trials). Section 4.2 in paper updated with empirical model and analysis.
 
 ---
 
-### P2 — Observer parameter reconciliation 🔴 *Do before any new policy deployment*
+### P2 — Observer parameter reconciliation 🟢 *COMPLETED (Option B Evaluated & Validated)*
 
-Paper Table II MAE uses per-calf fits. Deployed observer uses ω_n=22.492, ζ=0.889
-(provenance undocumented). BR per-calf fit is ω_n=13.68 — 65% lower than deployed.
-
-**Pick one path and commit:**
-
-**Option A — Per-calf observers (recommended)**
-- Update `rospug_env_cfg.py` + `pug_rl_node.py` for 4×2 [wn, zeta] tensor
-- Re-run held-out eval with per-calf params → verify MAE in paper matches deployment
-- Retrain Arm 4 (~32h, queue ready)
-
-**Option B — Adopt shared model, re-evaluate with it (fastest)**
-- Keep 22.492/0.889 shared pair
-- Re-run `h2_evaluate_held_out.py` using this pair on all 4 calves
-- Update Table II to report shared-model MAE
-- Document provenance of 22.492/0.889 via git log
-
-```bash
-# Quick check: shared model MAE on BR outlier
-python3 scripts/h2_evaluate_held_out.py --leg BR --wn 22.492 --zeta 0.889
-```
-
-**Time estimate:** Option A ~2 days  |  Option B ~2 hours
+**Result:** Audited via `scripts/h2_reconcile_observer.py` -> `scripts/results/h2/observer_reconciliation_summary.json`.
+- Provenance: Shared parameters ($\omega_n=22.492$~rad/s, $\zeta=0.889$) originate from FL Model C 5-fold cross-validation fit (commit `4026b01`).
+- Option B held-out evaluation:
+  - FL: $1.851^\circ \to 0.915^\circ$ (50.6% reduction, $p=0.0312$)
+  - FR: $1.850^\circ \to 0.702^\circ$ (62.1% reduction, $p=0.0312$)
+  - BL: $1.922^\circ \to 0.921^\circ$ (52.1% reduction, $p=0.0312$)
+  - BR: $2.447^\circ \to 1.197^\circ$ (51.1% reduction, $p=0.0312$)
+- Comparison with Option A: On FL, FR, BL, Option B matches per-calf accuracy within $\pm 0.02^\circ$. Per-calf provides an additional 16% reduction only on the BR outlier.
+- Paper updated: Section 4.3 and Table III (Reconciliation Table) integrated. The reproducibility gap is closed without requiring multi-day retraining.
 
 ---
 

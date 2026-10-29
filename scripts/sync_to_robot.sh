@@ -67,7 +67,7 @@ else
     echo "  Push complete!"
     echo "  To deploy a specific policy for a run:"
     echo "    ssh ${ROBOT_USER}@${ROBOT_IP} \\"
-    echo "      'cp ${REMOTE_BASE}/src/pug_bringup/scripts/exported/policies/arm1_seed42/policy.onnx \\"
-    echo "           ${REMOTE_BASE}/src/pug_bringup/scripts/exported/policy.onnx'"
+    echo "      'cp ${REMOTE_BASE}/src/pug_bringup/scripts/exported/policies/arm1_seed42/policy.onnx* \\"
+    echo "           ${REMOTE_BASE}/src/pug_bringup/scripts/exported/'"
     echo "================================================================="
 fi

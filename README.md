@@ -15,7 +15,8 @@ Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF qu
 >    - Deployment calf ground-extension limits stabilized to $[495, 505]\text{ PWM}$ across all four legs.
 > 8. **GPO & Checkpoint Resumption**: GPO schedule offset configured with `resume_start_iter = 1800` when continuing from checkpoint `model_1800.pt`, ensuring authority parameter $\beta_t$ does not restart at minimum.
 > 9. **PPO Hyperparameters**: `entropy_coef = 0.06` (raised from 0.03 to maintain healthy exploration budget and prevent action std collapse without the instability of 0.08), `desired_kl = 0.013` (relaxed from 0.010 for re-exploration headroom), `max_grad_norm = 1.0`. Evaluated golden checkpoint: `model_1800.pt`. See [the Isaac Lab training README](../rospug/README.md) for full training details.
-> 10. **Calibrated 2nd-Order Observer ($O_\text{cal}$)**: Replaced the historical nominal 1st-order 40 ms LPF with the **H2-calibrated 2nd-order LTI observer** ($\omega_n = 22.492\text{ rad/s}$, $\zeta = 0.889$), cutting joint state estimation MAE by **52.3%** ($1.819^\circ \to 0.868^\circ$, Wilcoxon $p = 0.03125$). Bilinear discrete difference equations are implemented with exact unity DC gain across both Isaac Lab (`rospug_env.py`) and ROS hardware inference (`pug_rl_node.py`). See [H2 Results Report](scripts/results/h2/README.md).
+> 10. **Calibrated 2nd-Order Observer ($O_\text{cal}$)**: Replaced the historical nominal 1st-order 40 ms LPF with the **H2-calibrated 2nd-order LTI observer** ($\omega_n = 22.492\text{ rad/s}$, $\zeta = 0.889$). On five held-out evaluation profiles per calf, the deployed shared observer achieves $p = 0.03125$ (one-sided Wilcoxon signed-rank test vs nominal 40-ms baseline; minimum achievable $p$ for $n=5$, indicating directional consistency) across all four calves: 50.6% on FL ($0.915^\circ$), 62.1% on FR ($0.702^\circ$), 52.1% on BL ($0.921^\circ$), and 51.1% on BR ($1.197^\circ$). A discrete 50-ms sample shift is the dominant factor (accounting for 48.1%–61.4% of baseline error reduction). The back-right (BR) calf is a per-unit outlier ($\tau = 58.9$~ms post-shift vs 38.7–45.0~ms for FL/FR/BL); per-calf customization reduces BR MAE by 32.8% relative to the shared observer ($0.804^\circ$ vs $1.197^\circ$), or 16.0 percentage points relative to nominal baseline. Bilinear discrete difference equations are implemented with exact unity DC gain across both Isaac Lab (`rospug_env.py`) and ROS hardware inference (`pug_rl_node.py`). See [H2 Results Report](scripts/results/h2/README.md) and [`scripts/results/h2/observer_reconciliation_summary.json`](scripts/results/h2/observer_reconciliation_summary.json).
+> 11. **Whole-Body Timing Characterization (Step 0)**: 480 physical step-response trials across all 12 servos ($D \in \{10, 25, 50, 100\}$~ms) establish a hybrid timing decomposition: $t_{50\%}(D) = 58.95\,\text{ms} + 0.350 \cdot D$ ($R^2 = 0.454$). The regression intercept $t_0 = 58.95$~ms is uniform to $\pm 1.2$~ms across calves ($59.10$~ms), thighs ($59.96$~ms), and hips ($57.78$~ms), consistent with a common fixed timing component shared across joints (driver framing, serial transmission, and initial mechanical inertia). Measured motion onset latency is $t_\text{onset} \approx 39\text{--}47$~ms. At nominal 20 Hz control ($D=50$~ms), the 90% settling time is $107.47$~ms (~2 control steps). See [`data/step0_duration_sweep_all12/`](data/step0_duration_sweep_all12/README.md).
 >
 > **VE (Velocity Estimator):** The SYNLOCO-VE MLP estimator is **fully trained and integrated** at `src/pug_bringup/scripts/exported/ve_best_scripted.onnx`. In standard hardware baseline deployments, `pug_rl_node.py` operates in commanded-proxy mode (`use_learned_ve:=false`), feeding $v_x = v_x^\text{cmd}$ and $v_y = v_z = 0.0$ to ensure strict observation distribution alignment with Isaac Lab training (`rospug_env.py` lines 483-489). For comparative experimental trials, the learned neural estimator can be activated directly via `use_learned_ve:=true` (evaluates over 50-step / 2.5s proprioceptive history with $\alpha=0.40$ EMA smoothing). See [`docs/ARTIFACT_CONTRACT.md`](docs/ARTIFACT_CONTRACT.md) for tensor contract specifications.
 >
@@ -34,9 +35,11 @@ The policy uses a **16-dim action space** — 4× thigh amplitude, 4× signed hi
 | Document | Description |
 |---|---|
 | **[README.md](README.md)** ← *you are here* | Top-level overview, architecture, hardware characterisation, run log table |
+| **[PRE_RUN_CHECKLIST.md](PRE_RUN_CHECKLIST.md)** | Pre-flight readiness audit, P1 Step 0 status, and P2 observer reconciliation |
 | **[docs/ARTIFACT_CONTRACT.md](docs/ARTIFACT_CONTRACT.md)** | **Artifact Contract**: Strict dimensional specifications, observation/action mappings, and startup assertions |
 | [scripts/README.md](scripts/README.md) | Experimental protocol suite (H1 Actuator Benchmarks, H2 Observer Identification, H3 Factorial Locomotion, and Pre-flight Optical Validation) |
 | [scripts/results/h2/README.md](scripts/results/h2/README.md) | **H2 Results Report**: 5-fold CV, held-out evaluation ($p=0.03125$), physical actuator lag analysis, and 2nd-order observer deployment |
+| [scripts/results/h2/observer_reconciliation_summary.json](scripts/results/h2/observer_reconciliation_summary.json) | Shared observer (Option B) vs per-calf (Option A) provenance and statistical audit |
 | [hardware\_run\_log/README.md](hardware_run_log/README.md) | Historical root-cause analyses; run settings are snapshots, not the active control specification |
 | [hardware\_run\_log/v70/README.md](hardware_run_log/v70/README.md) | **Historic best run (v70)** — ONNX VE active (Note: preceded major kinematics fixes) |
 | [hardware\_run\_log/v70/v70\_log\_analysis.md](hardware_run_log/v70/v70_log_analysis.md) | Deep-dive: first/second half, per-recovery before/after, quarter trends, servo health |
@@ -47,6 +50,7 @@ The policy uses a **16-dim action space** — 4× thigh amplitude, 4× signed hi
 | Document | Description |
 |---|---|
 | [DATA/README.md](DATA/README.md) | Data directory index — all experiments, datasets, and tracking files |
+| [data/step0_duration_sweep_all12/README.md](data/step0_duration_sweep_all12/README.md) | **Step 0 Timing Dataset**: 480 physical step-response trials across all 12 servos ($D \in \{10,25,50,100\}$~ms) |
 | [DATA/05\_tracking\_experiment/README.md](DATA/05_tracking_experiment/README.md) | M1 open-loop four-bar calf tracking experiment (Cubic vs Linear mapping) |
 | [DATA/03\_hardware\_runs/v49.../README.md](DATA/03_hardware_runs/v49_first_rl_walk/README.md) | v49 first real RL walk dataset |
 | [DATA/04\_open\_loop\_runs/v44.../README.md](DATA/04_open_loop_runs/v44_stable_trot_walk/README.md) | v44 stable open-loop trot & walk |
@@ -85,7 +89,7 @@ Two separate environments keep the RL training stack and the ROS deployment stac
 
 **Question:** *There is no real-time servo feedback during locomotion on hardware, so what is the RL policy actually receiving for its joint position observations (`obs[12:24]`) and joint velocities (`obs[24:36]`)?*
 
-Unlike advanced quadrupeds (e.g. ANYmal) that use high-speed joint encoders, ROSPug uses affordable serial bus PWM servos (LewanSoul LX-16A). During 20 Hz closed-loop locomotion, reading back position packets over the half-duplex UART bus causes transmission collisions and up to 40.4 ms RTT latency spikes. Consequently, **both Isaac Lab simulation and the onboard ROS node (`pug_rl_node.py`) mathematically estimate** the physical joint positions $\hat{q}[k]$ and velocities $\dot{\hat{q}}[k]$ using a **Software Actuator Observer**.
+Unlike high-end quadrupeds that use dedicated 1 kHz CAN or EtherCAT joint encoders, ROSPug uses low-cost serial bus PWM servos (Hiwonder LX-16A / HTS-30HS) connected via a single half-duplex daisy-chained UART bus. On the ROS deployment node, polling all 12 servos sequentially requires approximately 20.1 ms per transaction (including Python/ROS software framing and reply-parsing overhead), totaling ~241 ms for a full sequential poll—far exceeding the 50-ms (20 Hz) control period. A dedicated single-servo diagnostic loop in the Step 0 tests achieved a host-side logging rate of ~500 Hz (2-ms log interval), but this represents the host polling/logging rate rather than verified fresh arrivals from the servo firmware. Whether an optimized C++ bulk-read driver could bring sequential readback within the 50-ms budget remains untested. Under the current deployment driver, **both Isaac Lab simulation and the onboard ROS node (`pug_rl_node.py`) mathematically estimate** physical joint states $\hat{q}[k]$ and $\dot{\hat{q}}[k]$ using a **Software Actuator Observer**.
 
 #### 1. Historical Nominal Baseline (1st-Order LPF, $\tau = 40\text{ ms}$)
 Previously, both stacks approximated actuator dynamics with an Exponential Moving Average (EMA) derived from a 1st-order transfer function $H(s) = \frac{1}{\tau s + 1}$ with nominal $\tau = 40\text{ ms}$:
@@ -94,21 +98,52 @@ Previously, both stacks approximated actuator dynamics with an Exponential Movin
 alpha = dt / (actuator_tau + dt)
 obs_joint_pos = (1.0 - alpha) * obs_joint_pos + alpha * target_cmd
 ```
-While simple, hardware telemetry revealed that this 40 ms model was **more than 2× faster than reality**, underestimating phase lag at 2–3 Hz trot frequencies and causing severe foot-ground collisions and premature swing termination.
+While computationally trivial, physical telemetry revealed that this 40 ms model was **more than 2× faster than physical reality**, underestimating phase lag at 2–3 Hz gait frequencies and causing severe foot-ground collisions and premature swing termination.
 
 #### 2. Calibrated 2nd-Order Observer ($O_\text{cal}$, Model C) — *Hypothesis H2 Verified*
-Through the rigorous [Hypothesis H2 Experimental Protocol](scripts/results/h2/README.md) evaluated across 11 physical actuator sweeps:
-1. **5-Fold Cross-Validation** confirmed that the real servo + 4-bar linkage exhibits **2nd-order electromechanical plant dynamics**:
-   $$H(s) = \frac{\omega_n^2}{s^2 + 2\zeta\omega_n s + \omega_n^2}, \quad \omega_n = 22.00\text{ rad/s}\; (3.50\text{ Hz}),\; \zeta = 0.920$$
-   The effective 1st-order plant lag is $\tau_\text{eff} \approx \frac{2\zeta}{\omega_n} \approx 83.6\text{ ms}$ (explaining historical foot impact spikes).
-2. **Held-Out Test Set Validation**: Model C dropped joint estimation error from **$1.851^\circ \to 0.923^\circ$ MAE** (a **$50.1\%$ error reduction** vs nominal 40 ms, and **$35.6\%$ reduction** vs a tuned 1st-order baseline) with paired Wilcoxon signed-rank test **$p = 0.03125 < 0.05$**, decisively supporting Hypothesis H2 across all 4 legs (average 50.1%–67.1% reduction vs nominal, 32.0%–53.0% vs tuned 1st-order).
-3. **Exact Bilinear Discretization ($\Delta t = 50\text{ ms}$, $20\text{ Hz}$)**:
+Through the rigorous [Hypothesis H2 Experimental Protocol](scripts/results/h2/README.md) and [Observer Reconciliation](scripts/results/h2/observer_reconciliation_summary.json) evaluated across held-out waveforms per calf:
+1. **Dominant Factor (50-ms Discrete Timing Shift):** Introducing a 1-sample (50 ms) discrete delay to the nominal 40-ms filter accounts for **48.1% to 61.4%** of the baseline prediction-error reduction across all four calves. Post-shift first-order time constants collapse from $\sim 86\text{--}108$~ms down to 38.7~ms (FL), 45.0~ms (FR), 39.6~ms (BL), closely matching the nominal 40-ms configured filter.
+2. **2nd-Order Dynamics Selection & Held-Out Performance:** 5-fold cross-validation on calibration waveforms selected a continuous 2nd-order LTI model:
+   $$H(s) = \frac{\omega_n^2}{s^2 + 2\zeta\omega_n s + \omega_n^2}$$
+   The deployed shared observer parameters ($\omega_n = 22.492\text{ rad/s}, \zeta = 0.889$) evaluate on five held-out profiles per calf with a one-sided Wilcoxon signed-rank test ($p = 0.03125, n=5$ per calf, minimum achievable $p$ indicating directional consistency) vs the nominal 40-ms baseline:
+   - **Front-Left (FL):** $1.851^\circ \to 0.915^\circ$ MAE (**50.6% error reduction**)
+   - **Front-Right (FR):** $1.850^\circ \to 0.702^\circ$ MAE (**62.1% error reduction**)
+   - **Back-Left (BL):** $1.922^\circ \to 0.921^\circ$ MAE (**52.1% error reduction**)
+   - **Back-Right (BR):** $2.447^\circ \to 1.197^\circ$ MAE (**51.1% error reduction**)
+3. **The Back-Right (BR) Outlier & Parameter Sharing Cost:** The BR calf is a physical outlier ($\tau = 58.9$~ms post-shift, $\omega_n = 13.68$~rad/s). Per-calf customization achieves $0.804^\circ$ MAE on BR—an additional 32.8% reduction relative to the shared observer ($0.804^\circ$ vs $1.197^\circ$), or 16.0 percentage points relative to nominal (67.1% vs 51.1%). The shared model's ~49% higher error on BR represents the empirical cost of parameter sharing across heterogeneous units.
+4. **Exact Bilinear Discretization ($\Delta t = 50\text{ ms}$, $20\text{ Hz}$):**
    $$y[k] = b_0 u[k] + b_1 u[k-1] + b_2 u[k-2] - a_1 y[k-1] - a_2 y[k-2]$$
    - $b_0 = b_2 = 0.1365233$, $b_1 = 0.2730467$
    - $a_1 = -0.5905296$, $a_2 = 0.1366229$
-   - **DC Unity Gain**: $H(1) = \frac{b_0 + b_1 + b_2}{1 + a_1 + a_2} \equiv 1.000000$, ensuring zero steady-state tracking drift.
+   - **DC Unity Gain:** $H(1) = \frac{b_0 + b_1 + b_2}{1 + a_1 + a_2} \equiv 1.000000$, guaranteeing zero steady-state tracking offset.
 
-Both Isaac Lab (`rospug_env.py`) and ROS hardware deployment (`pug_rl_node.py` via `pug_rl_hw.launch`) now execute this calibrated 2nd-order difference equation by default, ensuring **exact zero-lag observation parity** between sim and reality. Full data, plots, and statistical tests are documented in [`scripts/results/h2/README.md`](scripts/results/h2/README.md).
+Both Isaac Lab (`rospug_env.py`) and ROS hardware deployment (`pug_rl_node.py` via `pug_rl_hw.launch`) now execute this calibrated 2nd-order difference equation by default.
+
+---
+
+### Step 0: Whole-Body Move Duration & Timing Characterization (All 12 Servos)
+
+To characterize the physical timing structure associated with the observed 50-ms sample shift, we conducted a systematic whole-body step-response sweep across **all 12 digital bus servos** on the robot (all 4 hips, 4 thighs, and 4 calves). Movements of duration $D \in \{10, 25, 50, 100\}$~ms were commanded at fixed amplitude ($\pm 0.10$~rad, commanded as $\pm 21$ PWM ticks), with five repetitions per direction, yielding **480 physical step-response trials** ([`data/step0_duration_sweep_all12/`](data/step0_duration_sweep_all12/README.md)).
+
+#### 1. Empirical Hybrid Decomposition
+Pooling all 480 trials, the 50% response time follows:
+$$t_{50\%}(D) = 58.95\,\text{ms} + 0.350 \cdot D \quad (R^2 = 0.454)$$
+
+| Joint Group | $N$ Trials | Base Intercept $t_0$ (ms) | Firmware Ramp Slope ($\alpha$) | $R^2$ Fit | Mechanical Coupling |
+|:---|:---:|:---:|:---:|:---:|:---|
+| **Calves** | 160 | **59.10 ms** | **0.343** | 0.417 | Asymmetric 4-bar linkage |
+| **Thighs** | 160 | **59.96 ms** | **0.333** | 0.485 | Direct-drive sagittal horn |
+| **Hips** | 160 | **57.78 ms** | **0.374** | 0.468 | Direct-drive lateral horn |
+| **OVERALL (Whole Robot)** | **480** | **58.95 ms** | **0.350** | **0.454** | Full 12-DOF actuation system |
+
+The regression intercept $t_0$ is uniform to within **$\pm 1.2$~ms** across all joint groups, demonstrating a common fixed timing component shared across joints. Motion onset latency is separately measured at $t_\text{onset} \approx 39\text{--}47$~ms. At the nominal 20 Hz control rate ($D = 50$~ms), the 90% settling time is **$107.47 \pm 16.85$~ms** (~2 control steps).
+
+#### 2. Physical Interpretation & Modeling Boundaries
+- **Fixed Intercept Identification:** The regression intercept $t_0 = 58.95$~ms conflates software framing, serial bus transmission, and internal servo mechanical rise to the 50% position; these contributions are not independently identified by this experiment.
+- **Rate-Limiting at Small $D$:** The LX-16A servo is rate-limited: at 7.4 V, datasheet speed (0.14–0.19 s per 60°) implies a 0.10 rad move requires 13–18 ms at full speed. At $D = 10$~ms, the command exceeds maximum physical speed, placing 10-ms data points in a rate-saturated regime where $t_{50\%}$ is not linearly related to $D$. A piecewise fit is physically grounded; linear regression is a first-order approximation.
+- **Theoretical Slope:** An ideal linear velocity ramp over $D$ predicts slope $\alpha = 0.5$ for $t_{50\%}$; the fitted bootstrap 95% CI $[0.29, 0.41]$ excludes 0.5, indicating non-linear firmware interpolation or register readback lag.
+- **Tick Scale Discrepancy:** The experiment commanded $\pm 21$ PWM ticks, whereas 0–1000 ticks over 240° maps 0.10 rad $\approx 24$ ticks (assuming a 270° scale); the actual physical step amplitude was ~12% smaller than intended.
+- **Grouped Uncertainty:** The slope CI $[0.29, 0.41]$ was bootstrapped over the 480 trials. Because these trials span only 12 physical servos, a servo-level grouped bootstrap or mixed-effects regression provides a more conservative uncertainty bound.
 
 ### PMTG Bounds (Absolute Amplitude Control)
 
@@ -435,9 +470,11 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 
 | Metric | Value | RL Impact |
 |--------|-------|-----------|
-| Mean RTT | **20.1 ms** | True observation delay |
-| RTT p5–p95 | **16.9–23.2 ms** | `ctrl_delay_range_ms` (calibrated in `rospug_env_cfg.py`) |
-| Effective observation rate | **49.0 Hz** | Cannot poll servos faster than this |
+| **Sequential Read Latency (ROS driver)** | **20.1 ms / servo** (~241 ms for 12 servos) | Conflates software framing and reply-parsing; makes sequential polling impractical within 50-ms budget under Python driver |
+| **Step 0 Single-Servo Host Logging Rate** | **~500 Hz** (2 ms log interval) | Host-side logging loop rate; fresh register update frequency at servo hardware not separately timestamped |
+| **Motion Onset Dead Time ($t_\text{onset}$)** | **38.8–47.4 ms** (mean 45.7 ms at $D=50$ ms) | Cleanest physical motion dead time before initial potentiometer deflection |
+| **50% Rise Time ($t_{50\%}(D)$)** | **$58.95\text{ ms} + 0.350 \cdot D$** ($R^2 = 0.454$) | Base intercept uniform across joint groups to within $\pm 1.2$ ms; duration-proportional slope $\alpha = 0.350$ |
+| **90% Settling Time ($D=50\text{ ms}$)** | **$107.5 \pm 16.9\text{ ms}$** | Closed-loop commands settle over exactly two 20-Hz control steps |
 | Command write rate (100 Hz, 12 servos) | ✅ **100.0 Hz** achieved | Policy can command at 100 Hz |
 | **Actual Closed-Loop Rate** | **~20–25 Hz** | MLP + telemetry drops rate to ~40–50ms step gaps |
 | Max RTT spike | 40.4 ms | Include in latency buffer; not a typical value |
@@ -840,7 +877,13 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **Sim-to-Real Kinematics Parity: BR Cubic Polynomial Fix** — Unified BR with FR cubic polynomial (linear slope 6.277 vs 0.695) to eliminate asymmetric right-rear stroke | ✅ Done |
 | **Sim-to-Real Telemetry Parity: Neural VE Proxy Alignment** — Clamped hardware `lin_vel` to training proxy `[cmd_vx, 0, 0]` to eliminate ONNX normalizer saturation | ✅ Done |
 | **Cadence & Roll Parity (1.25s / 0.80 Hz & K_roll=0.35)** — Aligned hardware launch defaults with training cadence and proportional roll compensation | ✅ Done |
-| **RL Policy Fine-Tuning (model_1800.pt Resume)** — Resumed at `resume_start_iter=1800`, `pmtg_calf_amp_min=0.38 rad`, `rew_scale_thigh_lateral_asym=-8.0`, `rew_scale_foot_clearance=1.5`, `entropy_coef=0.06`, `desired_kl=0.013` | 🔄 Active |
+| **RL Policy Fine-Tuning (model_1800.pt Resume)** — Resumed at `resume_start_iter=1800`, `pmtg_calf_amp_min=0.38 rad`, `rew_scale_thigh_lateral_asym=-8.0`, `rew_scale_foot_clearance=1.5`, `entropy_coef=0.06`, `desired_kl=0.013` | ✅ Done |
+| **H2 Calibrated 2nd-Order Observer ($O_\text{cal}$)** — Bilinear discrete difference equations deployed to sim and ROS node | ✅ Done |
+| **P2 Observer Parameter Reconciliation** — Validated Option B shared observer vs per-calf Option A across all 4 legs ($p=0.03125$) | ✅ Done |
+| **P1 Step 0 Timing Characterization Sweep** — 480 physical step trials across all 12 servos ($t_{50\%} = 58.95\,\text{ms} + 0.350 \cdot D$) | ✅ Done |
+| **Phase 2 Multi-Seed Retraining (16/16 runs)** — Full factorial matrix trained across 4 seeds in Isaac Lab | ✅ Done |
+| **Phase 2 Pilot Hardware Trials (v154–v156)** — Runway trials: v154 baseline, v155 matched treatment (yaw drift observed), v156 (repositioning confound logged) | ✅ Done |
+| **Multi-Seed Hardware Factorial Replication** — $\ge 3$ seeds $\times \ge 3$ runs per condition with uninterrupted IMU logging | 🔲 Next |
 | **M6 (Ablation study)** — Full hardware study (backlash, bandwidth, latency) to justify degradation hierarchy | 🔲 Next |
 | **M10 (Continuous tracking)** — Dense hysteresis loop plotting for four-bar linkages | 🔲 Next |
 ---
@@ -1015,8 +1058,8 @@ For complete pre-flight instructions, dependency checks, and command lines, see 
 | **v151** | [README](hardware_run_log/v151/README.md) | Aggressive parameter sweep ($v_x=0.25$, $d_f=0.65$); diagnosed foot-slamming and height tilt; resolved via $[495, 505]\text{ PWM}$ calf ground clamps |
 | **v152** | [README](hardware_run_log/v152/README.md) | **Attitude stabilized:** Roll lean cut to +4.13°, pitch variance cut by 61%, yaw drift reduced 65% to +1.00°/s; isolated FR foot slam to right tilt and unconstrained FR lift |
 | **v154** | [README](hardware_run_log/v154_arm2_seed_101_arm1/README.md) | **Phase 2 Baseline (Arm 1):** 30.4s runway trial; 0 falls; Roll RMS 4.63°, Pitch RMS 1.92°, Yaw drift 1.23°/s |
-| **v155** | [README](hardware_run_log/v155_arm2_seed_101_arm4/README.md) | **Phase 2 Matched Treatment (Arm 4):** 30.4s runway trial; 0 falls; **Roll RMS 4.20° (improved 9.3%)**, Peak roll 7.52° (vs 7.96°), Pitch RMS 1.87°, Yaw drift 3.55°/s |
-| **v156** | [README](hardware_run_log/v156_arm2_seed_101_arm3/README.md) | **Phase 2 Cross-Observer Diagnostic (Arm 3):** Paired v156a (mismatched 2nd-order obs) vs v156b (matched 1st-order obs); proves observer matching reduces pitch offset ($-3.35^\circ \to -1.24^\circ$) and Roll RMS ($6.07^\circ \to 3.98^\circ$) |
+| **v155** | [README](hardware_run_log/v155_arm2_seed_101_arm4/README.md) | **Phase 2 Matched Treatment (Arm 4):** 30.4s runway trial; 0 falls; Roll RMS 4.20° (vs 4.63° nominal baseline), Peak roll 7.52° (vs 7.96°), Pitch RMS 1.87°, Yaw drift 3.55°/s (vs 1.23°/s nominal). Single exploratory run; elevated yaw drift indicates unmodeled directional dynamics requiring multi-seed replication. |
+| **v156** | [README](hardware_run_log/v156_arm2_seed_101_arm3/README.md) | **Phase 2 Cross-Observer Diagnostic (Arm 3):** Paired v156a (mismatched 2nd-order obs) vs v156b (matched 1st-order obs). **Confounded run:** Both trials required manual repositioning with continuous IMU logging during handling; attitude metrics are confounded by the repositioning intervals and cannot be interpreted as evidence of observer-matching effects. |
 
 The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
 
@@ -1044,7 +1087,9 @@ The table above (`Hardware Run Log Analysis`) contains a high-level summary of t
 
 - **Simulation Actuator Model & Multi-Seed Retraining (Phase 2 Completed):**
   The unconfounded 5-arm latency mitigation matrix is fully implemented in Isaac Lab (`rospug_env.py`) and verified on physical hardware (runs v154–v156). **Full multi-seed retraining is 100% complete (16/16 runs across seeds 42, 101, 2026, 31415, 3000 iter/run)** with zero failures:
-  - **Arm 4 (Fully Matched Treatment: 50ms transport delay + calibrated 2nd-order observer)** consistently achieves the lowest straight-line yaw drift ($0.2083 \pm 0.0130\text{ rad/s}$ vs $0.2299 \pm 0.0058\text{ rad/s}$ for baseline control Arm 1, a 9.4% reduction) and highest forward velocity tracking reward ($4.756 \pm 0.122$).
+  - **Simulation Straight Yaw Rate vs Hardware Heading Drift:** In simulation, straight yaw rate ($0.2083\text{ rad/s} \approx 11.9^\circ/\text{s}$) measures instantaneous rotational velocity fluctuations during straight-line walking commands, whereas hardware yaw drift ($1.23^\circ/\text{s}$ to $3.55^\circ/\text{s}$) measures net cumulative heading drift over the entire 5-m run. They are physically distinct metrics.
+  - In simulation, Arm 4 (Fully Matched Treatment: 50ms transport delay + calibrated 2nd-order observer) consistently achieves the lowest instantaneous straight yaw rate ($0.2083 \pm 0.0130\text{ rad/s}$ vs $0.2299 \pm 0.0058\text{ rad/s}$ for baseline control Arm 1, a 9.4% reduction) and highest forward velocity tracking reward ($4.756 \pm 0.122$).
+  - However, each arm was evaluated in its own simulator distribution (self-consistency), and single hardware pilot runs revealed higher net yaw drift for Arm 4 on physical runway testing ($3.55^\circ/\text{s}$ vs $1.23^\circ/\text{s}$), confirming the necessity of a multi-seed, multi-run hardware replication.
   - All 16 trained policy checkpoints are exported to ONNX format with models (`policy.onnx`, `policy.onnx.data`, `policy.pt`) saved directly into each run folder in `rospug/logs/rsl_rl/rospug_phase2/` and ready for Jetson deployment via `scripts/export_phase2_onnx.py`.
 
 - **Hysteretic Backlash Measurement Validation (Test 13):**
@@ -1059,23 +1104,29 @@ The table above (`Hardware Run Log Analysis`) contains a high-level summary of t
 In alignment with the [RSS 2027 Hardware-Data Audit](file:///home/chaitanya/paper/RSS_2027_HARDWARE_DATA_AUDIT.md) and [Missing Data Checklist](DATA/MISSING_DATA.md), the project strictly distinguishes empirical hardware measurements from unverified causal sim-to-real claims:
 
 1. **Refocused Scientific Scope:**
-   The paper is structured around a **hardware-grounded characterization of real-time control timing, four-bar linkage transmission, and serial-bus actuation mismatches**. RL training components (Hopf CPG, PMTG action bounding, and reward design) provide the operational context for deployment rather than an unsubstantiated causal ablation claim.
+   The paper (*"Diagnosing and Characterizing Actuator Latency and Estimation Mismatch in Low-Cost Servo-Actuated Quadruped Locomotion"*) is structured around a **hardware-grounded characterization of real-time control timing, four-bar linkage transmission, and serial-bus actuation mismatches**. RL training components (Hopf CPG, PMTG action bounding, and reward design) provide the operational context for deployment rather than an unsubstantiated causal ablation claim.
 
 2. **Loop Timing & CPG Phase Reproducibility:**
    - Evaluated using monotonic timestamps via `DATA/analyze_hardware_log_timing.py`.
    - In deployment runs v136 and v137 (20 Hz target, policy-loop readback disabled), loop interval jitter is tightly bounded: **mean 50.00 ms, median 50.00 ms, nearest-rank p95 52.3–52.9 ms, min ~30–32 ms, max ~68–73 ms, and zero intervals exceeding 100 ms**.
    - CPG phase advances via fixed-step increments (`dt=0.05 s`), exhibiting negligible average wall-clock phase drift (**<5 ms cumulative drift over ~58–60 s** of active stepping).
 
-3. **Four-Bar Linkage Dataset Boundaries:**
+3. **Step 0 Timing Characterization Sweep (All 12 Servos):**
+   - Conducted across 480 physical step-response trials ($D \in \{10, 25, 50, 100\}$~ms) in `data/step0_duration_sweep_all12/`.
+   - Linear fit $t_{50\%}(D) = 58.95\,\text{ms} + 0.350 \cdot D$ ($R^2 = 0.454$). Intercept $t_0$ is uniform to within $\pm 1.2$~ms across all joint groups (calves $59.10$~ms, thighs $59.96$~ms, hips $57.78$~ms), demonstrating a common fixed timing component.
+   - Conflates software framing, serial bus transmission, and mechanical inertia to 50% position (not pure transport dead time alone).
+
+4. **Four-Bar Linkage Dataset Boundaries:**
    - **Calibration Sweeps (`DATA/02_fourbar_linkage/`):** Consist of **7 or 8 PWM sample points per leg**, from which the per-leg cubic polynomials ($y = c_3 x^3 + c_2 x^2 + c_1 x + c_0$) were fitted.
    - **Static Setpoint Check (`DATA/05_tracking_experiment/`):** A distinct verification pass across **11 commanded angles per leg** yielding a global 0.666° cubic MAE (BL: 0.595°). This was evaluated in a single ascending manual pass with ~1° measurement resolution; the 1.63° linear comparison represents a reconstructed sign-corrected comparator.
 
-4. **Honest Stance on Causal Sim-to-Real Claims:**
+5. **Honest Stance on Causal Sim-to-Real Claims:**
    - Single-sample accelerometer spikes (such as the 23.4 m/s² peak in v136) indicate high-frequency chassis vibration, not calibrated foot-ground impact force.
-   - Claims of improved transfer from specific loss terms, GPO, or ActuatorNet require controlled, multi-seed hardware trials with matched baselines, rather than anecdotal debugging run histories.
+   - Single pilot hardware runs (v154–v156) cannot establish reliable causal transfer benefits; Arm 3 attitude metrics are confounded by manual repositioning during continuous IMU logging.
+   - Claims of improved transfer require controlled, multi-seed factorial hardware trials with matched baselines, rather than anecdotal debugging run histories.
 
-5. **Statistical Verification Protocols (H1–H3 Automated Suites):**
+6. **Statistical Verification Protocols (H1–H3 Automated Suites):**
    - **H1 (Cross-Domain Actuator Lag):** Continuous 120 Hz cross-correlation with parabolic sub-sample peak interpolation, evaluating Two One-Sided Tests (TOST) against the pre-registered equivalence margin $\delta = \pm 15.0\text{ ms}$ ([`h1_compare_and_test.py`](scripts/h1_compare_and_test.py)).
-   - **H2 (Observer Identification & Out-of-Distribution Generalization — VERIFIED & SUPPORTED):** 5-fold cross-validation selected 2nd-order LTI Model C ($\omega_n = 22.492\text{ rad/s}$, $\zeta = 0.889$, $19.1\%$ lower CV RMSE than 1st-order). Single-pass paired Wilcoxon signed-rank test on held-out profiles (1.0 Hz, 3.0 Hz, and hardware trot gait replay v137) achieved **$W = 15.0, p = 0.03125 < 0.05$**, cutting joint angle estimation MAE from $1.819^\circ \to 0.868^\circ$ (**52.3% error reduction**). Bilinear discrete filters deployed to sim and hardware. See [`scripts/results/h2/README.md`](scripts/results/h2/README.md).
+   - **H2 (Observer Identification & Held-Out Generalization — VERIFIED & SUPPORTED):** 5-fold cross-validation selected 2nd-order LTI Model C ($\omega_n = 22.492\text{ rad/s}$, $\zeta = 0.889$). Single-pass paired Wilcoxon signed-rank test on held-out profiles achieved **$p = 0.03125$ ($n=5$ held-out profiles per calf)** vs the nominal 40-ms baseline, reducing error by 50.6% (FL), 62.1% (FR), 52.1% (BL), 51.1% (BR). The discrete 50-ms sample shift accounts for 48.1%–61.4% of baseline error reduction, making it the dominant factor. See [`scripts/results/h2/README.md`](scripts/results/h2/README.md) and [`scripts/results/h2/observer_reconciliation_summary.json`](scripts/results/h2/observer_reconciliation_summary.json).
    - **H3 (Locomotion Consequence & Factorial Verification):** $2 \times 2$ factorial ANCOVA ($\text{Train} \times \text{Deploy}$) over 12 randomized 15-second walking trials, partialing out battery voltage decay as a continuous covariate to prevent confounding ([`h3_statistical_analysis.py`](scripts/h3_statistical_analysis.py)).
 
