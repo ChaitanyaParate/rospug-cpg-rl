@@ -2,7 +2,7 @@
 
 **Version:** 1.0.0  
 **Effective Date:** 2026-10-28  
-**Status:** Approved & Enforced  
+**Status:** Deployment reference; policy dimensions are checked at startup  
 
 ---
 
@@ -10,7 +10,7 @@
 
 This document formalizes the exact numerical, dimensional, and kinematic contract between:
 1. **Simulation Training (`rospug` / Isaac Lab / RSL-RL)**
-2. **Export Tooling (`scripts/export_phase2_onnx.py`)**
+2. **Isaac Lab ONNX export tooling**
 3. **Hardware Deployment Node (`pug_bringup/scripts/pug_rl_node.py` on ROS Melodic)**
 
 Any divergence in tensor dimensionality, joint indexing, phase encoding, or observation normalization constitutes a contract violation and must trigger an immediate fail-fast error during node initialization.
@@ -21,7 +21,7 @@ Any divergence in tensor dimensionality, joint indexing, phase encoding, or obse
 
 | Artifact | Input Shape | Output Shape | Data Type | ONNX Opset | Files Required |
 |:---|:---|:---|:---|:---:|:---|
-| **Locomotion Policy (`policy.onnx`)** | `[batch, 60]` | `[batch, 16]` | `float32` | 18 | `policy.onnx`, `policy.onnx.data` (if external weights), `policy.pt` |
+| **Locomotion Policy (`policy.onnx`)** | `[batch, 60]` | `[batch, 16]` | `float32` | 18 | `policy.onnx` and `policy.onnx.data` when external weights are used; `policy.pt` is a source checkpoint, not required for inference |
 | **Velocity Estimator (`ve_best_scripted.onnx`)** | `[batch, 2700]` | `[batch, 3]` | `float32` | 18 | `ve_best_scripted.onnx` |
 
 ---
@@ -43,17 +43,18 @@ The 60-dimensional observation vector passed to `policy.onnx` is structured into
 
 ### 3.1 Leg and Joint Ordering Convention
 Joint vectors (indices `[12:24]` and `[24:36]`) strictly adhere to the Isaac Lab articulated joint order:
+The deployment node uses the same type-grouped order for joint observations as `JOINT_IDX`:
 1. `LF_hip` (index 0)
-2. `LF_thigh` (index 1)
-3. `LF_calf` (index 2)
-4. `LB_hip` (index 3)
-5. `LB_thigh` (index 4)
-6. `LB_calf` (index 5)
-7. `RF_hip` (index 6)
-8. `RF_thigh` (index 7)
-9. `RF_calf` (index 8)
-10. `RB_hip` (index 9)
-11. `RB_thigh` (index 10)
+2. `LB_hip` (index 1)
+3. `RF_hip` (index 2)
+4. `RB_hip` (index 3)
+5. `LF_thigh` (index 4)
+6. `LB_thigh` (index 5)
+7. `RF_thigh` (index 6)
+8. `RB_thigh` (index 7)
+9. `LF_calf` (index 8)
+10. `LB_calf` (index 9)
+11. `RF_calf` (index 10)
 12. `RB_calf` (index 11)
 
 ---
@@ -75,19 +76,19 @@ The neural Velocity Estimator reconstructs trunk linear velocity from a rolling 
 
 ## 5. Action Output & Kinematic Mapping (`action` $\in \mathbb{R}^{16}$)
 
-The 16-dimensional action vector is partitioned across the 4 quadruped legs:
-- `[0:4]`: Hip roll offset trims ($\Delta q_\text{hip} \in [-0.2, 0.2]$ rad)
-- `[4:8]`: Thigh pitch amplitude modulations ($\Delta A_\text{thigh}$)
-- `[8:12]`: Calf pitch amplitude modulations ($\Delta A_\text{calf}$)
-- `[12:16]`: Thigh pitch bias offsets ($\Delta q_\text{thigh,bias}$)
+The policy's 16 outputs are logits in four leg-ordered blocks (`LF, LB, RF, RB`):
+- `[0:4]`: thigh amplitude, sigmoid-mapped to `[0.06, 0.35]` rad.
+- `[4:8]`: signed hip amplitude, tanh-mapped to `[-0.20, 0.20]` rad.
+- `[8:12]`: calf amplitude, sigmoid-mapped to `[0.25, 0.55]` rad for front legs and `[0.25, 0.45]` rad for rear legs.
+- `[12:16]`: thigh offset, sigmoid-mapped to `[0, 0.20]` rad.
 
-These outputs modulate the underlying Hopf Central Pattern Generator (CPG) trajectories before being translated into hardware servo PWM values ($500 - 2500 \mu s$ pulse width).
+Deployment applies `tanh` to policy outputs before decoding these blocks, then combines the decoded parameters with CPG phases and calibrated per-servo PWM mappings. See `_decode_pmtg_action()` and `_action_to_pwm()` in `pug_rl_node.py` for the implementation.
 
 ---
 
 ## 6. Startup Fail-Fast Verification
 
-The hardware deployment node (`pug_rl_node.py`) executes mandatory contract assertions on initialization:
+The hardware deployment node (`pug_rl_node.py`) checks the policy input/output dimensions on initialization:
 ```python
 _obs_dim = self._sess.get_inputs()[0].shape[1]
 _act_dim = self._sess.get_outputs()[0].shape[1]
@@ -98,4 +99,4 @@ if _obs_dim != POLICY_OBS_DIM or _act_dim != POLICY_ACT_DIM:
         f"input shape {self._sess.get_inputs()[0].shape} and output shape {self._sess.get_outputs()[0].shape}."
     )
 ```
-If an exported model has mismatched dimensions, the node immediately halts startup with a fatal log message rather than attempting to step hardware servos.
+If an exported policy has mismatched dimensions, initialization raises an error before the control loop can command servos. Other semantic details in this document are not all checked automatically and must remain synchronized with the training/export code.

@@ -1014,6 +1014,9 @@ For complete pre-flight instructions, dependency checks, and command lines, see 
 | **v150** | [README](hardware_run_log/v150/README.md) | Evaluated EMA LPF ($\alpha=0.10$) and deadband on gyro Z; established rejection of layered control complexity |
 | **v151** | [README](hardware_run_log/v151/README.md) | Aggressive parameter sweep ($v_x=0.25$, $d_f=0.65$); diagnosed foot-slamming and height tilt; resolved via $[495, 505]\text{ PWM}$ calf ground clamps |
 | **v152** | [README](hardware_run_log/v152/README.md) | **Attitude stabilized:** Roll lean cut to +4.13°, pitch variance cut by 61%, yaw drift reduced 65% to +1.00°/s; isolated FR foot slam to right tilt and unconstrained FR lift |
+| **v154** | [README](hardware_run_log/v154_arm2_seed_101_arm1/README.md) | **Phase 2 Baseline (Arm 1):** 30.4s runway trial; 0 falls; Roll RMS 4.63°, Pitch RMS 1.92°, Yaw drift 1.23°/s |
+| **v155** | [README](hardware_run_log/v155_arm2_seed_101_arm4/README.md) | **Phase 2 Matched Treatment (Arm 4):** 30.4s runway trial; 0 falls; **Roll RMS 4.20° (improved 9.3%)**, Peak roll 7.52° (vs 7.96°), Pitch RMS 1.87°, Yaw drift 3.55°/s |
+| **v156** | [README](hardware_run_log/v156_arm2_seed_101_arm3/README.md) | **Phase 2 Cross-Observer Diagnostic (Arm 3):** Paired v156a (mismatched 2nd-order obs) vs v156b (matched 1st-order obs); proves observer matching reduces pitch offset ($-3.35^\circ \to -1.24^\circ$) and Roll RMS ($6.07^\circ \to 3.98^\circ$) |
 
 The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
 
@@ -1039,8 +1042,10 @@ The table above (`Hardware Run Log Analysis`) contains a high-level summary of t
   2. *Learned Neural VE (`use_learned_ve:=true`)*: Evaluates the trained ONNX SYNLOCO-VE model over the 50-step (2.5 s) proprioceptive history window (`obs[6:60]`) with EMA smoothing ($\alpha = 0.40$).
   - *Metrics to evaluate:* Forward runway tracking accuracy, lateral crabbing drift, roll/pitch attitude stability, and robustness against unmodeled hardware sensor noise or IMU vibration artifacts.
 
-- **Simulation Actuator Model (Implemented in Phase 2):**
-  The calibrated 2nd-order joint observer ($O_\text{cal}$, $\omega_n=22.492\text{ rad/s}$, $\zeta=0.889$) and matched 50ms plant delay pipeline are fully implemented in Isaac Lab (`rospug_env.py`) and verified on physical hardware (runs v154–v156).
+- **Simulation Actuator Model & Multi-Seed Retraining (Phase 2 Completed):**
+  The unconfounded 5-arm latency mitigation matrix is fully implemented in Isaac Lab (`rospug_env.py`) and verified on physical hardware (runs v154–v156). **Full multi-seed retraining is 100% complete (16/16 runs across seeds 42, 101, 2026, 31415, 3000 iter/run)** with zero failures:
+  - **Arm 4 (Fully Matched Treatment: 50ms transport delay + calibrated 2nd-order observer)** consistently achieves the lowest straight-line yaw drift ($0.2083 \pm 0.0130\text{ rad/s}$ vs $0.2299 \pm 0.0058\text{ rad/s}$ for baseline control Arm 1, a 9.4% reduction) and highest forward velocity tracking reward ($4.756 \pm 0.122$).
+  - All 16 trained policy checkpoints are exported to ONNX format with models (`policy.onnx`, `policy.onnx.data`, `policy.pt`) saved directly into each run folder in `rospug/logs/rsl_rl/rospug_phase2/` and ready for Jetson deployment via `scripts/export_phase2_onnx.py`.
 
 - **Hysteretic Backlash Measurement Validation (Test 13):**
   Cross-check and explicitly document the methodology for the 3–5° of measured deadband on the calf output links for the research paper.

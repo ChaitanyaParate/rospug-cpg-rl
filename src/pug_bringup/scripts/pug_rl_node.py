@@ -1986,11 +1986,15 @@ class PugRLNode:
         obs[0] = self.cmd_vx
         obs[1] = self.cmd_vy
         obs[2] = self.cmd_yaw
-        # Training uses commanded forward speed as a proxy, with lateral/vertical
-        # velocity fixed to zero. Keep the policy input identical even during prepositioning,
-        # when the separate estimator/telemetry state may be reset to zero.
-        obs[3] = self.cmd_vx
-        obs[4:6] = 0.0
+        # The baseline mode uses the commanded forward speed proxy, matching
+        # Isaac Lab's training observation. In the opt-in learned-VE mode, pass
+        # the estimate produced by _update_velocity() to the policy instead.
+        # During prepositioning, _lin_vel is explicitly held at zero.
+        if self.use_learned_ve and self._ve_model is not None:
+            obs[3:6] = self._lin_vel
+        else:
+            obs[3] = self.cmd_vx
+            obs[4:6] = 0.0
         obs[6:60] = prop_frame
         return obs
 

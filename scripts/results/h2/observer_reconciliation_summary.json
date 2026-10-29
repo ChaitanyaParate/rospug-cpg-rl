@@ -1,0 +1,41 @@
+{
+  "shared_parameters": {
+    "omega_n_rad_s": 22.492,
+    "zeta": 0.889
+  },
+  "provenance": "FL Model C 5-fold cross-validation fit (commit 4026b01)",
+  "results": {
+    "FL": {
+      "nominal_mae_deg": 1.851,
+      "option_A_per_calf_mae_deg": 0.907,
+      "option_A_reduction_pct": 50.999459751485674,
+      "option_B_shared_mae_deg": 0.915,
+      "option_B_reduction_pct": 50.56726094003241,
+      "p_val_B": 0.0312
+    },
+    "FR": {
+      "nominal_mae_deg": 1.85,
+      "option_A_per_calf_mae_deg": 0.719,
+      "option_A_reduction_pct": 61.13513513513513,
+      "option_B_shared_mae_deg": 0.702,
+      "option_B_reduction_pct": 62.05405405405406,
+      "p_val_B": 0.0312
+    },
+    "BL": {
+      "nominal_mae_deg": 1.922,
+      "option_A_per_calf_mae_deg": 0.916,
+      "option_A_reduction_pct": 52.34131113423517,
+      "option_B_shared_mae_deg": 0.921,
+      "option_B_reduction_pct": 52.08116545265349,
+      "p_val_B": 0.0312
+    },
+    "BR": {
+      "nominal_mae_deg": 2.447,
+      "option_A_per_calf_mae_deg": 0.804,
+      "option_A_reduction_pct": 67.14344094809972,
+      "option_B_shared_mae_deg": 1.197,
+      "option_B_reduction_pct": 51.08295872496935,
+      "p_val_B": 0.0312
+    }
+  }
+}

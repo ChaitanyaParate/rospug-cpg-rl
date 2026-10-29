@@ -1,0 +1,73 @@
+#!/bin/bash
+# scripts/sync_to_robot.sh
+# ============================================================
+# Bidirectional sync helper for the ROSpug physical robot.
+#
+# PUSH (default):  sync scripts + all 16 policies TO robot
+# PULL:            rsync ALL robot data BACK to PC
+#
+# Usage:
+#   bash scripts/sync_to_robot.sh          # push
+#   bash scripts/sync_to_robot.sh pull     # pull data from robot
+# ============================================================
+
+ROBOT_USER="hiwonder"
+ROBOT_IP="192.168.149.1"
+REMOTE_BASE="/home/hiwonder/pug"
+LOCAL_RAW="data/from_robot_raw"
+
+MODE="${1:-push}"
+
+echo "================================================================="
+echo "  ROSpug SSH Sync  [mode: ${MODE}]"
+echo "  Robot: ${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}"
+echo "================================================================="
+
+# Connectivity check
+ping -c 1 -W 2 "${ROBOT_IP}" > /dev/null 2>&1 || {
+    echo "[WARNING] Cannot ping ${ROBOT_IP} — ensure Wi-Fi/Ethernet link is up."
+}
+
+if [ "${MODE}" = "pull" ]; then
+    # ── PULL: robot data → PC ──────────────────────────────────
+    echo "-> Pulling all data from robot to ${LOCAL_RAW}/ ..."
+    mkdir -p "${LOCAL_RAW}"
+    rsync -avz --progress \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/data/" \
+        "${LOCAL_RAW}/"
+    echo ""
+    echo "-> Organizing into DATA/05_step0_characterisation/ ..."
+    python3 scripts/organize_robot_data.py
+    echo "================================================================="
+    echo "  Pull + organize complete!"
+    echo "================================================================="
+else
+    # ── PUSH: scripts + policies → robot ──────────────────────
+    echo "-> Creating remote directories ..."
+    ssh "${ROBOT_USER}@${ROBOT_IP}" \
+        "mkdir -p ${REMOTE_BASE}/scripts \
+                  ${REMOTE_BASE}/src/pug_bringup/scripts/exported \
+                  ${REMOTE_BASE}/src/pug_bringup/launch"
+
+    echo "-> Syncing h1_optical_delay_test.py ..."
+    scp scripts/h1_optical_delay_test.py \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/scripts/"
+
+    echo "-> Syncing pug_rl_node.py & pug_rl_hw.launch ..."
+    scp src/pug_bringup/scripts/pug_rl_node.py \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/scripts/"
+    scp src/pug_bringup/launch/pug_rl_hw.launch \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/launch/"
+
+    echo "-> Syncing exported policies (active policy + 16-policy library) ..."
+    rsync -avz src/pug_bringup/scripts/exported/ \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/scripts/exported/"
+
+    echo "================================================================="
+    echo "  Push complete!"
+    echo "  To deploy a specific policy for a run:"
+    echo "    ssh ${ROBOT_USER}@${ROBOT_IP} \\"
+    echo "      'cp ${REMOTE_BASE}/src/pug_bringup/scripts/exported/policies/arm1_seed42/policy.onnx \\"
+    echo "           ${REMOTE_BASE}/src/pug_bringup/scripts/exported/policy.onnx'"
+    echo "================================================================="
+fi
