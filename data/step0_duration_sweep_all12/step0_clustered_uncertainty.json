@@ -1,0 +1,86 @@
+{
+  "step0_clustered_uncertainty": {
+    "n_trials": 480,
+    "n_clusters": 12,
+    "point_estimates": {
+      "intercept_t0_ms": 58.946,
+      "slope_alpha": 0.3499
+    },
+    "slope_alpha_uncertainty": {
+      "ols_se": 0.0176,
+      "ols_95_ci": [
+        0.3154,
+        0.3844
+      ],
+      "cluster_robust_se": 0.0123,
+      "cluster_robust_95_ci": [
+        0.3228,
+        0.377
+      ],
+      "grouped_bootstrap_se": 0.0118,
+      "grouped_bootstrap_95_ci": [
+        0.3275,
+        0.3735
+      ]
+    },
+    "intercept_t0_uncertainty": {
+      "ols_se": 1.009,
+      "ols_95_ci": [
+        56.962,
+        60.929
+      ],
+      "cluster_robust_se": 1.443,
+      "cluster_robust_95_ci": [
+        55.769,
+        62.122
+      ],
+      "grouped_bootstrap_se": 1.377,
+      "grouped_bootstrap_95_ci": [
+        56.49,
+        61.801
+      ]
+    }
+  },
+  "fair_ablation_held_out": {
+    "FL": {
+      "fitted_tau_shift_ms": 38.7,
+      "nominal_40ms_mae_deg": 1.851,
+      "nominal_plus_50ms_shift_mae_deg": 0.961,
+      "tuned_plus_50ms_shift_mae_deg": 0.962,
+      "calibrated_2nd_order_mae_deg": 0.907,
+      "gain_of_tuning_tau_pct": -0.1,
+      "gain_of_2nd_order_over_tuned_shift_pct": 5.72,
+      "total_reduction_vs_nominal_pct": 51.0
+    },
+    "FR": {
+      "fitted_tau_shift_ms": 45.0,
+      "nominal_40ms_mae_deg": 1.85,
+      "nominal_plus_50ms_shift_mae_deg": 0.715,
+      "tuned_plus_50ms_shift_mae_deg": 0.733,
+      "calibrated_2nd_order_mae_deg": 0.719,
+      "gain_of_tuning_tau_pct": -2.52,
+      "gain_of_2nd_order_over_tuned_shift_pct": 1.91,
+      "total_reduction_vs_nominal_pct": 61.14
+    },
+    "BL": {
+      "fitted_tau_shift_ms": 39.6,
+      "nominal_40ms_mae_deg": 1.922,
+      "nominal_plus_50ms_shift_mae_deg": 0.921,
+      "tuned_plus_50ms_shift_mae_deg": 0.921,
+      "calibrated_2nd_order_mae_deg": 0.916,
+      "gain_of_tuning_tau_pct": 0.0,
+      "gain_of_2nd_order_over_tuned_shift_pct": 0.54,
+      "total_reduction_vs_nominal_pct": 52.34
+    },
+    "BR": {
+      "fitted_tau_shift_ms": 58.9,
+      "nominal_40ms_mae_deg": 2.447,
+      "nominal_plus_50ms_shift_mae_deg": 1.18,
+      "tuned_plus_50ms_shift_mae_deg": 1.098,
+      "calibrated_2nd_order_mae_deg": 0.804,
+      "gain_of_tuning_tau_pct": 6.95,
+      "gain_of_2nd_order_over_tuned_shift_pct": 26.78,
+      "total_reduction_vs_nominal_pct": 67.14
+    }
+  }
+}

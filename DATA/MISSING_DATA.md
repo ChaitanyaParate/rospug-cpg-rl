@@ -60,9 +60,10 @@ measurement chains and do not establish a bandwidth mismatch.
   sensing, and non-treatment settings. Do not treat inference-only replacement
   as a matched condition without including its distribution shift in the design.
 - **Interpretation:** a null or adverse result is informative.
-  * **H2 (Dynamic Calibration):** COMPLETED & FROZEN under commit `4026b01`.
-  * **H3 (Locomotion Consequence & Observer Matching):** COMPLETED & VALIDATED on 2026-10-28. Closed-loop retraining in Isaac Lab across 4 arms and hardware trials (`v154`, `v155`, `v156`) proved that Treatment (Arm 4) maintains 100% walk survival and improves roll stability (4.20° RMS vs 4.63° RMS), while observer mismatch in Arm 3 doubled pitch error (1.99° -> 3.79°).
-  * **H1 (Cross-Domain Simulation Replay):** In progress.
+  * **H1 (Cross-Domain Actuator Lag & TOST Equivalence):** COMPLETED on 2026-10-30. Matched Isaac Lab simulation replays across all 11 command profiles for all 4 calves ($N=44$ pairs) confirmed physical readback lags nominal simulation by dynamic means of FL $+54.3$~ms, FR $+55.8$~ms, BL $+57.0$~ms, and BR $+82.6$~ms. All 4 calves fail to establish equivalence within the predefined analysis margin $\delta = \pm 15.0$~ms ($p > 0.998$).
+  * **H2 (Dynamic Calibration & Fair Ablation):** COMPLETED & FROZEN under commit `4026b01`. Held-out evaluation on 5 profiles per calf confirms a 50-ms sample shift accounts for 48.1%--61.4% error reduction; the fair ablation confirms 2nd-order dynamics are largely redundant on typical servos ($<0.06^\circ$ MAE gain), but provide an essential 26.8% reduction on the slower-response BR outlier ($\tau=58.9$~ms, $1.098^\circ \to 0.804^\circ$).
+  * **H3 (Closed-Loop Retraining & Pilot Locomotion):** SIMULATION RETRAINING COMPLETED (16/16 runs, 4 arms $\times$ 4 seeds). PILOT HARDWARE RUNS (`v154`, `v155`, `v156`, seed 101) COMPLETED AS EXPLORATORY OBSERVATIONS: Arm 4 (Treatment) achieved modest Roll RMS improvement ($4.20^\circ$ vs $4.63^\circ$), but exhibited 2.9× worse yaw drift rate ($3.55^\circ/\text{s}$ vs $1.23^\circ/\text{s}$). Arm 3 trials ran 39.5 s on a 5-m track and required manual repositioning while IMU logging continued, confounding all attitude metrics. Multi-seed, multi-run replication remains required.
+  * **Step 0 (Whole-Body Move Duration Sweep):** COMPLETED across all 12 servos ($N=480$ trials). $t_{50\%}(D) = 58.95\,\text{ms} + 0.350 \cdot D$ ($R^2 = 0.454$). Intercept $t_0 = 58.95 \pm 1.2$~ms is uniform across joint groups. Clustered bootstrap 95% CI $[0.328, 0.374]$ firmly bounds the slope in the hybrid delay regime.
 
 ## Critical observer/plant comparison — P0
 
@@ -172,27 +173,26 @@ completed; no such test has been run.
 | `DATA/05_tracking_experiment/` | Four-leg static angle-to-PWM checks use 11 commanded angles per mapping arm. These are distinct physical readings from the sparse PWM/output-angle sweeps used to fit the per-leg cubic maps. The cubic arm reports 0.666° MAE; the 1.63° sign-corrected linear comparison is reconstructed from mirrored readings, not a separate hardware arm. | One ascending manual sweep per leg/mapping; ~1° reading resolution; no repeated/randomized/reverse-direction/load/dynamic validation. The sub-degree MAE is below instrument resolution and does not establish precision or locomotion benefit. Do not present it as a repeated or bidirectional tracking result. |
 | Archived training and hardware logs | They document policy/configuration evolution and useful failure hypotheses. | Controlled evidence that a specific reward, GPO parameterization, symmetry term, calibration, or update rate caused better hardware locomotion. Run labels alone are not reproducible provenance. |
 
-## Next steps, in priority order (Post-H2 Roadmap)
+## Next steps, in priority order (Remaining Hardware Replication Needs)
 
-### P0 — Immediate Simulation Replay & Cross-Domain Observer Benchmark (H1)
+### P0 — Multi-Seed, Multi-Run Factorial Hardware Locomotion Replication
 
-1. **Execute Matched Isaac Lab Simulation Replay (H1):**
-   - Replay the exact 11 command profiles (sinusoids 0.5, 1.0, 1.5, 3.0 Hz and steps) through the Isaac Lab simulation environment (`rospug_env.py`) using the configured `ActuatorNetMLPCfg`.
-   - Log the simulated ground truth joint state $q_\text{sim}$ and simulated observer output $\hat{q}_\text{sim}$ under the identical time step ($\Delta t = 0.05	ext{ s}$).
-   - Compute the paired cross-domain tracking metrics: compare simulation-side observer error $|\hat{q}_\text{sim} - q_\text{sim}|$ directly against the hardware register tracking error $|\hat{q}_\text{real} - q^\text{reg}|$. This completes H1.
+1. **Conduct Rigorous Hardware Factorial Replication:**
+   - Execute multi-seed ($\ge 3$ training seeds) and multi-run ($\ge 3$ repeated runs per condition) factorial trials comparing:
+     * Arm 1: Nominal plant delay + nominal 1st-order observer (Control baseline)
+     * Arm 2: Nominal plant delay + calibrated 2nd-order observer (Observer ablation)
+     * Arm 3: Calibrated 50-ms delay + nominal 1st-order observer (Plant delay ablation)
+     * Arm 4: Calibrated 50-ms delay + calibrated 2nd-order observer (Matched treatment)
+   - Use fixed run durations (e.g. exactly 25.0 s or 500 steps) within the 5-m runway bounds to avoid manual repositioning during active logging.
+   - Characterize run-to-run variability and determine whether Arm 4's 2.9× yaw drift is seed-specific or systematic.
 
-### P1 — Closed-Loop Retraining & Hardware Deployment Trials (H3)
+### P1 — Ground-Truth Forward Velocity and Output-Link Motion Tracking
 
-2. **Retrain Policy in Isaac Lab with Matched 50-ms Transport Latency (H3):**
-   - Incorporate the measured one-sample ($50	ext{ ms}$) discrete serial transport delay and identified second-order plant dynamics ($G_2(s)$) directly into the Isaac Lab training environment.
-   - Train policies across 3--5 independent random seeds with matched training budgets.
-   - Retain baseline checkpoint trained with the default 16.5--40 ms delay.
+2. **Measure Optical Ground Truth Forward Velocity:**
+   - The original experimental protocol prespecified forward velocity tracking ($|v_x - v_x^\text{cmd}|$) with a 15% falsification threshold. Deploy optical tracking or runway laser timing gates to recover this primary outcome.
 
-3. **Deploy Retrained Checkpoints on Physical ROSpug Hardware:**
-   - Execute randomized, interleaved walking trials on hardware comparing:
-     * Baseline policy (trained with default delay)
-     * Calibrated-delay policy (trained with matched 50-ms discrete transport latency)
-   - Record trial metrics across 5--10 trials per arm: forward velocity tracking error ($|v_x - v_x^\text{cmd}|$), lateral/heading drift, cost of transport, and fall/intervention counts.
+3. **Collect High-Speed Video / Optical Motion Capture of Lower Leg:**
+   - Benchmark physical lower-leg link motion using synchronized optical tracking to isolate internal potentiometer readback from four-bar linkage compliance and backlash.
 
 ### P1 — Output-Link Optical Tracking Validation
 

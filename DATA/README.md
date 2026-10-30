@@ -1,8 +1,11 @@
 # DATA — ROSPug CPG-RL Paper Dataset Index
 
-> Organised: 2026-09-09 | Last updated: 2026-10-28
-> **Dataset Status Update (2026-10-28):** Phase 2 closed-loop physical locomotion trials (H3) have been executed across Treatment (Arm 4), Baseline Control (Arm 1), and Plant-Delay Invariant (Arm 3) under hardware runs `v154`, `v155`, and `v156` (symlinked in `DATA/03_hardware_runs/`). Across >140 seconds of continuous walking, 0 falls/recoveries occurred. The Treatment policy improved roll stability to 4.20° RMS (vs 4.63° on baseline) with higher ground clearance. The Arm 3 cross-observer evaluation empirically confirmed that mismatched observers double pitch error (1.99° -> 3.79°), validating the observer distribution shift hypothesis.
-> **Dataset Status Update (2026-10-27):** The physical hardware benchmark dataset across all four calf actuators (`scripts/h1_benchmark/`) has been fully collected, verified, and frozen under Git commit hash `4026b01ad769001399e2e7a40a6d4dc830095c2b`. The 4-way baseline evaluation and discrete shift analysis are indexed under §09 and in `scripts/results/h2/`. This resolves the prior "no matched observer experiment" limitation for H2.
+> Organised: 2026-09-09 | Last updated: 2026-10-30 (Post-Audit Synchronisation)
+> **Dataset Status Update (2026-10-30 — Post-Audit Standards):**
+> 1. **Step 0 Whole-Body Duration Sweep (§10):** Completed across all 12 physical servos ($N=480$ step trials, `data/step0_duration_sweep_all12/`). Measured 50% rise time follows $t_{50\%}(D) = 58.95\,	ext{ms} + 0.350 \cdot D$ ($R^2 = 0.454$). The base intercept $t_0 = 58.95$~ms is uniform across joint groups within $\pm 1.2$~ms ($59.10$~ms calves, $59.96$~ms thighs, $57.78$~ms hips), consistent with a common fixed latency component. Grouped bootstrap ($B=10{,}000$ clusters) yields 95% CI $[0.328, 0.374]$ (intercept 95% CI $[56.5, 61.8]$~ms), firmly bounding the slope in the hybrid delay regime.
+> 2. **H1 Cross-Domain Actuator Lag (§09):** Completed across all four calf actuators ($N=44$ matched profile pairs, `scripts/h1_benchmark/` vs `scripts/h1_sim_benchmarks/`). Hardware phase lag exceeds Isaac Lab rigid-body simulation by a 4-calf pooled mean of $+51.43$~ms (FL $+45.0$~ms, FR $+45.9$~ms, BL $+47.2$~ms, BR $+67.6$~ms). All four legs reject TOST equivalence within the pre-registered margin $\delta = \pm 15.0$~ms ($p > 0.998$, Cohen's $d \in [1.81, 1.96]$).
+> 3. **H2 Held-Out Dynamic Calibration & Fair Ablation (§09):** On five held-out profiles per calf, a 50-ms sample shift accounts for 48.1%–61.4% of error reduction. Evaluating shifted first-order with fitted $	au$ versus continuous second-order confirms that second-order dynamics add negligible benefit on typical servos ($<0.06^\circ$ MAE), but provide a critical 26.8% error reduction on the BR outlier ($	au=58.9$~ms, reducing MAE from $1.098^\circ$ to $0.804^\circ$).
+> 4. **H3 Pilot Hardware Locomotion Runs (v154–v156, §03):** Exploratory single-run pilot trials (seed 101 only). Arm 4 (Treatment) achieved modest Roll RMS improvement ($4.20^\circ$ vs $4.63^\circ$), but exhibited 2.9× higher yaw drift rate ($3.55^\circ/	ext{s}$ vs $1.23^\circ/	ext{s}$). Arm 3 trials ran 39.5 s on a 5-m track and required manual repositioning while IMU logging continued, confounding all attitude metrics (including pitch sag). These pilot runs do not establish causal locomotion superiority; multi-seed ($\ge 3$), multi-run ($\ge 3$) replication is required.
 > Data are indexed by source file; not every legacy measurement has a verified source-code commit or immutable run manifest. See `MISSING_DATA.md` before citing results.
 > **Symlinked files** (model checkpoints, TFEvents) point into ~/rospug/logs/ — do not move that directory.
 > **Manuscript scope (2026-10-23):** the code-derived simulation delay is a
@@ -49,9 +52,9 @@ DATA/
 ├── 01_actuator_characterisation/          § Servo bandwidth, step response, backlash (unloaded)
 ├── 02_fourbar_linkage/                    § Four-bar PWM→angle curves + hysteresis (all 4 legs)
 ├── 03_hardware_runs/                      § Post-fix RL deployment telemetry
-│   ├── v154_arm1_baseline/                   Phase 2 Baseline (Arm 1, seed 101, 1st-order obs) — 30.4s, 0 falls, 4.63° roll RMS
-│   ├── v155_arm4_treatment/                  Phase 2 Treatment (Arm 4, seed 101, 2nd-order obs) — 30.4s, 0 falls, 4.20° roll RMS ⭐
-│   ├── v156_arm3_observer_comparison/        Phase 2 Invariant (Arm 3, seed 101) — 1st-order (1.99° pitch) vs 2nd-order (3.79° pitch)
+│   ├── v154_arm1_baseline/                   Phase 2 Baseline (Arm 1, seed 101, 1st-order obs) — 30.4s, 4.63° roll RMS, 1.23°/s yaw drift
+│   ├── v155_arm4_treatment/                  Phase 2 Treatment (Arm 4, seed 101, 2nd-order obs) — 30.4s, 4.20° roll RMS, 3.55°/s yaw drift (2.9x drift tradeoff)
+│   ├── v156_arm3_observer_comparison/        Phase 2 Plant Delay (Arm 3, seed 101) — 39.5s run (exceeded runway; confounded by manual handling during log)
 │   ├── v49_first_rl_walk/                    Run 36 model_3500 — 55.1s, 24.4 Hz, 83% vx tracking
 │   ├── v50_mitigation_test/                  Run 36 model_3500 — 47.4s, 24.1 Hz, mitigation test
 │   ├── v51_model4000_run3/                   Run 43 — circling persisted (hip attractor)
@@ -205,36 +208,35 @@ error.
 
 ## §03 — Hardware RL Runs
 
-### Phase 2 Locomotion Benchmark Runs (v154, v155, v156) — 2026-10-28 ⭐
+### Phase 2 Pilot Locomotion Runs (v154, v155, v156) — Exploratory Single-Seed Pilot Trials
 
-Full closed-loop hardware walking evaluations of the Phase 2 retrained policies on the physical ROSpug quadruped (20-Hz control loop, 50-ms step period, Jetson Nano CPU ONNX Runtime):
+Closed-loop hardware walking evaluations of the Phase 2 retrained policies on the physical ROSpug quadruped (20-Hz control loop, 50-ms step period, Jetson Nano CPU ONNX Runtime, single seed s101):
 
 | Metric | `v154`: Arm 1 (Baseline) | `v155`: Arm 4 (Treatment) | `v156`: Arm 3 (2nd-Order Obs) | `v156`: Arm 3 (1st-Order Obs) |
 |---|:---:|:---:|:---:|:---:|
 | **Model Checkpoint** | Arm 1 (Seed 101) | Arm 4 (Seed 101) | Arm 3 (Seed 101) | Arm 3 (Seed 101) |
 | **Model SHA256** | `d0a83b3d` | `7bcc94bb` | `caaf2722` | `caaf2722` |
 | **Observer Config** | `nominal_1st_order` | `calibrated_2nd_order` | `calibrated_2nd_order` | `nominal_1st_order` |
-| **Observer Matched to Train?** | ✅ Yes | ✅ Yes | ❌ **Mismatched** | ✅ Yes |
-| **Steps Completed** | **608 (30.40 s)** | **608 (30.40 s)** | **789 (39.45 s)** | **797 (39.85 s)** |
-| **Falls / Recovery Triggers** | **0** | **0** | **0** | **0** |
+| **Observer Matched to Train?** | Yes | Yes | Mismatched | Yes |
+| **Steps Completed** | 608 (30.40 s) | 608 (30.40 s) | 789 (39.45 s) [Confounded] | 797 (39.85 s) [Confounded] |
+| **Falls / Recovery Triggers** | 0 | 0 | 0 | 0 |
 | **Start Battery Voltage** | 12.27 V | 12.13 V | 11.94 V | 11.99 V |
-| **Roll RMS (°)** | 4.63° | **4.20°** | 6.07° | **3.98°** |
+| **Roll RMS (°)** | 4.63° | 4.20° | 6.07° [Corrupted] | 3.98° [Corrupted] |
 | **Roll Mean ± Std (°)** | 4.26° ± 1.82° | 3.81° ± 1.77° | 5.75° ± 1.93° | 3.61° ± 1.68° |
-| **Peak Roll Angle (°)** | 7.96° | **7.52°** | 8.71° | **7.12°** |
-| **Pitch RMS (°)** | 1.92° | **1.87°** | 3.79° | **1.99°** |
+| **Peak Roll Angle (°)** | 7.96° | 7.52° | 8.71° | 7.12° |
+| **Pitch RMS (°)** | 1.92° | 1.87° | 3.79° [Corrupted] | 1.99° [Corrupted] |
 | **Pitch Mean ± Std (°)** | -0.49° ± 1.85° | -0.60° ± 1.77° | -3.35° ± 1.78° | -1.24° ± 1.56° |
-| **Integrated Yaw Drift (°)** | **37.49°** | 107.92° | 54.13° | 86.70° |
-| **Yaw Drift Rate (°/s)** | **1.23 °/s** | 3.55 °/s | 1.37 °/s | 2.18 °/s |
+| **Integrated Yaw Drift (°)** | 37.49° | 107.92° | 54.13° | 86.70° |
+| **Yaw Drift Rate (°/s)** | 1.23 °/s | 3.55 °/s (2.9x worse) | 1.37 °/s | 2.18 °/s |
 | **Action Rate $\|\Delta a\|$** | 0.5443 | 0.6249 | 0.4101 | 0.6124 |
 | **Joint Target Rate $\|\Delta q_\text{des}\|$** | 0.1242 rad/step | 0.1250 rad/step | 0.1165 rad/step | 0.1201 rad/step |
-| **ORT Inference Latency** | **0.49 ms** | 0.60 ms | 0.58 ms | 0.56 ms |
+| **ORT Inference Latency** | 0.49 ms | 0.60 ms | 0.58 ms | 0.56 ms |
 | **Total Control Loop Time** | 7.11 ms | 8.31 ms | 7.25 ms | 7.09 ms |
 
-#### Key Empirical Findings:
-1. **100% Locomotion Survival:** Zero falls, emergency stops, or recoveries across >140 seconds of walking.
-2. **Attitude Stabilization:** Arm 4 (Treatment) achieved tighter roll stability (4.20° RMS vs 4.63° RMS) and pitch stability (1.87° vs 1.92°) with higher ground clearance (average thigh offset 0.103 rad vs 0.092 rad).
-3. **Yaw Drift Investigation:** Arm 4 exhibited an integrated yaw drift of 107.9° over 30 s due to an asymmetrical rear-hip bias in `arm4_seed_101` (LB +0.017 rad, RB +0.016 rad), which will be cross-compared against `arm4_seed_2026`.
-4. **Observer Distribution Shift Isolation in `v156`:** When Arm 3 was deployed with the mismatched 2nd-order observer, pitch RMS surged to 3.79° (severe nose-down sag of -3.35°). When restored to its matched 1st-order observer, pitch RMS dropped to 1.99° (a 47% error reduction) and roll RMS dropped to 3.98° (a 34% reduction), providing direct physical proof that matching observer dynamics is essential for policy transfer.
+#### Key Audit Findings & Caveats:
+1. **Exploratory Pilot Scope:** These results are single runs from a single training seed (s101). They cannot establish statistically reliable performance differences or demonstrate generalizable locomotion superiority.
+2. **Roll vs. Yaw Drift Tradeoff:** While Arm 4 (Treatment) achieved a modest Roll RMS reduction (4.20° vs 4.63° for baseline), it exhibited 2.9× higher yaw drift rate (3.55°/s vs 1.23°/s), meaning heading stability was severely degraded.
+3. **Arm 3 Runway Overrun & IMU Handling Confound:** Both Arm 3 runs (39.5 s and 39.9 s) exceeded the 5-m runway; the robot was manually picked up and repositioned during continuous IMU logging. These repositioning intervals were not excised from telemetry. Consequently, the reported pitch/roll shifts (including the 1.99° vs 3.79° pitch comparison) are confounded by human handling and cannot be cited as causal proof of observer mismatch.
 
 
 ### Latest reviewed run — v136 (descriptive, single trial)
@@ -531,20 +533,23 @@ Perf/collection_time, Perf/learning_time (+ /time variants)
 
 | Directory / File | Description | Status |
 |---|---|---|
-| `data/step0_duration_sweep/` | 160 physical step-response JSONL records sweeping move duration $D \in \{10, 25, 50, 100\}\text{ ms}$ across all 4 calf joints. | **VERIFIED (27 Oct 2026)** |
-| `data/step0_duration_sweep/README.md` | Statistical summary, per-leg linear fits, and methodological justification for calf servo focus. | Complete |
-| `scripts/h1_optical_delay_test.py` | Telemetry collector executing duration sweeps with high-rate ($\sim 500\text{ Hz}$) register readbacks. | Executable |
+| `data/step0_duration_sweep_all12/` | 480 physical step-response JSONL records across all 12 servos (calves, thighs, hips) sweeping move duration $D \in \{10, 25, 50, 100\}\text{ ms}$. | **VERIFIED (29 Oct 2026)** |
+| `data/step0_duration_sweep_all12/step0_clustered_uncertainty.json` | Clustered sandwich SE and grouped bootstrap ($B=10{,}000$) uncertainty analysis. | Complete |
 | `scripts/analyze_step0_duration_sweep.py` | Standalone analysis tool computing $t_\text{onset}$, $t_{50\%}$, $t_{90\%}$ and linear regressions. | Executable |
+| `scripts/compute_step0_clustered_uncertainty.py` | Clustered uncertainty calculation script across 12 servo clusters. | Executable |
 
-### Dataset Characteristics
-- **Joints tested**: All 4 calf servos (`FL` ID 6, `FR` ID 3, `BL` ID 12, `BR` ID 9).
-- **Move durations**: $D \in \{10, 25, 50, 100\}\text{ ms}$ (passed directly to STM32 command packet payload).
-- **Directions & repeats**: Bidirectional ($\pm 21\text{ PWM ticks} \approx \pm 0.10\text{ rad} \approx 5.7^\circ$), 5 independent repeats per condition ($160\text{ runs total}$).
-- **Global linear regression**: $t_{50\%}(D) = 60.98\text{ ms} + 0.326 \cdot D \quad (R^2 = 0.466)$.
-- **Empirical conclusions**:
-  1. Base communication dead time $t_\text{onset} \approx 40.5\text{--}48.0\text{ ms}$ is unavoidable before physical motion begins (confirming a true 1-sample transport dead time on hardware).
-  2. Software move duration parameter $D$ contributes $\approx 0.33 \times D$ additional trajectory ramp delay.
-  3. Total settling time at nominal control ($D = 50\text{ ms}$) is $t_{90\%} = 104.07\text{ ms}$ (exactly 2 control steps at 20 Hz).
+### Whole-Body Dataset Characteristics (ALL 12 SERVOS, N=480)
+- **Joints tested**: All 12 bus servos (4 calves, 4 thighs, 4 hips).
+- **Move durations**: $D \in \{10, 25, 50, 100\}\text{ ms}$, bidirectional ($\pm 0.10\text{ rad}$), 5 repeats ($480\text{ total runs}$).
+- **Global linear regression**: $t_{50\%}(D) = 58.95\text{ ms} + 0.350 \cdot D \quad (R^2 = 0.454)$.
+- **Base intercept uniformity ($t_0$)**: $59.10\text{ ms}$ (calves), $59.96\text{ ms}$ (thighs), $57.78\text{ ms}$ (hips) — uniform within $\pm 1.2\text{ ms}$.
+- **Uncertainty bounds**:
+  - Ordinary OLS 95% CI on slope $\alpha$: $[0.315, 0.384]$.
+  - Cluster-Robust Sandwich 95% CI (df=11): $[0.323, 0.377]$.
+  - Grouped Bootstrap 95% CI ($B=10{,}000$ servo clusters): $[0.328, 0.374]$ (intercept 95% CI $[56.5, 61.8]\text{ ms}$).
+- **Empirical interpretation**:
+  1. Regression intercept $t_0 = 58.95\text{ ms}$ represents a common fixed latency component (combining bus transaction time and initial mechanical rise to 50% position), rather than a pure UART transport delay.
+  2. The slope $\alpha = 0.350$ is firmly bounded within the hybrid regime ($0.2 \le \alpha < 0.4$), refuting pure wire-delay and pure velocity-ramp assumptions.
 
 ### Methodological Justification: Why Calf Servos Were Tested (And Not Thighs/Hips)
 1. **Four-Bar Linkage Kinematics & Non-Linearity**: Thighs and hips are direct-drive, whereas calves use an asymmetric four-bar linkage mechanism introducing non-linear gearing and $3^\circ\text{--}5^\circ$ mechanical backlash (Test 13). It is the most non-linear and compliance-prone joint on the robot.
@@ -554,12 +559,12 @@ Perf/collection_time, Perf/learning_time (+ /time variants)
 
 ---
 
-## §11 — Phase 2 Retrained Policy Hardware Evaluation (v154–v156)
+## §11 — Phase 2 Retrained Policy Hardware Pilot Evaluation (v154–v156)
 
-| Run ID | Arm & Description | Observer Mode | Log File | Key Findings |
+| Run ID | Arm & Description | Observer Mode | Log File | Key Findings & Limitations |
 |---|---|---|---|---|
-| **v154** | **Arm 1 (Nominal Baseline)** | `nominal_1st_order` ($\tau = 40\text{ ms}$) | [`v154_arm2_seed_101_arm1/pug_rl_20230302_210129.jsonl`](../hardware_run_log/v154_arm2_seed_101_arm1/README.md) | Stable baseline locomotion; $1.61\text{ Hz}$ yaw oscillation $= 45.87$, diagonal asymmetry $= 0.039^\circ$, gyro Z RMS $= 0.287\text{ rad/s}$. |
-| **v155** | **Arm 4 (Fully Matched Treatment)** | `calibrated_2nd_order` ($\omega_n = 22.492, \zeta = 0.889$) | [`v155_arm2_seed_101_arm4/pug_rl_20230302_210119.jsonl`](../hardware_run_log/v155_arm2_seed_101_arm4/README.md) | Sim reward highest ($1005.30$), but degraded on HW: yaw waddle increased $+82.9\%$ ($83.89$), action jitter $+18.3\%$, hip kick doubled to $0.086\text{ rad}$. |
-| **v156** | **Arm 3 (Plant Delay Ablation)** | Evaluated under both `nominal_1st_order` and `calibrated_2nd_order` | [`v156_arm2_seed_101_arm3/`](../hardware_run_log/v156_arm2_seed_101_arm3/README.md) | **Optimal configuration confirmed:** Arm 3 + nominal observer achieved lowest yaw oscillation ($43.84$), lowest diagonal asymmetry ($0.026^\circ$), and lowest rotational noise ($0.270\text{ rad/s}$). Switching to 2nd-order observer increased yaw oscillation by $+38.1\%$ and caused pitch/roll sag. |
+| **v154** | **Arm 1 (Nominal Baseline)** | `nominal_1st_order` ($\tau = 40\text{ ms}$) | [`v154_arm2_seed_101_arm1/pug_rl_20230302_210129.jsonl`](../hardware_run_log/v154_arm2_seed_101_arm1/README.md) | Baseline pilot trial (seed 101): Roll RMS $4.63^\circ$, Pitch RMS $1.92^\circ$, yaw drift rate $1.23^\circ/\text{s}$. Uninterrupted 30.4s runway walk. |
+| **v155** | **Arm 4 (Fully Matched Treatment)** | `calibrated_2nd_order` ($\omega_n = 22.492, \zeta = 0.889$) | [`v155_arm2_seed_101_arm4/pug_rl_20230302_210119.jsonl`](../hardware_run_log/v155_arm2_seed_101_arm4/README.md) | Matched treatment pilot trial (seed 101): Modest Roll RMS improvement ($4.20^\circ$ vs $4.63^\circ$), but 2.9× worse yaw drift rate ($3.55^\circ/\text{s}$ vs $1.23^\circ/\text{s}$). Single run cannot prove causal transfer. |
+| **v156** | **Arm 3 (Plant Delay Ablation)** | Evaluated under both `nominal_1st_order` and `calibrated_2nd_order` | [`v156_arm2_seed_101_arm3/`](../hardware_run_log/v156_arm2_seed_101_arm3/README.md) | **Confounded pilot trial:** Both runs exceeded the 5-m runway (39.5s and 39.9s) and the robot was manually picked up and repositioned while IMU logging continued. Pitch/roll metrics are corrupted by manual handling and cannot be compared to uninterrupted trials. |
 
 

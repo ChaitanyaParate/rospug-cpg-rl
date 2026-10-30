@@ -57,10 +57,11 @@ def load_jsonl(filepath):
     return meta, rows
 
 
-def compute_continuous_lag_ms(t_arr, u_arr, y_arr, target_hz=120.0):
+def compute_continuous_lag_ms(t_arr, u_arr, y_arr, target_hz=120.0, min_lag_ms=-50.0, max_lag_ms=300.0):
     """
     Upsamples signals to 120 Hz, runs normalized cross-correlation,
     and applies parabolic interpolation around the peak for sub-sample (<2 ms) lag resolution.
+    Restricts search to [min_lag_ms, max_lag_ms] to prevent periodic cycle-wrap on sinusoids.
     Returns lag in milliseconds (positive means y lags u).
     """
     dt_target = 1.0 / target_hz
@@ -74,8 +75,16 @@ def compute_continuous_lag_ms(t_arr, u_arr, y_arr, target_hz=120.0):
 
     corr = scipy.signal.correlate(y_dense, u_dense, mode="full")
     lags = scipy.signal.correlation_lags(len(y_dense), len(u_dense), mode="full")
+    lags_ms = lags * dt_target * 1000.0
 
-    peak_idx = np.argmax(corr)
+    # Restrict to physically causal window to avoid periodic cycle-wrapping (e.g. 3 Hz cycle = 333 ms)
+    valid_mask = (lags_ms >= min_lag_ms) & (lags_ms <= max_lag_ms)
+    if np.any(valid_mask):
+        valid_indices = np.where(valid_mask)[0]
+        peak_idx = valid_indices[np.argmax(corr[valid_indices])]
+    else:
+        peak_idx = np.argmax(corr)
+
     # Parabolic sub-sample refinement
     if 0 < peak_idx < len(corr) - 1:
         y0, y1, y2 = corr[peak_idx - 1], corr[peak_idx], corr[peak_idx + 1]
