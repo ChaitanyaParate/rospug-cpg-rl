@@ -584,6 +584,70 @@ def remove_gravity(ax, ay, az, roll, pitch):
     return ax - gx, ay - gy, az - gz
 
 
+# ── Experimental Arm & Observer Specifications (RSS 2027 Phase 2/3) ────────────
+ARM_DEFS = {
+    "arm1": {
+        "name": "arm1_nominal_baseline",
+        "desc": "Nominal Baseline Control (legacy 16.5-40ms delay, 1st-order obs)",
+        "default_obs": "nominal_1st_order",
+    },
+    "arm3": {
+        "name": "arm3_matched_plant_nominal_obs",
+        "desc": "Matched Plant Delay Only (50ms delay, 1st-order obs)",
+        "default_obs": "nominal_1st_order",
+    },
+    "arm4": {
+        "name": "arm4_fully_matched_treatment",
+        "desc": "Fully Matched Treatment (50ms delay, calibrated 2nd-order obs)",
+        "default_obs": "calibrated_2nd_order",
+    },
+    "arm5": {
+        "name": "arm5_broad_delay_randomized",
+        "desc": "Broad Delay Domain Randomization (20-80ms delay, 1st-order obs)",
+        "default_obs": "nominal_1st_order",
+    },
+    "arm2": {
+        "name": "arm2_observer_ablation",
+        "desc": "Observer Ablation (nominal delay, calibrated 2nd-order obs)",
+        "default_obs": "calibrated_2nd_order",
+    },
+}
+
+ARM_ALIASES = {
+    "1": "arm1",
+    "arm1": "arm1",
+    "3": "arm3",
+    "arm3": "arm3",
+    "4": "arm4",
+    "arm4": "arm4",
+    "5": "arm5",
+    "arm5": "arm5",
+    "2": "arm2",
+    "arm2": "arm2",
+}
+
+
+def _prompt_user(prompt_str, default_val=""):
+    """Robustly prompts for user input via /dev/tty or sys.stdin, falling back to default."""
+    try:
+        if os.isatty(sys.stdin.fileno()):
+            sys.stdout.write(prompt_str)
+            sys.stdout.flush()
+            res = sys.stdin.readline().strip()
+            return res if res else default_val
+        elif os.path.exists("/dev/tty"):
+            with open("/dev/tty", "w") as tty_out, open("/dev/tty", "r") as tty_in:
+                tty_out.write(prompt_str)
+                tty_out.flush()
+                res = tty_in.readline().strip()
+                return res if res else default_val
+    except Exception as e:
+        rospy.logwarn(
+            f"[pug_rl] Could not prompt via terminal ({e}). Using default: {default_val}"
+        )
+    return default_val
+
+
 class PugRLNode:
     """ROS node that runs the trained PPO policy and drives the Gazebo robot."""
 
@@ -660,9 +724,88 @@ class PugRLNode:
         )  # 40ms servo latency (legacy fallback)
         self._k_roll = float(rospy.get_param("~k_roll", K_ROLL))
 
+        # ── Interactive Experiment Configuration (Arm & Seed Prompt) ─────────
+        param_arm = rospy.get_param("~arm", None)
+        param_seed = rospy.get_param("~seed", None)
+        param_trial = rospy.get_param("~trial", None)
+
+        print("\n" + "=" * 74)
+        print("   ROSpug Phase 2 Hardware Trial Setup (20.0s Fixed Protocol)")
+        print("=" * 74)
+        print("Available Experimental Arms:")
+        print(
+            "  [1] arm1 : Nominal Baseline Control (16.5-40ms delay in sim, 1st-order obs)"
+        )
+        print(
+            "  [2] arm3 : Matched Plant Delay Only (50ms delay in sim, 1st-order obs)"
+        )
+        print("  [3] arm4 : Fully Matched Treatment (50ms delay in sim, 2nd-order obs)")
+        print(
+            "  [4] arm5 : Broad Delay Randomization (20-80ms delay in sim, 1st-order obs)"
+        )
+        print("  [5] arm2 : Observer Ablation (nominal delay in sim, 2nd-order obs)")
+        print("-" * 74)
+
+        # Check if parameters were already provided via ROS param / launch
+        if param_arm:
+            self._arm_id = ARM_ALIASES.get(str(param_arm).lower(), str(param_arm).lower())
+            if self._arm_id not in ARM_DEFS:
+                rospy.logwarn(f"[pug_rl] Unknown arm '{self._arm_id}', defaulting to 'arm1'")
+                self._arm_id = "arm1"
+            try:
+                self._seed = int(param_seed) if param_seed else 101
+            except ValueError:
+                self._seed = 101
+            try:
+                self._trial = int(param_trial) if param_trial else 1
+            except ValueError:
+                self._trial = 1
+        else:
+            default_arm_choice = "arm1"
+            chosen_arm_input = _prompt_user(
+                f"Select Experimental Arm [1/2/3/4/5 or arm1/arm3/arm4/arm5/arm2] (default: {default_arm_choice}): ",
+                default_val=default_arm_choice,
+            )
+            self._arm_id = ARM_ALIASES.get(
+                chosen_arm_input.lower(), chosen_arm_input.lower()
+            )
+            if self._arm_id not in ARM_DEFS:
+                rospy.logwarn(
+                    f"[pug_rl] Unknown arm '{self._arm_id}', defaulting to 'arm1'"
+                )
+                self._arm_id = "arm1"
+
+            default_seed_choice = "101"
+            chosen_seed_input = _prompt_user(
+                f"Enter Policy Training Seed [42 / 101 / 2026 / 31415] (default: {default_seed_choice}): ",
+                default_val=default_seed_choice,
+            )
+            try:
+                self._seed = int(chosen_seed_input)
+            except ValueError:
+                self._seed = 101
+
+            default_trial_choice = "1"
+            chosen_trial_input = _prompt_user(
+                f"Enter Trial Number [1, 2, 3...] (default: {default_trial_choice}): ",
+                default_val=default_trial_choice,
+            )
+            try:
+                self._trial = int(chosen_trial_input)
+            except ValueError:
+                self._trial = 1
+
+        # Fixed run duration: 20.0s for RSS 2027 3.0m active zone protocol
+        self._run_duration_s = float(rospy.get_param("~run_duration_s", 20.0))
+
         # ── Actuator Joint State Observer (H2 Calibrated 2nd-Order vs Nominal) ──
-        # Options: "calibrated_2nd_order", "nominal_1st_order"
-        self._observer_type = rospy.get_param("~observer_type", "calibrated_2nd_order")
+        # Auto-select recommended observer for arm unless explicitly overridden via ROS param
+        rec_obs = ARM_DEFS[self._arm_id]["default_obs"]
+        if rospy.has_param("~observer_type"):
+            self._observer_type = rospy.get_param("~observer_type")
+        else:
+            self._observer_type = rec_obs
+
         self._observer_wn = float(rospy.get_param("~observer_wn", 22.492))
         self._observer_zeta = float(rospy.get_param("~observer_zeta", 0.889))
 
@@ -681,6 +824,18 @@ class PugRLNode:
             - 4.0 * self._observer_zeta * self._observer_wn / self._dt
             + (self._observer_wn**2)
         ) / _denom
+
+        print("-" * 74)
+        print(
+            f"  Selected Arm      : {self._arm_id} ({ARM_DEFS[self._arm_id]['desc']})"
+        )
+        print(f"  Selected Seed     : {self._seed}")
+        print(f"  Trial Number      : {self._trial}")
+        print(f"  Observer Mode     : {self._observer_type} (Recommended: {rec_obs})")
+        print(
+            f"  Fixed Run Duration: {self._run_duration_s:.1f} s ({int(self._run_duration_s * self._ctrl_hz)} steps @ {self._ctrl_hz} Hz)"
+        )
+        print("=" * 74 + "\n")
 
         rospy.loginfo(
             f"[pug_rl] Joint Observer: type={self._observer_type}, wn={self._observer_wn:.3f} rad/s, zeta={self._observer_zeta:.3f}"
@@ -1077,7 +1232,11 @@ class PugRLNode:
         # ── Telemetry JSON logger ──────────────────────────────────────────────
         os.makedirs(log_dir, exist_ok=True)
         run_ts = time.strftime("%Y%m%d_%H%M%S")
-        log_path = os.path.join(log_dir, f"pug_rl_{run_ts}.jsonl")
+        log_path = os.path.join(
+            log_dir,
+            f"pug_rl_{self._arm_id}_seed_{self._seed}_trial{self._trial}_{run_ts}.jsonl",
+        )
+        self._log_path = log_path
         self._log_file = open(log_path, "w")
 
         # ── Battery voltage at run start ──────────────────────────────────────
@@ -1118,6 +1277,15 @@ class PugRLNode:
         meta = {
             "_type": "metadata",
             "schema_version": 2,
+            "experiment": {
+                "arm": self._arm_id,
+                "arm_name": ARM_DEFS.get(self._arm_id, {}).get("name", self._arm_id),
+                "arm_desc": ARM_DEFS.get(self._arm_id, {}).get("desc", ""),
+                "seed": self._seed,
+                "trial": self._trial,
+                "target_duration_s": self._run_duration_s,
+                "target_steps": int(self._run_duration_s * self._ctrl_hz),
+            },
             "metadata_created_unix_s": run_start_wall,
             "metadata_created_monotonic_s": run_start_monotonic,
             "battery_voltage_mv_start": battery_mv,
@@ -1167,7 +1335,9 @@ class PugRLNode:
                 "model_loaded": self._ve_model is not None,
                 "history_required_steps": VE_HIST_LEN,
                 "smoothing_alpha": self._ve_smooth_alpha,
-                "active_mode": "learned_ve" if self.use_learned_ve else "cmd_vx_proxy_aligned",
+                "active_mode": (
+                    "learned_ve" if self.use_learned_ve else "cmd_vx_proxy_aligned"
+                ),
             },
             "observation_normalization": {
                 "enabled": self._obs_mean is not None,
@@ -1897,29 +2067,47 @@ class PugRLNode:
              This maintains exact observation distribution parity with Isaac Lab training
              (rospug_env.py lines 483-489) and avoids unmodeled lateral/vertical velocity drift.
         """
-        if self.use_learned_ve and self._ve_model is not None and len(self._ve_hist) == VE_HIST_LEN:
+        if (
+            self.use_learned_ve
+            and self._ve_model is not None
+            and len(self._ve_hist) == VE_HIST_LEN
+        ):
             try:
                 # Shape: [1, VE_INPUT_DIM] = [1, 2700]
-                ve_in = np.asarray(self._ve_hist, dtype=np.float32).reshape(1, VE_INPUT_DIM)
-                ve_raw = self._ve_model.run([self._ve_out_name], {self._ve_in_name: ve_in})[0][0]
+                ve_in = np.asarray(self._ve_hist, dtype=np.float32).reshape(
+                    1, VE_INPUT_DIM
+                )
+                ve_raw = self._ve_model.run(
+                    [self._ve_out_name], {self._ve_in_name: ve_in}
+                )[0][0]
 
                 # Apply EMA smoothing to suppress step-to-step neural estimation noise
                 alpha = self._ve_smooth_alpha
-                self._vel_est_smooth = alpha * ve_raw + (1.0 - alpha) * self._vel_est_smooth
+                self._vel_est_smooth = (
+                    alpha * ve_raw + (1.0 - alpha) * self._vel_est_smooth
+                )
 
                 # Clip to physical limits
-                np.clip(self._vel_est_smooth, -VEL_EST_CLIP, VEL_EST_CLIP, out=self._vel_est_smooth)
+                np.clip(
+                    self._vel_est_smooth,
+                    -VEL_EST_CLIP,
+                    VEL_EST_CLIP,
+                    out=self._vel_est_smooth,
+                )
                 self._lin_vel[:] = self._vel_est_smooth
                 self._velocity_source = "learned_ve"
                 return
             except Exception as e:
-                rospy.logwarn_throttle(2.0, f"[pug_rl] Learned VE inference failed ({e}), falling back to cmd_vx proxy")
+                rospy.logwarn_throttle(
+                    2.0,
+                    f"[pug_rl] Learned VE inference failed ({e}), falling back to cmd_vx proxy",
+                )
 
         # Commanded velocity proxy (default active deployment)
         self._lin_vel[0] = float(self.cmd_vx)
         self._lin_vel[1] = 0.0
         self._lin_vel[2] = 0.0
-        self._velocity_source = "cmd_vx_proxy_aligned" 
+        self._velocity_source = "cmd_vx_proxy_aligned"
 
     # ── Observation builder ───────────────────────────────────────────────────
 
@@ -2465,7 +2653,18 @@ class PugRLNode:
         # Joint staleness tracking (Finding 1)
         _js_stale_warn_step = 0  # last step we emitted a stale-JS warning
 
+        max_policy_steps = int(self._run_duration_s * self._ctrl_hz)
+
         while not rospy.is_shutdown():
+            # ── 30.0s Fixed Duration Check (RSS 2027 protocol) ─────────────────
+            elapsed_run_s = time.perf_counter() - t_run_monotonic
+            if elapsed_run_s >= self._run_duration_s or step >= max_policy_steps:
+                rospy.loginfo(
+                    f"\n[pug_rl] ⏱️ 30.0s trial duration reached ({elapsed_run_s:.2f}s, {step} policy steps). "
+                    f"Stopping locomotion safely..."
+                )
+                break
+
             loop_index += 1
             t0_wall = time.time()
             t0_monotonic = time.perf_counter()
@@ -3110,6 +3309,17 @@ class PugRLNode:
             previous_rate_sleep_ms = (time.perf_counter() - t_rate_sleep) * 1000.0
 
         control_loop_end_monotonic = time.perf_counter()
+
+        # ── Safe Stop: Command neutral servo pose to prevent sudden collapse ──
+        if not self.sim and self.board is not None:
+            try:
+                rospy.loginfo("[pug_rl] Commanding neutral stop pose...")
+                stop_ctrl = np.zeros(12, dtype=np.float32)
+                self._publish_joints(stop_ctrl)
+                time.sleep(0.5)
+            except Exception as e:
+                rospy.logwarn(f"[pug_rl] Safe stop error: {e}")
+
         # Log end battery voltage — use board SDK directly (ROS topic not published in HW mode)
         if self._log_file and not self._log_file.closed:
             battery_mv_end = -1.0
@@ -3131,10 +3341,20 @@ class PugRLNode:
 
             end_meta = {
                 "_type": "metadata_end",
+                "experiment": {
+                    "arm": self._arm_id,
+                    "seed": self._seed,
+                    "trial": self._trial,
+                },
                 "battery_voltage_mv_end": battery_mv_end,
                 "wall_duration_s": control_loop_end_monotonic - t_run_monotonic,
                 "loop_count": loop_index,
                 "policy_step_count": step,
+                "target_duration_reached": (
+                    step >= max_policy_steps
+                    or (control_loop_end_monotonic - t_run_monotonic)
+                    >= self._run_duration_s
+                ),
                 "recovery_loop_count": recovery_loop_count,
                 "last_json_encode_ms": previous_json_encode_ms,
                 "last_json_write_flush_ms": previous_json_write_flush_ms,
@@ -3143,6 +3363,9 @@ class PugRLNode:
             self._log_file.write(json.dumps(end_meta) + "\n")
             self._log_file.flush()
             self._log_file.close()
+
+        rospy.loginfo(f"[pug_rl] ✅ Trial data logged cleanly to: {self._log_path}")
+        rospy.signal_shutdown("30s trial completed cleanly")
 
 
 # ── Minimal dummy gym env for VecNormalize.load() ─────────────────────────────
@@ -3185,9 +3408,14 @@ if __name__ == "__main__":
     except rospy.ROSInterruptException:
         pass
     finally:
-        if node is not None and hasattr(node, "_log_file"):
+        if (
+            node is not None
+            and hasattr(node, "_log_file")
+            and node._log_file
+            and not node._log_file.closed
+        ):
             node._log_file.flush()
             node._log_file.close()
             rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
 
-# EOF - v154--
+# EOF - v157--

@@ -59,13 +59,18 @@
   <arg name="observer_type" default="calibrated_2nd_order"/>
   <arg name="observer_wn"   default="22.492"/>
   <arg name="observer_zeta" default="0.889"/>
+  <!-- Phase 2/3 trial arguments -->
+  <arg name="arm"            default=""/>
+  <arg name="seed"           default=""/>
+  <arg name="trial"          default=""/>
+  <arg name="run_duration_s" default="20.0"/>
 
   <!-- RL inference node - owns Board() serial connection directly.
        IMU is polled via board.get_imu() inside the node.
        Servos are controlled via board.bus_servo_set_position() directly.
        No ros_robot_controller_node is launched to avoid /dev/rrc port conflict. -->
   <node name="pug_rl" pkg="pug_bringup" type="pug_rl_node.py"
-        output="screen" launch-prefix="$(env HOME)/rl_venv/bin/python">
+        output="screen" required="true" launch-prefix="$(env HOME)/rl_venv/bin/python">
     <param name="model_path"    value="$(arg model_path)"/>
     <param name="ve_model_path" value="$(arg ve_model_path)"/>
     <param name="use_learned_ve" value="$(arg use_learned_ve)"/>
@@ -111,6 +116,10 @@
          recovery exit to be noisier than the last, which shortened H2 inter-rec intervals
          by 32%. 0.6s gives the chassis one more full settle cycle. -->
     <param name="resume_hold_secs"      value="0.6"/>
+    <param name="arm"               value="$(arg arm)"/>
+    <param name="seed"              value="$(arg seed)"/>
+    <param name="trial"             value="$(arg trial)"/>
+    <param name="run_duration_s"     value="$(arg run_duration_s)"/>
     <param name="sim"           value="false"/>
   </node>
 </launch>
