@@ -17,6 +17,7 @@ Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF qu
 > 9. **PPO Hyperparameters**: `entropy_coef = 0.06` (raised from 0.03 to maintain healthy exploration budget and prevent action std collapse without the instability of 0.08), `desired_kl = 0.013` (relaxed from 0.010 for re-exploration headroom), `max_grad_norm = 1.0`. Evaluated golden checkpoint: `model_1800.pt`. See [the Isaac Lab training README](../rospug/README.md) for full training details.
 > 10. **Calibrated 2nd-Order Observer ($O_\text{cal}$)**: Replaced the historical nominal 1st-order 40 ms LPF with the **H2-calibrated 2nd-order LTI observer** ($\omega_n = 22.492\text{ rad/s}$, $\zeta = 0.889$). On five held-out evaluation profiles per calf, the deployed shared observer achieves $p = 0.03125$ (one-sided Wilcoxon signed-rank test vs nominal 40-ms baseline; minimum achievable $p$ for $n=5$, indicating directional consistency) across all four calves: 50.6% on FL ($0.915^\circ$), 62.1% on FR ($0.702^\circ$), 52.1% on BL ($0.921^\circ$), and 51.1% on BR ($1.197^\circ$). A discrete 50-ms sample shift is the dominant factor (accounting for 48.1%–61.4% of baseline error reduction). The back-right (BR) calf is a per-unit outlier ($\tau = 58.9$~ms post-shift vs 38.7–45.0~ms for FL/FR/BL); per-calf customization reduces BR MAE by 32.8% relative to the shared observer ($0.804^\circ$ vs $1.197^\circ$), or 16.0 percentage points relative to nominal baseline. Bilinear discrete difference equations are implemented with exact unity DC gain across both Isaac Lab (`rospug_env.py`) and ROS hardware inference (`pug_rl_node.py`). See [H2 Results Report](scripts/results/h2/README.md) and [`scripts/results/h2/observer_reconciliation_summary.json`](scripts/results/h2/observer_reconciliation_summary.json).
 > 11. **Whole-Body Timing Characterization (Step 0)**: 480 physical step-response trials across all 12 servos ($D \in \{10, 25, 50, 100\}$~ms) establish a hybrid timing decomposition: $t_{50\%}(D) = 58.95\,\text{ms} + 0.350 \cdot D$ ($R^2 = 0.454$). The regression intercept $t_0 = 58.95$~ms is uniform to $\pm 1.2$~ms across calves ($59.10$~ms), thighs ($59.96$~ms), and hips ($57.78$~ms), consistent with a common fixed timing component shared across joints (driver framing, serial transmission, and initial mechanical inertia). Measured motion onset latency is $t_\text{onset} \approx 39\text{--}47$~ms. At nominal 20 Hz control ($D=50$~ms), the 90% settling time is $107.47$~ms (~2 control steps). See [`data/step0_duration_sweep_all12/`](data/step0_duration_sweep_all12/README.md).
+> 12. **36-Trial Hardware Locomotion Benchmark (Factorial Replication Complete)**: Deployed retrained 16-dim PMTG policies across three configurations on the physical ROSpug at 20 Hz across four independent training seeds ($s \in \{42, 101, 2026, 31415\}$) $\times$ three repeated physical executions per seed ($N=12$ trials/arm, 36 physical trials total; stored in [`data/from_robot_raw/`](data/from_robot_raw/)) under a standardized 20.0-s runway protocol on a 5.0-m rubber track. All 36 trials ran to completion with zero falls. Holding training delay fixed at 50~ms, deploying the calibrated 2nd-order observer (Arm~4 vs. Arm~3) isolates the observer effect, reducing policy action rate by 29.3% ($0.487 \pm 0.067$ vs. $0.689 \pm 0.135$; seed level $p = 0.064$), accompanied by 39.9% higher heading drift rate ($3.05^\circ/\text{s} \pm 0.85^\circ/\text{s}$ vs. $2.18^\circ/\text{s} \pm 0.61^\circ/\text{s}$) and 8.6% higher Roll RMS ($3.15^\circ \pm 0.68^\circ$ vs. $2.90^\circ \pm 0.88^\circ$). With $N=4$ seeds, attitude differences fall within cross-seed variance ($p > 0.05$); the primary experimental finding is the hierarchical variance structure, demonstrating that variance between independently trained policies ($\sigma_\text{between}$) substantially exceeds within-checkpoint execution repeatability ($\sigma_\text{within}$). Tables V and VI mathematically reconcile to machine precision ($< 10^{-15}$).
 >
 > **VE (Velocity Estimator):** The SYNLOCO-VE MLP estimator is **fully trained and integrated** at `src/pug_bringup/scripts/exported/ve_best_scripted.onnx`. In standard hardware baseline deployments, `pug_rl_node.py` operates in commanded-proxy mode (`use_learned_ve:=false`), feeding $v_x = v_x^\text{cmd}$ and $v_y = v_z = 0.0$ to ensure strict observation distribution alignment with Isaac Lab training (`rospug_env.py` lines 483-489). For comparative experimental trials, the learned neural estimator can be activated directly via `use_learned_ve:=true` (evaluates over 50-step / 2.5s proprioceptive history with $\alpha=0.40$ EMA smoothing). See [`docs/ARTIFACT_CONTRACT.md`](docs/ARTIFACT_CONTRACT.md) for tensor contract specifications.
 >
@@ -50,6 +51,7 @@ The policy uses a **16-dim action space** — 4× thigh amplitude, 4× signed hi
 | Document | Description |
 |---|---|
 | [DATA/README.md](DATA/README.md) | Data directory index — all experiments, datasets, and tracking files |
+| [data/from_robot_raw/](data/from_robot_raw/) | **36-Trial Hardware Locomotion Dataset**: Complete factorial replication across 3 arms $\times$ 4 seeds $\times$ 3 repeats (36 `.jsonl` runs, 400 steps each) |
 | [data/step0_duration_sweep_all12/README.md](data/step0_duration_sweep_all12/README.md) | **Step 0 Timing Dataset**: 480 physical step-response trials across all 12 servos ($D \in \{10,25,50,100\}$~ms) |
 | [DATA/05\_tracking\_experiment/README.md](DATA/05_tracking_experiment/README.md) | M1 open-loop four-bar calf tracking experiment (Cubic vs Linear mapping) |
 | [DATA/03\_hardware\_runs/v49.../README.md](DATA/03_hardware_runs/v49_first_rl_walk/README.md) | v49 first real RL walk dataset |
@@ -144,6 +146,90 @@ The regression intercept $t_0$ is uniform to within **$\pm 1.2$~ms** across all 
 - **Theoretical Slope:** An ideal linear velocity ramp over $D$ predicts slope $\alpha = 0.5$ for $t_{50\%}$; the fitted bootstrap 95% CI $[0.29, 0.41]$ excludes 0.5, indicating non-linear firmware interpolation or register readback lag.
 - **Tick Scale Discrepancy:** The experiment commanded $\pm 21$ PWM ticks, whereas 0–1000 ticks over 240° maps 0.10 rad $\approx 24$ ticks (assuming a 270° scale); the actual physical step amplitude was ~12% smaller than intended.
 - **Grouped Uncertainty:** The slope CI $[0.29, 0.41]$ was bootstrapped over the 480 trials. Because these trials span only 12 physical servos, a servo-level grouped bootstrap or mixed-effects regression provides a more conservative uncertainty bound.
+
+---
+
+### 🏁 Multi-Seed Closed-Loop Hardware Locomotion Benchmark (36 Trials)
+
+To evaluate whether incorporating the identified plant delay and calibrated observer into simulation transfers to physical locomotion, we deployed retrained 16-dimensional PMTG policies across three experimental configurations on the physical ROSpug at 20~Hz. Locomotion trials were conducted across **four independent training seeds** ($s \in \{42, 101, 2026, 31415\}$) with **three repeated physical executions per seed** ($N=12$ trials per configuration, **36 physical trials total**; logged in [`data/from_robot_raw/`](data/from_robot_raw/)) on a straight 5.0-m rubber runway at commanded $v_x = 0.20$~m/s.
+
+#### 1. Standardized Runway Protocol
+- **Duration & Windows:** All trials executed under a standardized 20.0-s duration protocol (400 policy steps at 20 Hz). The initial 3.0~s (steps 1–60) of gait initiation and velocity ramp were excised, leaving a **17.0-s steady-state active evaluation window (steps 61–400, 340 steps)** over which all attitude, heading, action rate, and latency metrics were calculated.
+- **Runway Safety Buffer:** At 0.20~m/s, 20.0~s corresponds to a theoretical forward displacement of 4.0~m, leaving a 1.0-m safety margin on the 5.0-m runway. All 36 trials completed uninterrupted within runway boundaries with **zero manual repositioning, stalls, or falls**.
+- **Block Schedule & Voltage Threshold:** Trials were run in interleaved seed blocks ($[\text{Arm 1} \to \text{Arm 3} \to \text{Arm 4}]$ per seed) separated by a mandatory 60-second motor cooldown window. Battery pack voltage was verified prior to each trial to enforce $V_\text{pack} \ge 12.0$~V.
+- **Disclosed Confound (Fixed Treatment Ordering):** Because the execution order within each interleaved block was fixed ($\text{Arm 1} \to \text{Arm 3} \to \text{Arm 4}$), Arm~4 systematically executed third in every block, facing minor progressive pack voltage reduction ($12.20 \to 12.16 \to 12.12$~V) and potential motor thermal accumulation; full trial randomization across arms remains an open experimental confound.
+
+#### 2. Reconciled Benchmark Results (Table V)
+*Values are sample mean $\pm$ sample standard deviation across all $N=12$ physical executions per arm ($ddof=1$, divisor $N-1=11$). Generated directly from raw `.jsonl` files via [`scratch/compute_and_reconcile_all.py`](scratch/compute_and_reconcile_all.py).*
+
+| Metric | Arm 1 Baseline | Arm 3 Fixed 50-ms Delay | Arm 4 Treatment (50-ms + 2nd-Ord) |
+|:---|:---:|:---:|:---:|
+| **Training Delay** | Nom. delay ($\mathcal{U}[16.5\text{--}40]$\,ms) | Fixed 50\,ms | Fixed 50\,ms |
+| **Deployed Observer** | 1st-Order Nominal | 1st-Order Nominal | Calibrated 2nd-Order |
+| **Steps Completed** | 400 (20.0\,s) | 400 (20.0\,s) | 400 (20.0\,s) |
+| **Falls / Recoveries** | 0 / 0 | 0 / 0 | 0 / 0 |
+| **Start Voltage ($V_\text{pack}$)** | $12.20 \pm 0.13$\,V | $12.16 \pm 0.11$\,V | $12.12 \pm 0.09$\,V |
+| **Roll RMS ($^\circ$)** | $2.97 \pm 0.79$ | $2.90 \pm 0.88$ | $3.15 \pm 0.68$ |
+| **Peak Roll ($^\circ$)** | $6.11 \pm 1.03$ | $6.02 \pm 1.08$ | $6.42 \pm 0.85$ |
+| **Pitch RMS ($^\circ$)** | $2.19 \pm 0.19$ | $2.25 \pm 0.45$ | $2.16 \pm 0.24$ |
+| **Pitch Mean ($^\circ$)** | $-0.64 \pm 0.89$ | $-0.16 \pm 1.18$ | $+0.12 \pm 0.86$ |
+| **Pitch Fluctuation SD$^\dagger$ ($^\circ$)** | $1.92 \pm 0.11$ | $1.98 \pm 0.22$ | $2.00 \pm 0.15$ |
+| **Yaw Drift Rate ($^\circ$/s)** | $2.07 \pm 1.02$ | $2.18 \pm 0.61$ | $3.05 \pm 0.85$ |
+| **Net Heading Drift ($^\circ$)** | $+35.13 \pm 17.40$ | $+37.11 \pm 10.42$ | $+51.77 \pm 14.44$ |
+| **Action Rate $\|\Delta a\|$** | $0.685 \pm 0.140$ | $0.689 \pm 0.135$ | $\mathbf{0.487 \pm 0.067}$ |
+| **ORT Inference Latency** | $0.34 \pm 0.03$\,ms | $0.35 \pm 0.05$\,ms | $0.33 \pm 0.02$\,ms |
+| **Total Control Loop Time** | $6.17 \pm 0.11$\,ms | $6.25 \pm 0.14$\,ms | $6.30 \pm 0.07$\,ms |
+
+$^\dagger$*Sample standard deviation of pitch over active walking, separating steady-state pitch bias from oscillatory body rocking.*
+
+#### 3. Seed-Level Breakdown & Hierarchical Variance (Table VI)
+*Mean $\pm$ within-seed sample standard deviation across $n=3$ repeated physical executions ($ddof=1$, divisor $n-1=2$).*
+
+| Arm | Seed | Roll RMS ($^\circ$) | Peak Roll ($^\circ$) | Net Drift ($^\circ$) | Action Rate $\|\Delta a\|$ |
+|:---|:---:|:---:|:---:|:---:|:---:|
+| **Arm 1** | 42    | $3.18 \pm 0.52$ | $6.62 \pm 0.82$ | $+49.9 \pm 5.6$ | $0.854 \pm 0.044$ |
+| **Arm 1** | 101   | $3.41 \pm 0.83$ | $6.55 \pm 1.00$ | $+31.9 \pm 4.3$ | $0.633 \pm 0.036$ |
+| **Arm 1** | 2026  | $3.09 \pm 1.10$ | $6.00 \pm 1.45$ | $+10.4 \pm 3.5$ | $0.505 \pm 0.024$ |
+| **Arm 1** | 31415 | $2.22 \pm 0.21$ | $5.28 \pm 0.60$ | $+48.3 \pm 9.3$ | $0.747 \pm 0.050$ |
+| **Arm 3** | 42    | $3.39 \pm 0.19$ | $6.67 \pm 0.30$ | $+27.2 \pm 3.3$ | $0.591 \pm 0.002$ |
+| **Arm 3** | 101   | $2.77 \pm 1.13$ | $5.42 \pm 1.19$ | $+35.4 \pm 8.2$ | $0.656 \pm 0.021$ |
+| **Arm 3** | 2026  | $2.53 \pm 1.15$ | $5.78 \pm 1.22$ | $+50.3 \pm 3.0$ | $0.907 \pm 0.037$ |
+| **Arm 3** | 31415 | $2.93 \pm 1.01$ | $6.20 \pm 1.43$ | $+35.6 \pm 9.6$ | $0.603 \pm 0.013$ |
+| **Arm 4** | 42    | $2.85 \pm 0.49$ | $5.97 \pm 0.70$ | $+39.9 \pm 3.9$ | $0.394 \pm 0.021$ |
+| **Arm 4** | 101   | $2.68 \pm 0.13$ | $5.87 \pm 0.21$ | $+69.1 \pm 4.4$ | $0.564 \pm 0.022$ |
+| **Arm 4** | 2026  | $3.51 \pm 0.73$ | $6.90 \pm 0.99$ | $+39.5 \pm 9.5$ | $0.479 \pm 0.022$ |
+| **Arm 4** | 31415 | $3.57 \pm 0.90$ | $6.93 \pm 0.98$ | $+58.6 \pm 7.9$ | $0.509 \pm 0.027$ |
+
+#### 4. Exact Mathematical Reconciliation Proof
+Because Table V and Table VI are generated from the identical per-trial dataset with sample standard deviations ($ddof=1$), the ANOVA pooled sample variance identity:
+$$s_{\text{all}}^2 = \frac{\sum_{j=1}^{4} 2 s_j^2 + \sum_{j=1}^{4} 3(\bar{x}_j - \bar{x})^2}{11}$$
+holds with **zero error up to floating-point precision ($< 10^{-15}$)** across every single metric:
+- Arm 1 Net Drift: direct = $17.402058^\circ$, reconciled = $17.402058^\circ$ ($\Delta < 3.6 \times 10^{-15}$)
+- Arm 3 Roll RMS: direct = $0.879821^\circ$, reconciled = $0.879821^\circ$ ($\Delta = 0.0$)
+- Arm 4 Action Rate: direct = $0.067432$, reconciled = $0.067432$ ($\Delta = 0.0$)
+
+#### 5. Three Experimental Contrasts Analyzed
+1. **Arm 3 vs. Arm 4 (Controlled Observer Comparison, Matched 50-ms Delay):**
+   - *Ablation isolated:* Observer dynamics (1st-order nominal vs calibrated 2nd-order) under identical fixed 50-ms delay training.
+   - *Key finding:* Deploying the calibrated second-order observer substantially reduces policy action rate by **29.3%** ($0.487 \pm 0.067$ vs $0.689 \pm 0.135$; at seed level $p = 0.064$ Welch, $p = 0.083$ paired).
+   - *Trade-off:* Action smoothing is accompanied by **39.9% higher yaw drift rate** ($3.05 \pm 0.85^\circ$/s vs $2.18 \pm 0.61^\circ$/s; net drift $+51.8^\circ$ vs $+37.1^\circ$) and **8.6% higher Roll RMS** ($3.15 \pm 0.68^\circ$ vs $2.90 \pm 0.88^\circ$).
+2. **Arm 1 vs. Arm 3 (Plant Delay Effect, Fixed 1st-Order Observer):**
+   - *Ablation isolated:* Training delay ($\mathcal{U}[16.5, 40]$\,ms vs fixed 50\,ms) holding observer fixed.
+   - *Key finding:* Descriptive posture adjustments: Roll RMS is slightly lower ($2.90 \pm 0.88^\circ$ vs $2.97 \pm 0.79^\circ$, -2.4%) and mean pitch centers closer to zero ($-0.16 \pm 1.18^\circ$ vs $-0.64 \pm 0.89^\circ$). However, pitch RMS ($2.25^\circ$ vs $2.19^\circ$) and yaw drift rate ($2.18^\circ$/s vs $2.07^\circ$/s) do not improve. At the seed level ($N=4$), differences fall within cross-seed training variance ($p = 0.84$). Arm 3 improves Roll RMS on 2 seeds and degrades it on 2 seeds.
+3. **Arm 1 vs. Arm 4 (Compound Treatment Effect):**
+   - *Ablation isolated:* Combined shift of delay matching + calibrated observer.
+   - *Key finding:* Yields a 28.9% reduction in action rate ($0.487$ vs $0.685$) alongside 47.3% higher heading drift rate ($3.05^\circ$/s vs $2.07^\circ$/s).
+
+#### 6. Statistical Power & Sample Size Reality
+- **Effective Sample Size:** With $N=4$ independent training seeds per arm, the effective independent sample size is 4.
+- **Minimum Detectable Effect Size:** For $\alpha=0.05$ and $80\%$ statistical power, $\text{MDES} \approx 2.4\,\sigma_\text{between}$ (corresponding to $\approx 35^\circ$--$44^\circ$ heading drift, or $\approx 1.0^\circ$--$1.2^\circ$ Roll RMS).
+- **Descriptive Nature of Attitude Findings:** Because observed differences fall below this threshold ($p > 0.05$), attitude metrics are reported descriptively. Detecting a $15^\circ$ drift difference or $0.25^\circ$ Roll RMS difference at $80\%$ power would require $N \approx 20$--$25$ independent training seeds per arm.
+- **Hierarchical Variance Insight:** The campaign decisively reveals that between-seed variance across independently trained policies ($\sigma_\text{between} = 9.6^\circ$--$18.4^\circ$) substantially exceeds within-checkpoint execution repeatability across repeated physical runs ($s_j = 2.5^\circ$--$9.6^\circ$). This proves that single-seed hardware evaluations in quadruped literature risk mistaking seed idiosyncrasies for true sim-to-real transfer improvements.
+
+#### 7. Yaw Telemetry & Exploratory IMU Metrics
+- **Consistent Leftward Drift:** Across all 36 executions, net heading drift was positive (turning leftward, $+10.4^\circ$ to $+69.1^\circ$), corresponding to an estimated 1.2–1.7\,m lateral deflection over 4.0\,m nominal forward travel.
+- **Gyro Calibration:** Zero-rate bias was calibrated prior to each run ($< \pm 0.05^\circ$/s stationary drift, or $< 1^\circ$ cumulative over 20s). Dynamic vibration coupling during foot contacts could introduce unmodeled gyro drift.
+- **Exploratory Status:** Attitude and heading metrics were exploratory secondary outcomes logged from onboard IMU telemetry because direct forward velocity ground truth was not measurable under uncalibrated wheel odometry and absence of external motion capture.
 
 ### PMTG Bounds (Absolute Amplitude Control)
 
@@ -882,8 +968,8 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **P2 Observer Parameter Reconciliation** — Validated Option B shared observer vs per-calf Option A across all 4 legs ($p=0.03125$) | ✅ Done |
 | **P1 Step 0 Timing Characterization Sweep** — 480 physical step trials across all 12 servos ($t_{50\%} = 58.95\,\text{ms} + 0.350 \cdot D$) | ✅ Done |
 | **Phase 2 Multi-Seed Retraining (16/16 runs)** — Full factorial matrix trained across 4 seeds in Isaac Lab | ✅ Done |
-| **Phase 2 Pilot Hardware Trials (v154–v156)** — Runway trials: v154 baseline, v155 matched treatment (yaw drift observed), v156 (repositioning confound logged) | ✅ Done |
-| **Multi-Seed Hardware Factorial Replication** — $\ge 3$ seeds $\times \ge 3$ runs per condition with uninterrupted IMU logging | 🔲 Next |
+| **Phase 2 Pilot Hardware Trials (v154–v156)** — Exploratory pilot trials (superseded by 36-trial standardized protocol) | ✅ Done |
+| **Multi-Seed Hardware Factorial Replication (36 Trials)** — Full factorial benchmark (3 arms $\times$ 4 seeds $\times$ 3 repeats) completed under standardized 20.0-s runway protocol; Table V & VI mathematically reconciled ($ddof=1$) | ✅ Done |
 | **M6 (Ablation study)** — Full hardware study (backlash, bandwidth, latency) to justify degradation hierarchy | 🔲 Next |
 | **M10 (Continuous tracking)** — Dense hysteresis loop plotting for four-bar linkages | 🔲 Next |
 ---
@@ -1059,7 +1145,8 @@ For complete pre-flight instructions, dependency checks, and command lines, see 
 | **v152** | [README](hardware_run_log/v152/README.md) | **Attitude stabilized:** Roll lean cut to +4.13°, pitch variance cut by 61%, yaw drift reduced 65% to +1.00°/s; isolated FR foot slam to right tilt and unconstrained FR lift |
 | **v154** | [README](hardware_run_log/v154_arm2_seed_101_arm1/README.md) | **Phase 2 Baseline (Arm 1):** 30.4s runway trial; 0 falls; Roll RMS 4.63°, Pitch RMS 1.92°, Yaw drift 1.23°/s |
 | **v155** | [README](hardware_run_log/v155_arm2_seed_101_arm4/README.md) | **Phase 2 Matched Treatment (Arm 4):** 30.4s runway trial; 0 falls; Roll RMS 4.20° (vs 4.63° nominal baseline), Peak roll 7.52° (vs 7.96°), Pitch RMS 1.87°, Yaw drift 3.55°/s (vs 1.23°/s nominal). Single exploratory run; elevated yaw drift indicates unmodeled directional dynamics requiring multi-seed replication. |
-| **v156** | [README](hardware_run_log/v156_arm2_seed_101_arm3/README.md) | **Phase 2 Cross-Observer Diagnostic (Arm 3):** Paired v156a (mismatched 2nd-order obs) vs v156b (matched 1st-order obs). **Confounded run:** Both trials required manual repositioning with continuous IMU logging during handling; attitude metrics are confounded by the repositioning intervals and cannot be interpreted as evidence of observer-matching effects. |
+| **v156** | [README](hardware_run_log/v156_arm2_seed_101_arm3/README.md) | **Phase 2 Cross-Observer Diagnostic (Arm 3):** Paired v156a (mismatched 2nd-order obs) vs v156b (matched 1st-order obs). **Confounded pilot run:** Manual repositioning during continuous IMU logging confounded attitude metrics; superseded by standardized 20.0-s runway campaign. |
+| **36-Trial Campaign** | [Data](data/from_robot_raw/) | **Multi-Seed Factorial Benchmark (36 trials total, N=12/arm):** 4 seeds (42, 101, 2026, 31415) $\times$ 3 repeated executions on 5.0m rubber runway; 0 falls; standardized 20.0s protocol. Resolves previous pilot run confounders (v156 manual handling). Arm 4 reduces action rate by 29.3% vs Arm 3 ($0.487$ vs $0.689$) with elevated heading drift ($3.05^\circ$/s vs $2.18^\circ$/s). Tables V & VI mathematically reconciled ($ddof=1$). |
 
 The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
 
@@ -1085,12 +1172,13 @@ The table above (`Hardware Run Log Analysis`) contains a high-level summary of t
   2. *Learned Neural VE (`use_learned_ve:=true`)*: Evaluates the trained ONNX SYNLOCO-VE model over the 50-step (2.5 s) proprioceptive history window (`obs[6:60]`) with EMA smoothing ($\alpha = 0.40$).
   - *Metrics to evaluate:* Forward runway tracking accuracy, lateral crabbing drift, roll/pitch attitude stability, and robustness against unmodeled hardware sensor noise or IMU vibration artifacts.
 
-- **Simulation Actuator Model & Multi-Seed Retraining (Phase 2 Completed):**
-  The unconfounded 5-arm latency mitigation matrix is fully implemented in Isaac Lab (`rospug_env.py`) and verified on physical hardware (runs v154–v156). **Full multi-seed retraining is 100% complete (16/16 runs across seeds 42, 101, 2026, 31415, 3000 iter/run)** with zero failures:
-  - **Simulation Straight Yaw Rate vs Hardware Heading Drift:** In simulation, straight yaw rate ($0.2083\text{ rad/s} \approx 11.9^\circ/\text{s}$) measures instantaneous rotational velocity fluctuations during straight-line walking commands, whereas hardware yaw drift ($1.23^\circ/\text{s}$ to $3.55^\circ/\text{s}$) measures net cumulative heading drift over the entire 5-m run. They are physically distinct metrics.
-  - In simulation, Arm 4 (Fully Matched Treatment: 50ms transport delay + calibrated 2nd-order observer) consistently achieves the lowest instantaneous straight yaw rate ($0.2083 \pm 0.0130\text{ rad/s}$ vs $0.2299 \pm 0.0058\text{ rad/s}$ for baseline control Arm 1, a 9.4% reduction) and highest forward velocity tracking reward ($4.756 \pm 0.122$).
-  - However, each arm was evaluated in its own simulator distribution (self-consistency), and single hardware pilot runs revealed higher net yaw drift for Arm 4 on physical runway testing ($3.55^\circ/\text{s}$ vs $1.23^\circ/\text{s}$), confirming the necessity of a multi-seed, multi-run hardware replication.
-  - All 16 trained policy checkpoints are exported to ONNX format with models (`policy.onnx`, `policy.onnx.data`, `policy.pt`) saved directly into each run folder in `rospug/logs/rsl_rl/rospug_phase2/` and ready for Jetson deployment via `scripts/export_phase2_onnx.py`.
+- **Simulation Actuator Model & 36-Trial Hardware Benchmark (Completed):**
+  The latency mitigation matrix is fully evaluated in Isaac Lab (16 multi-seed training runs) and on physical hardware (36-trial benchmark across seeds 42, 101, 2026, 31415 $\times$ 3 repeats):
+  - **Simulation Straight Yaw Rate vs Hardware Heading Drift:** In simulation, straight yaw rate ($0.2083\text{ rad/s} \approx 11.9^\circ/\text{s}$) measures instantaneous rotational velocity chatter during straight-line walking commands, whereas hardware yaw drift ($2.07^\circ/\text{s}$ to $3.05^\circ/\text{s}$) measures net cumulative heading drift over the physical runway. They are physically distinct metrics.
+  - In simulation, Arm 4 consistently achieves the lowest instantaneous straight yaw rate ($0.2083 \pm 0.0130\text{ rad/s}$ vs $0.2299 \pm 0.0058\text{ rad/s}$ for baseline control Arm 1, a 9.4% reduction).
+  - In physical hardware locomotion (36 trials, 400 steps each), under the matched 50-ms delay condition, Arm 4 reduces action rate by 29.3% ($0.487 \pm 0.067$ vs $0.689 \pm 0.135$; seed level $p=0.064$), but exhibits 39.9% higher heading drift rate ($3.05 \pm 0.85^\circ$/s vs $2.18 \pm 0.61^\circ$/s) and 8.6% higher Roll RMS ($3.15 \pm 0.68^\circ$ vs $2.90 \pm 0.88^\circ$).
+  - With $N=4$ seeds, attitude differences fall below statistical detection thresholds (MDES $\approx 2.4\,\sigma_\text{between}$); the primary finding is the hierarchical variance structure ($\sigma_\text{between} \gg \sigma_\text{within}$).
+  - All 36 raw JSONL logs are organized in `data/from_robot_raw/`.
 
 - **Hysteretic Backlash Measurement Validation (Test 13):**
   Cross-check and explicitly document the methodology for the 3–5° of measured deadband on the calf output links for the research paper.
@@ -1122,10 +1210,12 @@ In alignment with the [RSS 2027 Hardware-Data Audit](file:///home/chaitanya/pape
 
 5. **Honest Stance on Causal Sim-to-Real Claims:**
    - Single-sample accelerometer spikes (such as the 23.4 m/s² peak in v136) indicate high-frequency chassis vibration, not calibrated foot-ground impact force.
-   - Single pilot hardware runs (v154–v156) cannot establish reliable causal transfer benefits; Arm 3 attitude metrics are confounded by manual repositioning during continuous IMU logging.
-   - Claims of improved transfer require controlled, multi-seed factorial hardware trials with matched baselines, rather than anecdotal debugging run histories.
+   - Historical pilot hardware runs (v154–v156) are treated as exploratory pilot checks rather than transfer proofs; previous manual repositioning confounders were resolved by the standardized 20.0-s (400-step) runway protocol.
+   - The completed 36-trial hardware campaign demonstrates that at $N=4$ independent seeds per arm, attitude differences are descriptive and within seed-to-seed variance ($p > 0.05$). Claims of sim-to-real transfer improvements in quadruped locomotion require multi-seed replication because variance between independently trained policy checkpoints ($\sigma_\text{between}$) substantially exceeds within-checkpoint execution repeatability ($\sigma_\text{within}$).
+   - Disclosed open confound: fixed treatment ordering ($\text{Arm 1} \to \text{Arm 3} \to \text{Arm 4}$) with minor battery start voltage sag ($12.20 \to 12.16 \to 12.12$~V) and motor warming.
 
-6. **Statistical Verification Protocols (H1–H3 Automated Suites):**
+6. **Statistical Verification Protocols (H1–H3 Automated Suites & 36-Trial Benchmark):**
+   - **36-Trial Hardware Factorial Replication (Completed):** 3 configurations (Arm 1 baseline, Arm 3 fixed 50-ms delay, Arm 4 treatment) $\times$ 4 training seeds $\times$ 3 repeated executions (36 trials total, 400 steps each). Table V (12-trial summary) and Table VI (seed-level breakdown) mathematically reconcile to $< 10^{-15}$ under sample standard deviation ($ddof=1$). Arm 4 achieves 29.3% lower action rate vs Arm 3 ($0.487$ vs $0.689$), accompanied by 39.9% higher heading drift ($3.05^\circ$/s vs $2.18^\circ$/s) and 8.6% higher Roll RMS ($3.15^\circ$ vs $2.90^\circ$).
    - **H1 (Cross-Domain Actuator Lag):** Continuous 120 Hz cross-correlation with parabolic sub-sample peak interpolation, evaluating Two One-Sided Tests (TOST) against the pre-registered equivalence margin $\delta = \pm 15.0\text{ ms}$ ([`h1_compare_and_test.py`](scripts/h1_compare_and_test.py)).
    - **H2 (Observer Identification & Held-Out Generalization — VERIFIED & SUPPORTED):** 5-fold cross-validation selected 2nd-order LTI Model C ($\omega_n = 22.492\text{ rad/s}$, $\zeta = 0.889$). Single-pass paired Wilcoxon signed-rank test on held-out profiles achieved **$p = 0.03125$ ($n=5$ held-out profiles per calf)** vs the nominal 40-ms baseline, reducing error by 50.6% (FL), 62.1% (FR), 52.1% (BL), 51.1% (BR). The discrete 50-ms sample shift accounts for 48.1%–61.4% of baseline error reduction, making it the dominant factor. See [`scripts/results/h2/README.md`](scripts/results/h2/README.md) and [`scripts/results/h2/observer_reconciliation_summary.json`](scripts/results/h2/observer_reconciliation_summary.json).
    - **H3 (Locomotion Consequence & Factorial Verification):** $2 \times 2$ factorial ANCOVA ($\text{Train} \times \text{Deploy}$) over 12 randomized 15-second walking trials, partialing out battery voltage decay as a continuous covariate to prevent confounding ([`h3_statistical_analysis.py`](scripts/h3_statistical_analysis.py)).
