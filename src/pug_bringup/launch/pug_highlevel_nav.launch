@@ -1,0 +1,47 @@
+<?xml version="1.0"?>
+<launch>
+  <!--
+    pug_highlevel_nav.launch -- Autonomous Reactive Navigation & Heading Stabilization
+    ===================================================================================
+    Launches:
+      1. Stock Hiwonder ROSpug Oradar MS200 LiDAR driver (via pug_peripherals/lidar.launch)
+      2. Low-level CPG-RL locomotion node (pug_rl_node.py) with dynamic /cmd_vel enabled
+      3. Stage 2A High-level reactive navigator (pug_highlevel_controller.py)
+  -->
+
+  <!-- Target locomotion speed parameters -->
+  <arg name="target_vx"   default="0.20"/>
+  <arg name="target_vy"   default="0.0"/>
+  <arg name="enable_avoidance"    default="true"/>
+  <arg name="enable_heading_lock" default="true"/>
+
+  <!-- Model path (defaults to exported active policy) -->
+  <arg name="model_path"  default="$(find pug_bringup)/scripts/exported/policy.onnx"/>
+
+  <!-- 1. Stock Factory LiDAR Driver (Oradar MS200 @ 230400 baud on /dev/lidar -> /scan) -->
+  <include file="$(find pug_peripherals)/launch/lidar.launch"/>
+
+  <!-- 2. Low-Level CPG-RL Locomotion Node (Pinned to CPU cores 0,1 for real-time safety) -->
+  <include file="$(find pug_bringup)/launch/pug_rl_hw.launch">
+    <arg name="model_path"          value="$(arg model_path)"/>
+    <arg name="use_dynamic_cmd_vel" value="true"/>
+    <arg name="cmd_vel_timeout"     value="0.5"/>
+    <arg name="cmd_vx"              value="$(arg target_vx)"/>
+    <arg name="cmd_vy"              value="$(arg target_vy)"/>
+  </include>
+
+  <!-- 3. Stage 2A High-Level Reactive Navigator (Pinned to CPU cores 2,3) -->
+  <node name="pug_highlevel" pkg="pug_bringup" type="pug_highlevel_controller.py"
+        output="screen" respawn="false" launch-prefix="taskset -c 2,3 nice -n 5">
+    <param name="target_vx"           value="$(arg target_vx)"/>
+    <param name="target_vy"           value="$(arg target_vy)"/>
+    <param name="enable_avoidance"    value="$(arg enable_avoidance)"/>
+    <param name="enable_heading_lock" value="$(arg enable_heading_lock)"/>
+    <param name="heading_kp"          value="1.5"/>
+    <param name="heading_kd"          value="0.15"/>
+    <param name="clearance_dist"      value="0.70"/>
+    <param name="stop_dist"           value="0.28"/>
+    <param name="sidestep_vy"         value="0.06"/>
+  </node>
+</launch>
+

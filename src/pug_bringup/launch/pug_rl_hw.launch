@@ -34,6 +34,8 @@
   <arg name="cmd_vx"        default="0.2"/>
   <arg name="cmd_vy"        default="0.0"/>
   <arg name="cmd_yaw"       default="0.0"/>
+  <arg name="use_dynamic_cmd_vel" default="false"/>
+  <arg name="cmd_vel_timeout"     default="0.5"/>
   <!-- ONNX policy is MLP, not recurrent -->
   <arg name="recurrent"     default="false"/>
   <!-- Open Loop: Set to true to bypass RL policy and run purely on CPG -->
@@ -79,6 +81,8 @@
     <param name="cmd_vx"        value="$(arg cmd_vx)"/>
     <param name="cmd_vy"        value="$(arg cmd_vy)"/>
     <param name="cmd_yaw"       value="$(arg cmd_yaw)"/>
+    <param name="use_dynamic_cmd_vel" value="$(arg use_dynamic_cmd_vel)"/>
+    <param name="cmd_vel_timeout"     value="$(arg cmd_vel_timeout)"/>
     <param name="recurrent"     value="$(arg recurrent)"/>
     <param name="open_loop"     value="$(arg open_loop)"/>
     <param name="open_loop_gait" value="$(arg open_loop_gait)"/>

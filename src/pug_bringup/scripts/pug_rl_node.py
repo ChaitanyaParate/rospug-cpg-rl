@@ -113,7 +113,7 @@ PMTG_THIGH_AMP_MIN = 0.06  # rad (reverted from -0.175 to prevent backward march
 PMTG_THIGH_AMP_MAX = 0.35  # rad (20.05 deg) — hardware safe upper limit
 PMTG_THIGH_OFFSET_MAX = 0.20  # rad (11.46 deg) — matches simulation bounds.
 PMTG_HIP_AMP_MAX = 0.20  # rad  (signed: tanh output range)
-PMTG_CALF_AMP_MIN = 0.25  # rad; must match rospug_env_cfg.py
+PMTG_CALF_AMP_MIN = 0.38  # rad; must match rospug_env_cfg.py (0.38)
 PMTG_CALF_STANCE_AMP_MAX = 0.35  # rad; must match rospug_env_cfg.py
 PMTG_CALF_STANCE_CTRL_LIMIT = 0.20  # rad; must match rospug_env_cfg.py
 PMTG_CALF_SWING_CTRL_LIMIT_FRONT = 0.38  # rad; must match rospug_env_cfg.py
@@ -123,6 +123,13 @@ PMTG_CALF_SWING_CTRL_LIMIT_REAR = 0.32  # rad; must match rospug_env_cfg.py
 # with per-step joint command limits.
 PMTG_CALF_AMP_MAX_FRONT = 0.55  # rad (lf/rf) — matches rospug_env_cfg.py
 PMTG_CALF_AMP_MAX_REAR = 0.45  # rad (lb/rb) — matches rospug_env_cfg.py
+
+# ── Analytical CPG Differential Steering & Lateral Crabbing Prior (Stage 1) ──
+# Must match rospug_env_cfg.py (cpg_nom_vx, cpg_k_yaw_thigh, cpg_k_yaw_hip, cpg_k_crab_hip)
+CPG_NOM_VX = 0.20
+CPG_K_YAW_THIGH = 0.11
+CPG_K_YAW_HIP = 0.08
+CPG_K_CRAB_HIP = 1.50
 
 
 def _decode_pmtg_action(action: np.ndarray):
@@ -171,6 +178,7 @@ def _decode_pmtg_action(action: np.ndarray):
 import rospy
 from std_msgs.msg import Float64, UInt16
 from sensor_msgs.msg import JointState, Imu
+from geometry_msgs.msg import Twist
 
 # Locate the ros_robot_controller SDK by searching upward from the script
 # directory. Works regardless of workspace name or driver package location.
@@ -667,6 +675,9 @@ class PugRLNode:
         self.cmd_vx = 0.0
         self.cmd_vy = 0.0
         self.cmd_yaw = 0.0
+        self.use_dynamic_cmd_vel = bool(rospy.get_param("~use_dynamic_cmd_vel", False))
+        self.cmd_vel_timeout = float(rospy.get_param("~cmd_vel_timeout", 0.5))
+        self._last_cmd_vel_time = time.time()
         self._ctrl_hz = int(rospy.get_param("~ctrl_hz", 20))
         self._dt_ctrl = 1.0 / self._ctrl_hz
         self._substeps = int(self._dt_ctrl / DT_PHYS)
@@ -723,6 +734,10 @@ class PugRLNode:
             rospy.get_param("~actuator_tau", 0.04)
         )  # 40ms servo latency (legacy fallback)
         self._k_roll = float(rospy.get_param("~k_roll", K_ROLL))
+        self._cpg_nom_vx = float(rospy.get_param("~cpg_nom_vx", CPG_NOM_VX))
+        self._cpg_k_yaw_thigh = float(rospy.get_param("~cpg_k_yaw_thigh", CPG_K_YAW_THIGH))
+        self._cpg_k_yaw_hip = float(rospy.get_param("~cpg_k_yaw_hip", CPG_K_YAW_HIP))
+        self._cpg_k_crab_hip = float(rospy.get_param("~cpg_k_crab_hip", CPG_K_CRAB_HIP))
 
         # ── Interactive Experiment Configuration (Arm & Seed Prompt) ─────────
         param_arm = rospy.get_param("~arm", None)
@@ -1221,6 +1236,15 @@ class PugRLNode:
             # We cannot subscribe to a joint_states topic. We will simulate
             # the actuator dynamics in software (low-pass filter) instead.
             self._js_recv = True  # Proceed immediately, joint data is simulated
+
+        # Dynamic velocity command subscriber (for high-level navigation / teleop)
+        if self.use_dynamic_cmd_vel:
+            rospy.Subscriber("/cmd_vel", Twist, self._cb_cmd_vel, queue_size=1)
+            rospy.loginfo("[pug_rl] Subscribed to dynamic /cmd_vel (watchdog timeout: %.2fs)", self.cmd_vel_timeout)
+
+        # Broadcast hardware-polled IMU to /pug/imu/data for high-level navigator & telemetry
+        self._imu_pub = rospy.Publisher("/pug/imu/data", Imu, queue_size=1)
+        self._attitude_yaw = 0.0
 
         # ── Publishers (sim mode only — hardware uses board SDK directly) ─────
         if self.sim:
@@ -1737,6 +1761,13 @@ class PugRLNode:
         buf = np.array(self._gyro_buf)  # shape (3, 3): 3 samples × 3 axes
         self._ang_vel[:] = np.median(buf, axis=0)
 
+    def _cb_cmd_vel(self, msg: Twist):
+        self._last_cmd_vel_time = time.time()
+        # Safety clamp to trained omnidirectional physical limits
+        self.target_vx = float(np.clip(msg.linear.x, 0.0, 0.28))
+        self.target_vy = float(np.clip(msg.linear.y, -0.08, 0.08))
+        self.target_yaw = float(np.clip(msg.angular.z, -0.45, 0.45))
+
     def _cb_imu(self, msg: Imu):
         callback_start = time.perf_counter()
         q = msg.orientation
@@ -1907,7 +1938,9 @@ class PugRLNode:
                 # Apply calibrated sensor mounting offset after fusion.
                 roll = self._attitude_roll - self._imu_roll_bias
                 pitch = self._attitude_pitch - self._imu_pitch_bias
-                yaw = self._rpy[2]  # Keep last yaw (gyro-integrated, not reset)
+                self._attitude_yaw += float(self._ang_vel[2]) * attitude_dt
+                self._attitude_yaw = math.atan2(math.sin(self._attitude_yaw), math.cos(self._attitude_yaw))
+                yaw = self._attitude_yaw
 
                 # Reconstruct quaternion from bias-corrected RPY for VE gravity vector computation
                 cr, sr = math.cos(roll / 2), math.sin(roll / 2)
@@ -1922,6 +1955,23 @@ class PugRLNode:
                 self._rpy[:] = [roll, pitch, yaw]
                 self._imu_stamp = time.time()
                 self._imu_recv = True
+
+                # Publish ROS Imu topic if any subscriber is connected
+                if self._imu_pub.get_num_connections() > 0:
+                    imu_msg = Imu()
+                    imu_msg.header.stamp = rospy.Time.now()
+                    imu_msg.header.frame_id = "imu_link"
+                    imu_msg.orientation.w = self._quat[0]
+                    imu_msg.orientation.x = self._quat[1]
+                    imu_msg.orientation.y = self._quat[2]
+                    imu_msg.orientation.z = self._quat[3]
+                    imu_msg.angular_velocity.x = float(self._ang_vel[0])
+                    imu_msg.angular_velocity.y = float(self._ang_vel[1])
+                    imu_msg.angular_velocity.z = float(self._ang_vel[2])
+                    imu_msg.linear_acceleration.x = float(self._accel_body[0])
+                    imu_msg.linear_acceleration.y = float(self._accel_body[1])
+                    imu_msg.linear_acceleration.z = float(self._accel_body[2])
+                    self._imu_pub.publish(imu_msg)
             time.sleep(dt_imu)
 
     # ── CPG → hardware-semantic joint commands ───────────────────────────────
@@ -1968,8 +2018,9 @@ class PugRLNode:
             )  # already in [-HIP_AMP_MAX, +HIP_AMP_MAX]
             curr_thigh_amp = float(thigh_amp[i])  # in [THIGH_AMP_MIN, THIGH_AMP_MAX]
 
-            # Base offsets computed dynamically from forward velocity (Robilliard 2007)
-            v = abs(self.cmd_vx)
+            # Base offsets computed dynamically from omnidirectional velocity (matches rospug_env.py)
+            v = abs(self.cmd_vx) + abs(self.cmd_vy) + 0.15 * abs(self.cmd_yaw)
+            vx_scale = float(np.clip(self.cmd_vx / max(self._cpg_nom_vx, 1e-4), 0.0, 1.4))
             if gait_id == 1:
                 # Trot duty factor: 0.60 yields exactly 50ms (1 control step @ 20 Hz)
                 # of 4-leg ground contact overlap at each diagonal transition.
@@ -2001,19 +2052,36 @@ class PugRLNode:
             else:
                 hip_base -= self._k_roll * roll
 
+            # Kinematic CPG Hip Prior (Oncilla AA turning + lateral crabbing, in phase with theta[cpg_thigh]):
+            aa_sign = 1.0 if leg in ("lf", "rb") else -1.0
+            crab_sign = 1.0 if leg in ("lf", "lb") else -1.0
+            kin_hip_amp = (
+                aa_sign * self._cpg_k_yaw_hip * self.cmd_yaw
+                + crab_sign * self._cpg_k_crab_hip * self.cmd_vy
+            )
+
             ctrl[j_hip] = float(
                 np.clip(
-                    hs * (curr_hip_amp * theta[cpg_hip]) + hip_base,
+                    (hs * curr_hip_amp + kin_hip_amp) * theta[cpg_thigh] + hip_base,
                     -0.15,
                     0.15,  # hard limit: ±36 PWM, within physical ±37 PWM range
                 )
-            )  # hip_signed drives lateral swing
+            )  # hip_signed + kinematic turning/crabbing drive lateral swing
 
             # Thigh command uses one shared hardware-semantic sign: positive is
             # forward for both sides. _action_to_pwm maps this to PWM >300 on the
             # right and PWM <700 on the left. Isaac instead multiplies by
             # THIGH_SIGN because its mirrored joints use opposite local axes.
-            ctrl[j_thigh] = curr_thigh_amp * theta[cpg_thigh] + thigh_offset[i]
+            # Kinematic CPG Differential Steering Prior (ASL + Tank pivot):
+            side_sign = -1.0 if leg in ("lf", "lb") else 1.0
+            eff_thigh_amp = float(
+                np.clip(
+                    curr_thigh_amp * vx_scale + side_sign * self._cpg_k_yaw_thigh * self.cmd_yaw,
+                    -0.45,
+                    0.45,
+                )
+            )
+            ctrl[j_thigh] = eff_thigh_amp * theta[cpg_thigh] + thigh_offset[i]
 
             # Same calf trajectory expression as Isaac; the sign convention differs
             # intentionally because hardware polarity/nonlinearity is handled by LUTs.
@@ -2182,7 +2250,8 @@ class PugRLNode:
             obs[3:6] = self._lin_vel
         else:
             obs[3] = self.cmd_vx
-            obs[4:6] = 0.0
+            obs[4] = self.cmd_vy
+            obs[5] = 0.0
         obs[6:60] = prop_frame
         return obs
 
@@ -2777,6 +2846,12 @@ class PugRLNode:
                             time.perf_counter() - t_recovery_write
                         ) * 1000.0
                     continue  # skip RL inference entirely while recovering
+
+            # ── Command Watchdog ──────────────────────────────────────────────────
+            if self.use_dynamic_cmd_vel and (time.time() - self._last_cmd_vel_time > self.cmd_vel_timeout):
+                self.target_vx = 0.0
+                self.target_vy = 0.0
+                self.target_yaw = 0.0
 
             # ── Velocity Ramp-up ───────────────────────────────────────────────────
             self.cmd_vx = np.clip(

@@ -78,10 +78,10 @@ transient_measure.py
 
 # ── Local Model Weights ───────────────────────────────────────────────────────
 best/
+src/pug_bringup/scripts/exported/policies/
+src/pug_bringup/scripts/*.bak*
 
 kaggle_training_setup
-
-/src/
 kaggle_training_setup_backup/
 
 *venv*

@@ -1167,6 +1167,38 @@ The table above (`Hardware Run Log Analysis`) contains a high-level summary of t
 
 ## TODO & Cross-Checks
 
+- **[ ] RSS Paper Hardware Instrumentation Upgrades (`q(t)` Output-Link Encoder & Ground-Truth Runway Tracking):**
+  To upgrade Table I (`q(t)` and `\dot{q}(t)` from *"Not measured / No"* to *"Recorded / Yes"*) and Section IV-F (external ground-truth forward velocity, lateral drift, and heading validation) in [`diagnosing_and_mitigating_sim_to_real_failures_in_low_cost_servo_actuated_quadruped_locomotion.tex`](/home/chaitanya/paper/diagnosing_and_mitigating_sim_to_real_failures_in_low_cost_servo_actuated_quadruped_locomotion.tex) without tapping the internal half-duplex servo bus or opening the sealed internal battery compartment:
+  1. **[ ] True Mechanical Output-Link Joint Angle $q(t)$ & Velocity $\dot{q}(t)$ (`AS5600` 12-Bit Contactless Magnetic Encoder):**
+     - *Hardware to acquire:* $2\times$ **`AS5600` (or `AS5048A`) 12-bit contactless magnetic encoder breakout modules** with **diametrically magnetized** $6\,\text{mm} \times 2.5\,\text{mm}$ neodymium magnets (plus optional ESP32 / Arduino Nano for dedicated 500–1000 Hz USB serial logging, or wired directly to the Jetson Nano 40-pin I2C header).
+     - *Mounting:* Glue the $6\,\text{mm}$ diametrically magnetized magnet onto the physical four-bar output pivot of `FL_calf` (ID 6) and the outlier `BR_calf` (ID 9), and fix the `AS5600` PCB $1\text{--}2\,\text{mm}$ above the magnet on the thigh link. Synchronize with a single Jetson GPIO trigger pulse at command dispatch.
+     - *Paper upgrades enabled:*
+       - Flips **Table I** rows for $q(t)$ (true mechanical output-link angle) and $\dot{q}(t)$ (true joint velocity) from *"Not measured / No"* to *"Recorded / Yes"* by simultaneously logging command $u(t)$, software observer $\tilde{q}(t)$, internal servo potentiometer register $\hat{q}(t)$, and true four-bar output-link angle $q(t)$ at 500–1000 Hz.
+       - Quantifies dynamic four-bar linkage backlash, hysteresis, and stance-load deflection during closed-loop walking on `FL_calf` vs. `BR_calf` (Section IV-C / IV-E / V-A).
+       - Measures exact end-to-end physical motion onset latency ($u(t)$ dispatch $\to$ first physical movement of $q(t)$) at $1\text{--}2\,\text{ms}$ resolution without probing the half-duplex UART wire.
+  2. **[ ] External Ground-Truth Runway Trajectory & Velocity Tracking (Realme 9 5G Speed Edition + AprilTags):**
+     - *Hardware setup:* **Realme 9 5G Speed Edition** (supports **1080p @ 60 fps** and **1080p @ 120 fps Slow-Mo**, $8.33\,\text{ms}$/frame) mounted on a rigid tripod overlooking the 5.0-m runway + printed **`tag36h11` AprilTags**.
+     - *Calibration & recording rules:*
+       - Tape **Tag 0** flat on top of the ROSpug torso (6-DoF robot pose: $x(t), y(t), \psi_{\text{gt}}(t)$) and **Tag 1 & Tag 2** on the floor at $0.0\,\text{m}$ and $4.0\,\text{m}$ as an exact metric scale reference.
+       - Record at **1080p @ 60 fps** (or 120 fps) with **Electronic Image Stabilization (EIS) OFF** and **locked focus/exposure** to prevent rolling-shutter/EIS warping of tag corners.
+       - Extract exact frame Presentation Timestamps (`CAP_PROP_POS_MSEC` / `ffprobe` PTS) in Python (`pupil-apriltags` + `opencv`) rather than assuming constant $1/60\,\text{s}$ intervals to handle Android Variable Frame Rate (VFR) encoding.
+     - *Paper upgrades enabled:*
+       - Measures ground-truth forward speed $\bar{v}_x$ (verifying $0.20\,\text{m/s}$ tracking across Arms 1, 3, and 4) and true forward distance traveled over the 20.0-s protocol.
+       - Measures lateral path deviation $y(t)$ in meters and ground-truth heading $\psi_{\text{gt}}(t)$, validating onboard IMU gyro integration against foot-impact vibration artifacts (Section IV-F).
+
+- **High-Level LiDAR + IMU Navigation & Heading Control:**
+  - **Stage 2A (Current Implementation - Classical Reactive + IMU Heading Lock):**
+    Implements a 10 Hz non-preemptive ROS perception and heading controller ([`src/pug_bringup/scripts/pug_highlevel_controller.py`](src/pug_bringup/scripts/pug_highlevel_controller.py), launched via [`pug_highlevel_nav.launch`](src/pug_bringup/launch/pug_highlevel_nav.launch)) interfacing with the stock Oradar MS200 LiDAR (`/scan`) and hardware IMU (`/pug/imu/data` from `pug_rl_node.py`).
+    - *Closed-Loop Heading Lock:* Discrete PID ($K_p = 1.5, K_d = 0.15$) continuously counteracts mechanical crabbing / asymmetrical foot traction to enforce strict straight-line or diagonal trajectories.
+    - *5-Sector Clearance Evaluation:* Modulates forward velocity ($v_x \in [0.0, 0.28]\text{ m/s}$), applies dynamic side-stepping crabbing ($v_y \in [-0.08, 0.08]\text{ m/s}$), and executes in-place pivot maneuvers ($\omega_z \in [-0.45, 0.45]\text{ rad/s}$) when obstacles are within $0.28\text{ m}$.
+    - *Dynamic Beam Pitch/Roll Tilt Filtering:* Rejects ground-plane floor strikes caused by dynamic quadruped body swaying.
+  - **[ ] Stage 2B: Learned End-to-End High-Level RL Navigator in Isaac Lab** _(future research extension)_:
+    Hierarchical learned policy trained directly in NVIDIA Isaac Lab:
+    - *Architecture:* High-level network runs at 4 Hz ($\Delta t = 0.25\text{ s}$), stepping the frozen Stage 1 low-level omnidirectional policy (`arm1_omni_seed_2026`) at 20 Hz.
+    - *Observation Space (42 dims):* 36-ray 2D simulated LiDAR ray-caster ($[-100^\circ, +100^\circ]$, max range 3.0 m with simulated chassis pitch/roll tilt noise) + goal distance/heading error vector + IMU gyro $z$.
+    - *Action Space (3 dims):* $[v_x, v_y, \omega_z]$ velocity setpoints bounded to $[0.0, 0.25] \times [-0.08, 0.08] \times [-0.45, 0.45]$.
+    - *Objective:* Autonomous navigation through complex dynamic mazes and cluttered obstacle environments without manual heuristics.
+
 - **Hardware Deployment Comparative Evaluation: Commanded Velocity Proxy vs. Learned Neural VE:**
   Conduct paired hardware runway locomotion trials comparing:
   1. *Current Baseline (`use_learned_ve:=false`)*: Active commanded forward velocity proxy (`_update_velocity()` sets `lin_vel = [cmd_vx, 0.0, 0.0]`), maintaining exact parity with Isaac Lab training observation distributions.

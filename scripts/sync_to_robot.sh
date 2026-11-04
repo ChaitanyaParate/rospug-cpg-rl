@@ -56,7 +56,11 @@ else
     echo "-> Syncing pug_rl_node.py & pug_rl_hw.launch ..."
     scp src/pug_bringup/scripts/pug_rl_node.py \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/scripts/"
+    scp src/pug_bringup/scripts/pug_highlevel_controller.py \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/scripts/"
     scp src/pug_bringup/launch/pug_rl_hw.launch \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/launch/"
+    scp src/pug_bringup/launch/pug_highlevel_nav.launch \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/launch/"
 
     echo "-> Syncing exported policies (active policy + 16-policy library) ..."
