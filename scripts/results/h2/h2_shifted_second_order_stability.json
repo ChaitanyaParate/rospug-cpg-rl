@@ -1,0 +1,897 @@
+{
+  "method": {
+    "model": "one-sample-delayed second-order observer (Model D)",
+    "calibration_profiles": [
+      "sine_f0.5",
+      "sine_f1.5",
+      "step_pos",
+      "step_neg"
+    ],
+    "held_out_profiles": [
+      "sine_f1.0",
+      "sine_f3.0",
+      "gait_replay"
+    ],
+    "held_out_role": "evaluation only; not used for fitting or seed selection",
+    "seeds": [
+      1,
+      7,
+      21,
+      42,
+      100
+    ],
+    "natural_frequency_bounds_rad_s": {
+      "upper_50": [
+        5,
+        50
+      ],
+      "upper_100": [
+        5,
+        100
+      ]
+    },
+    "zeta_bounds": [
+      0.2,
+      2.5
+    ],
+    "scipy_version": "1.17.0",
+    "optimizer": {
+      "name": "scipy.optimize.differential_evolution",
+      "strategy": "best1bin",
+      "maxiter": 1000,
+      "popsize": 15,
+      "tol": 0.01,
+      "mutation": [
+        0.5,
+        1.0
+      ],
+      "recombination": 0.7,
+      "init": "latinhypercube",
+      "polish": true,
+      "updating": "immediate",
+      "workers": 1
+    }
+  },
+  "by_calf": {
+    "FL": {
+      "upper_50": {
+        "summary_across_optimizer_seeds": {
+          "omega_n_rad_s": {
+            "mean": 49.83805299454237,
+            "sd": 0.25319748110761137,
+            "min": 49.39773702844972,
+            "max": 49.99775061044449
+          },
+          "zeta": {
+            "mean": 0.9557878496339987,
+            "sd": 0.010710947946745,
+            "min": 0.9429734655889612,
+            "max": 0.9702162492746741
+          },
+          "held_out_mean_mae_deg": {
+            "mean": 0.9300771847485091,
+            "sd_across_optimizer_seeds": 0.0011177181780703553,
+            "min": 0.9286123140502403,
+            "max": 0.9312340412605058
+          }
+        },
+        "replicates": [
+          {
+            "seed": 1,
+            "omega_n_rad_s": 49.97234712642889,
+            "zeta": 0.9429734655889612,
+            "calibration_objective_sum_mse_rad2": 0.000743485819905357,
+            "optimizer_nfev": 306,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7959428135889272,
+              "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3846179534805875,
+              "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.5296204455407616,
+              "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.007881259783796,
+              "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.924999097857129
+            },
+            "held_out_mean_mae_deg": 0.9286123140502403
+          },
+          {
+            "seed": 7,
+            "omega_n_rad_s": 49.84674000405999,
+            "zeta": 0.9491647815864698,
+            "calibration_objective_sum_mse_rad2": 0.0007436986412145037,
+            "optimizer_nfev": 249,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.796913663242196,
+              "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.38859239433649695,
+              "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.5317716513326204,
+              "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.0066224463729707,
+              "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.9226320968027664
+            },
+            "held_out_mean_mae_deg": 0.9293064504174101
+          },
+          {
+            "seed": 21,
+            "omega_n_rad_s": 49.39773702844972,
+            "zeta": 0.9544129341841567,
+            "calibration_objective_sum_mse_rad2": 0.0007450958652109289,
+            "optimizer_nfev": 276,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7986208822093128,
+              "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.39523854795061225,
+              "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.5354826433978775,
+              "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.0052574307084214,
+              "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.9215707020363053
+            },
+            "held_out_mean_mae_deg": 0.9312340412605058
+          },
+          {
+            "seed": 42,
+            "omega_n_rad_s": 49.99775061044449,
+            "zeta": 0.9702162492746741,
+            "calibration_objective_sum_mse_rad2": 0.0007437335570700133,
+            "optimizer_nfev": 336,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7986968024880367,
+              "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3966022992368337,
+              "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.535869762286826,
+              "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.0026814718599515,
+              "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.9212852985374858
+            },
+            "held_out_mean_mae_deg": 0.9310271268818268
+          },
+          {
+            "seed": 100,
+            "omega_n_rad_s": 49.97569020332879,
+            "zeta": 0.9621718175357318,
+            "calibration_objective_sum_mse_rad2": 0.0007435089180748721,
+            "optimizer_nfev": 276,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7979300237215905,
+              "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3932183165697989,
+              "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.5341203830491205,
+              "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.004217704517826,
+              "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.9215435278044808
+            },
+            "held_out_mean_mae_deg": 0.9302059911325633
+          }
+        ]
+      },
+      "upper_100": {
+        "summary_across_optimizer_seeds": {
+          "omega_n_rad_s": {
+            "mean": 99.00182627092951,
+            "sd": 0.9088757355017528,
+            "min": 97.59648592771553,
+            "max": 99.86283061757518
+          },
+          "zeta": {
+            "mean": 1.8632931259203112,
+            "sd": 0.016971457855013906,
+            "min": 1.8423637063692577,
+            "max": 1.8896310528369265
+          },
+          "held_out_mean_mae_deg": {
+            "mean": 0.9171618352328335,
+            "sd_across_optimizer_seeds": 0.0012474541899571085,
+            "min": 0.9157363016262,
+            "max": 0.9188679570400193
+          }
+        },
+        "replicates": [
+          {
+            "seed": 1,
+            "omega_n_rad_s": 99.74387253042636,
+            "zeta": 1.8641460632756144,
+            "calibration_objective_sum_mse_rad2": 0.000705494704957137,
+            "optimizer_nfev": 276,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7859665045825887,
+              "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.36544466874830617,
+              "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.5170504750288605,
+              "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.9940877994183465,
+              "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.9185991470714856
+            },
+            "held_out_mean_mae_deg": 0.9162297189699175
+          },
+          {
+            "seed": 7,
+            "omega_n_rad_s": 98.99713355197945,
+            "zeta": 1.8423637063692577,
+            "calibration_objective_sum_mse_rad2": 0.0007057768801518215,
+            "optimizer_nfev": 216,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7858377986437454,
+              "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3636970650809086,
+              "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.5163605825388624,
+              "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.9940770933687781,
+              "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.9187089684987058
+            },
+            "held_out_mean_mae_deg": 0.9157363016262
+          },
+          {
+            "seed": 21,
+            "omega_n_rad_s": 99.86283061757518,
+            "zeta": 1.8896310528369265,
+            "calibration_objective_sum_mse_rad2": 0.0007053101439454225,
+            "optimizer_nfev": 273,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7864721995012098,
+              "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3708977396825252,
+              "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.5191949370524738,
+              "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.9941453375498038,
+              "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.9183108373497348
+            },
+            "held_out_mean_mae_deg": 0.9178042102271494
+          },
+          {
+            "seed": 42,
+            "omega_n_rad_s": 97.59648592771553,
+            "zeta": 1.8603415442319506,
+            "calibration_objective_sum_mse_rad2": 0.0007058359223107921,
+            "optimizer_nfev": 213,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7869162692297396,
+              "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.37442512113818005,
+              "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.5206104882682113,
+              "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.9942098890607367,
+              "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.9181780175032297
+            },
+            "held_out_mean_mae_deg": 0.9188679570400193
+          },
+          {
+            "seed": 100,
+            "omega_n_rad_s": 98.80880872695104,
+            "zeta": 1.8599832628878081,
+            "calibration_objective_sum_mse_rad2": 0.0007055458994673065,
+            "optimizer_nfev": 243,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7862626517862444,
+              "h1_hw_FL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3686562147846777,
+              "h1_hw_FL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.5183516190243768,
+              "h1_hw_FL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.9941346200930942,
+              "h1_hw_FL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.9184498358160125
+            },
+            "held_out_mean_mae_deg": 0.9171709883008811
+          }
+        ]
+      }
+    },
+    "FR": {
+      "upper_50": {
+        "summary_across_optimizer_seeds": {
+          "omega_n_rad_s": {
+            "mean": 49.86126606087616,
+            "sd": 0.13012588628819857,
+            "min": 49.65582595544327,
+            "max": 49.995998034670976
+          },
+          "zeta": {
+            "mean": 1.1174727102087842,
+            "sd": 0.008604591258461327,
+            "min": 1.1078111012346752,
+            "max": 1.1256146380346124
+          },
+          "held_out_mean_mae_deg": {
+            "mean": 0.7507999809076794,
+            "sd_across_optimizer_seeds": 0.002229043382532389,
+            "min": 0.7482306231222922,
+            "max": 0.753326252745721
+          }
+        },
+        "replicates": [
+          {
+            "seed": 1,
+            "omega_n_rad_s": 49.87862636567397,
+            "zeta": 1.1078111012346752,
+            "calibration_objective_sum_mse_rad2": 0.0004765407504110157,
+            "optimizer_nfev": 336,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.36684488915273455,
+              "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3091535486613803,
+              "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.43240960618310426,
+              "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.9036624707896938,
+              "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7290826008245477
+            },
+            "held_out_mean_mae_deg": 0.7482306231222922
+          },
+          {
+            "seed": 7,
+            "omega_n_rad_s": 49.995998034670976,
+            "zeta": 1.1237390729663363,
+            "calibration_objective_sum_mse_rad2": 0.0004762771636030087,
+            "optimizer_nfev": 333,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.37564902461756616,
+              "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.31436058703207453,
+              "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.4351085314952896,
+              "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.9033211366424706,
+              "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7286934553199882
+            },
+            "held_out_mean_mae_deg": 0.7514265470214778
+          },
+          {
+            "seed": 21,
+            "omega_n_rad_s": 49.65582595544327,
+            "zeta": 1.1216562547490383,
+            "calibration_objective_sum_mse_rad2": 0.0004767188030562857,
+            "optimizer_nfev": 336,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.379844518935976,
+              "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.31677705212921026,
+              "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.43656188254750755,
+              "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.9044076315998995,
+              "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7290401785160117
+            },
+            "held_out_mean_mae_deg": 0.753326252745721
+          },
+          {
+            "seed": 42,
+            "omega_n_rad_s": 49.834797392738444,
+            "zeta": 1.1085424840592597,
+            "calibration_objective_sum_mse_rad2": 0.0004765433039869355,
+            "optimizer_nfev": 336,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.368055468190671,
+              "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3098590477945619,
+              "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.43280740392601136,
+              "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.9038125054811146,
+              "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7291129050459089
+            },
+            "held_out_mean_mae_deg": 0.7487294660876536
+          },
+          {
+            "seed": 100,
+            "omega_n_rad_s": 49.94108255585417,
+            "zeta": 1.1256146380346124,
+            "calibration_objective_sum_mse_rad2": 0.00047636947941983687,
+            "optimizer_nfev": 336,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.3778048663234638,
+              "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.315622588870437,
+              "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.43580340614461993,
+              "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.9034958539123061,
+              "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7287083625554345
+            },
+            "held_out_mean_mae_deg": 0.7522870155612523
+          }
+        ]
+      },
+      "upper_100": {
+        "summary_across_optimizer_seeds": {
+          "omega_n_rad_s": {
+            "mean": 99.13464236414997,
+            "sd": 0.9181415376094916,
+            "min": 97.77940284041534,
+            "max": 99.96069930057297
+          },
+          "zeta": {
+            "mean": 2.2157193841785636,
+            "sd": 0.01517855529558311,
+            "min": 2.192596859579888,
+            "max": 2.231900128424298
+          },
+          "held_out_mean_mae_deg": {
+            "mean": 0.7308954780330584,
+            "sd_across_optimizer_seeds": 0.001469602563998154,
+            "min": 0.7289652920668199,
+            "max": 0.732668673851222
+          }
+        },
+        "replicates": [
+          {
+            "seed": 1,
+            "omega_n_rad_s": 99.76249497908216,
+            "zeta": 2.2260642928650203,
+            "calibration_objective_sum_mse_rad2": 0.0004642241684174063,
+            "optimizer_nfev": 273,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.3465502277340585,
+              "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.30169968210704134,
+              "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.4180100854650383,
+              "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.8611009659866637,
+              "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7242487237261601
+            },
+            "held_out_mean_mae_deg": 0.7303219370037924
+          },
+          {
+            "seed": 7,
+            "omega_n_rad_s": 99.56166042851707,
+            "zeta": 2.2115400429512366,
+            "calibration_objective_sum_mse_rad2": 0.0004642922418835651,
+            "optimizer_nfev": 183,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.34325109985322866,
+              "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.29929301292063903,
+              "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.4169811807414217,
+              "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.8610367918908223,
+              "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.724264374927988
+            },
+            "held_out_mean_mae_deg": 0.7289652920668199
+          },
+          {
+            "seed": 21,
+            "omega_n_rad_s": 99.96069930057297,
+            "zeta": 2.231900128424298,
+            "calibration_objective_sum_mse_rad2": 0.00046421453845362117,
+            "optimizer_nfev": 273,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.34698565523139596,
+              "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.30203023738572204,
+              "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.41813663775480975,
+              "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.8610719403663354,
+              "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7242495961169384
+            },
+            "held_out_mean_mae_deg": 0.7304948133710403
+          },
+          {
+            "seed": 42,
+            "omega_n_rad_s": 97.77940284041534,
+            "zeta": 2.192596859579888,
+            "calibration_objective_sum_mse_rad2": 0.0004642949172289387,
+            "optimizer_nfev": 243,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.35049945353023454,
+              "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3044145293278071,
+              "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.4193609557834927,
+              "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.861666714343481,
+              "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.724191716377068
+            },
+            "held_out_mean_mae_deg": 0.7320266738724166
+          },
+          {
+            "seed": 100,
+            "omega_n_rad_s": 98.60895427216228,
+            "zeta": 2.216495597072376,
+            "calibration_objective_sum_mse_rad2": 0.00046429778662277957,
+            "optimizer_nfev": 243,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_FR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.3521295581368967,
+              "h1_hw_FR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.30566375301109777,
+              "h1_hw_FR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.41982648943048495,
+              "h1_hw_FR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 0.8615260665713719,
+              "h1_hw_FR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.724197502106259
+            },
+            "held_out_mean_mae_deg": 0.732668673851222
+          }
+        ]
+      }
+    },
+    "BL": {
+      "upper_50": {
+        "summary_across_optimizer_seeds": {
+          "omega_n_rad_s": {
+            "mean": 49.88903148814492,
+            "sd": 0.1301045706901972,
+            "min": 49.70564448660295,
+            "max": 49.996480010177216
+          },
+          "zeta": {
+            "mean": 0.9595882924159375,
+            "sd": 0.009534705748113105,
+            "min": 0.9509461143556153,
+            "max": 0.9742826076599387
+          },
+          "held_out_mean_mae_deg": {
+            "mean": 0.940804015765855,
+            "sd_across_optimizer_seeds": 0.00014202198507032567,
+            "min": 0.9406489850151795,
+            "max": 0.9409937422134244
+          }
+        },
+        "replicates": [
+          {
+            "seed": 1,
+            "omega_n_rad_s": 49.996480010177216,
+            "zeta": 0.9609010330194537,
+            "calibration_objective_sum_mse_rad2": 0.0007385229850747004,
+            "optimizer_nfev": 369,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7967811972939107,
+              "h1_hw_BL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.31403210061822795,
+              "h1_hw_BL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.4952783845889839,
+              "h1_hw_BL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.219492737088942,
+              "h1_hw_BL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.8776605054858329
+            },
+            "held_out_mean_mae_deg": 0.9406489850151795
+          },
+          {
+            "seed": 7,
+            "omega_n_rad_s": 49.976229322571555,
+            "zeta": 0.9606062956501462,
+            "calibration_objective_sum_mse_rad2": 0.000738583864667352,
+            "optimizer_nfev": 453,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7967964499462479,
+              "h1_hw_BL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.314066681413256,
+              "h1_hw_BL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.4953029869272727,
+              "h1_hw_BL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.219553170384317,
+              "h1_hw_BL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.8776647950186403
+            },
+            "held_out_mean_mae_deg": 0.9406768167379468
+          },
+          {
+            "seed": 21,
+            "omega_n_rad_s": 49.70564448660295,
+            "zeta": 0.9509461143556153,
+            "calibration_objective_sum_mse_rad2": 0.0007394347520917914,
+            "optimizer_nfev": 306,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7970591017099093,
+              "h1_hw_BL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.31349428398051,
+              "h1_hw_BL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.4956165380018574,
+              "h1_hw_BL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.2211059305100591,
+              "h1_hw_BL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.877692856864786
+            },
+            "held_out_mean_mae_deg": 0.9409937422134244
+          },
+          {
+            "seed": 42,
+            "omega_n_rad_s": 49.79718704637322,
+            "zeta": 0.951205411394533,
+            "calibration_objective_sum_mse_rad2": 0.0007391742145707402,
+            "optimizer_nfev": 336,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7969987625425095,
+              "h1_hw_BL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.31317427414470717,
+              "h1_hw_BL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.49549893404110423,
+              "h1_hw_BL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.2209609855229437,
+              "h1_hw_BL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.8776674080135791
+            },
+            "held_out_mean_mae_deg": 0.9408600728529688
+          },
+          {
+            "seed": 100,
+            "omega_n_rad_s": 49.9696165749997,
+            "zeta": 0.9742826076599387,
+            "calibration_objective_sum_mse_rad2": 0.0007388398490557775,
+            "optimizer_nfev": 336,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7966527946110028,
+              "h1_hw_BL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.31655820883475816,
+              "h1_hw_BL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.49547398528881326,
+              "h1_hw_BL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.2177827826832643,
+              "h1_hw_BL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.8777345386309405
+            },
+            "held_out_mean_mae_deg": 0.9408404620097558
+          }
+        ]
+      },
+      "upper_100": {
+        "summary_across_optimizer_seeds": {
+          "omega_n_rad_s": {
+            "mean": 99.58940675486404,
+            "sd": 0.43095285643414144,
+            "min": 99.09344164970892,
+            "max": 99.91879995818131
+          },
+          "zeta": {
+            "mean": 1.8945891205569196,
+            "sd": 0.018472143207927925,
+            "min": 1.8678203346072435,
+            "max": 1.9113977945268807
+          },
+          "held_out_mean_mae_deg": {
+            "mean": 0.9264365816860838,
+            "sd_across_optimizer_seeds": 0.00026260579960891436,
+            "min": 0.9261721753887995,
+            "max": 0.9267931045889959
+          }
+        },
+        "replicates": [
+          {
+            "seed": 1,
+            "omega_n_rad_s": 99.8930560992558,
+            "zeta": 1.9113977945268807,
+            "calibration_objective_sum_mse_rad2": 0.0006916036734345969,
+            "optimizer_nfev": 363,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7899684993720785,
+              "h1_hw_BL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.29918360543431277,
+              "h1_hw_BL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.47951426895022015,
+              "h1_hw_BL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.1897947443268015,
+              "h1_hw_BL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.8744392586165328
+            },
+            "held_out_mean_mae_deg": 0.9265800753399891
+          },
+          {
+            "seed": 7,
+            "omega_n_rad_s": 99.09344164970892,
+            "zeta": 1.9083956706179355,
+            "calibration_objective_sum_mse_rad2": 0.0006918856992629731,
+            "optimizer_nfev": 246,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.789855263499312,
+              "h1_hw_BL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.30024605460278503,
+              "h1_hw_BL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.47970513812121474,
+              "h1_hw_BL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.1896601457512268,
+              "h1_hw_BL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.8744989209704417
+            },
+            "held_out_mean_mae_deg": 0.9267931045889959
+          },
+          {
+            "seed": 21,
+            "omega_n_rad_s": 99.89955137951992,
+            "zeta": 1.901824572527524,
+            "calibration_objective_sum_mse_rad2": 0.0006916051523023536,
+            "optimizer_nfev": 243,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7900791764016226,
+              "h1_hw_BL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.2983960279316826,
+              "h1_hw_BL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.479401615936167,
+              "h1_hw_BL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.1899303382894881,
+              "h1_hw_BL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.8744039906531367
+            },
+            "held_out_mean_mae_deg": 0.9264422298424193
+          },
+          {
+            "seed": 42,
+            "omega_n_rad_s": 99.1421846876543,
+            "zeta": 1.8678203346072435,
+            "calibration_objective_sum_mse_rad2": 0.0006919814222256665,
+            "optimizer_nfev": 276,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7903311820157466,
+              "h1_hw_BL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.29684178370304753,
+              "h1_hw_BL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.4792141219655621,
+              "h1_hw_BL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.190244020239637,
+              "h1_hw_BL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.8743455084270837
+            },
+            "held_out_mean_mae_deg": 0.9261953232702153
+          },
+          {
+            "seed": 100,
+            "omega_n_rad_s": 99.91879995818131,
+            "zeta": 1.883507230505015,
+            "calibration_objective_sum_mse_rad2": 0.0006917673795714088,
+            "optimizer_nfev": 246,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BL_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.7902899437277936,
+              "h1_hw_BL_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.29686966062260906,
+              "h1_hw_BL_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.4791777031690788,
+              "h1_hw_BL_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.190189347304577,
+              "h1_hw_BL_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.8743342221199397
+            },
+            "held_out_mean_mae_deg": 0.9261721753887995
+          }
+        ]
+      }
+    },
+    "BR": {
+      "upper_50": {
+        "summary_across_optimizer_seeds": {
+          "omega_n_rad_s": {
+            "mean": 26.678459984421693,
+            "sd": 0.41735549089884055,
+            "min": 26.320218309217992,
+            "max": 27.39210120920621
+          },
+          "zeta": {
+            "mean": 0.7865462442074206,
+            "sd": 0.010476696953160945,
+            "min": 0.7759506702456159,
+            "max": 0.8036279583841767
+          },
+          "held_out_mean_mae_deg": {
+            "mean": 0.8112604184788982,
+            "sd_across_optimizer_seeds": 0.0011201284634912584,
+            "min": 0.8093015089682805,
+            "max": 0.8119451523636949
+          }
+        },
+        "replicates": [
+          {
+            "seed": 1,
+            "omega_n_rad_s": 26.320218309217992,
+            "zeta": 0.7759506702456159,
+            "calibration_objective_sum_mse_rad2": 0.0007124056884834565,
+            "optimizer_nfev": 243,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.4364466357021048,
+              "h1_hw_BR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.37533875875127937,
+              "h1_hw_BR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.3900261363140263,
+              "h1_hw_BR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.0816007224542836,
+              "h1_hw_BR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.776191824128717
+            },
+            "held_out_mean_mae_deg": 0.8119208154700821
+          },
+          {
+            "seed": 7,
+            "omega_n_rad_s": 27.39210120920621,
+            "zeta": 0.8036279583841767,
+            "calibration_objective_sum_mse_rad2": 0.0007129638473138199,
+            "optimizer_nfev": 336,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.43742564645949517,
+              "h1_hw_BR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.37574798866848785,
+              "h1_hw_BR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.3904423813188823,
+              "h1_hw_BR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.0800225283790263,
+              "h1_hw_BR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7628690000155103
+            },
+            "held_out_mean_mae_deg": 0.8093015089682805
+          },
+          {
+            "seed": 21,
+            "omega_n_rad_s": 26.600938105396196,
+            "zeta": 0.7867258776471386,
+            "calibration_objective_sum_mse_rad2": 0.000712394850466209,
+            "optimizer_nfev": 276,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.44077924806212193,
+              "h1_hw_BR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3775218365838748,
+              "h1_hw_BR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.3908908763305511,
+              "h1_hw_BR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.0802634521651344,
+              "h1_hw_BR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7702703486767923
+            },
+            "held_out_mean_mae_deg": 0.8119451523636949
+          },
+          {
+            "seed": 42,
+            "omega_n_rad_s": 26.62467948973579,
+            "zeta": 0.7857377416631056,
+            "calibration_objective_sum_mse_rad2": 0.0007123622251979351,
+            "optimizer_nfev": 336,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.4388629132587193,
+              "h1_hw_BR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3765507990012028,
+              "h1_hw_BR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.39044757128039825,
+              "h1_hw_BR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.0804329156770272,
+              "h1_hw_BR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.77049306714078
+            },
+            "held_out_mean_mae_deg": 0.8113574532716255
+          },
+          {
+            "seed": 100,
+            "omega_n_rad_s": 26.454362808552283,
+            "zeta": 0.7806889730970659,
+            "calibration_objective_sum_mse_rad2": 0.0007123680768254703,
+            "optimizer_nfev": 276,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.438035632391302,
+              "h1_hw_BR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.37613768085286303,
+              "h1_hw_BR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.3903299834648235,
+              "h1_hw_BR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.0810185661267997,
+              "h1_hw_BR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7733639487682498
+            },
+            "held_out_mean_mae_deg": 0.8117771623208077
+          }
+        ]
+      },
+      "upper_100": {
+        "summary_across_optimizer_seeds": {
+          "omega_n_rad_s": {
+            "mean": 26.761924242346375,
+            "sd": 0.3510256907719359,
+            "min": 26.37281884070825,
+            "max": 27.268518479148288
+          },
+          "zeta": {
+            "mean": 0.7885171935294384,
+            "sd": 0.01171877474091495,
+            "min": 0.7763189208140392,
+            "max": 0.8060597868478053
+          },
+          "held_out_mean_mae_deg": {
+            "mean": 0.810922956941605,
+            "sd_across_optimizer_seeds": 0.0004895454683547711,
+            "min": 0.8103402086877303,
+            "max": 0.8114547523804732
+          }
+        },
+        "replicates": [
+          {
+            "seed": 1,
+            "omega_n_rad_s": 26.953122322671966,
+            "zeta": 0.7941666530200412,
+            "calibration_objective_sum_mse_rad2": 0.000712482401295387,
+            "optimizer_nfev": 369,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.43886881200556505,
+              "h1_hw_BR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.3766371427418738,
+              "h1_hw_BR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.39031883279384316,
+              "h1_hw_BR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.0797530514126619,
+              "h1_hw_BR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7661232044847077
+            },
+            "held_out_mean_mae_deg": 0.8103402086877303
+          },
+          {
+            "seed": 7,
+            "omega_n_rad_s": 27.268518479148288,
+            "zeta": 0.8060597868478053,
+            "calibration_objective_sum_mse_rad2": 0.0007127958474159489,
+            "optimizer_nfev": 366,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.44347352495919656,
+              "h1_hw_BR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.37881554391762046,
+              "h1_hw_BR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.39223709965912346,
+              "h1_hw_BR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.079849504246925,
+              "h1_hw_BR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7628980891195003
+            },
+            "held_out_mean_mae_deg": 0.8114547523804732
+          },
+          {
+            "seed": 21,
+            "omega_n_rad_s": 26.58976371181445,
+            "zeta": 0.7825564634070316,
+            "calibration_objective_sum_mse_rad2": 0.0007123584400154861,
+            "optimizer_nfev": 306,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.43611798993044154,
+              "h1_hw_BR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.37523653702826537,
+              "h1_hw_BR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.38984023889040953,
+              "h1_hw_BR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.0808719426074975,
+              "h1_hw_BR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.771742916273916
+            },
+            "held_out_mean_mae_deg": 0.810761924946106
+          },
+          {
+            "seed": 42,
+            "omega_n_rad_s": 26.62539785738891,
+            "zeta": 0.7834841435582748,
+            "calibration_objective_sum_mse_rad2": 0.0007123626100453577,
+            "optimizer_nfev": 306,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.4361396464292367,
+              "h1_hw_BR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.37525607052740306,
+              "h1_hw_BR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.38983070607748477,
+              "h1_hw_BR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.0807677205184518,
+              "h1_hw_BR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7712538392841923
+            },
+            "held_out_mean_mae_deg": 0.8106495965673537
+          },
+          {
+            "seed": 100,
+            "omega_n_rad_s": 26.37281884070825,
+            "zeta": 0.7763189208140392,
+            "calibration_objective_sum_mse_rad2": 0.0007123894578295152,
+            "optimizer_nfev": 396,
+            "optimizer_success": true,
+            "held_out_mae_deg_by_profile": {
+              "h1_hw_BR_calf_gait_replay_v137_unloaded_rep1.jsonl": 0.43526632766434914,
+              "h1_hw_BR_calf_sine_f1.0_a0.08_unloaded_rep1.jsonl": 0.37477897110425046,
+              "h1_hw_BR_calf_sine_f1.0_a0.12_unloaded_rep1.jsonl": 0.3897367007571346,
+              "h1_hw_BR_calf_sine_f3.0_a0.08_unloaded_rep1.jsonl": 1.081598914623657,
+              "h1_hw_BR_calf_sine_f3.0_a0.12_unloaded_rep1.jsonl": 1.7756605964824173
+            },
+            "held_out_mean_mae_deg": 0.8114083021263617
+          }
+        ]
+      }
+    }
+  }
+}

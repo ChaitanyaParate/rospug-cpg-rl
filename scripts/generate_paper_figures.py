@@ -7,7 +7,7 @@ Generates all publication-quality vector (PDF) and raster (PNG) figures
 for the RSS 2027 quadruped locomotion manuscript:
   - Figure 1: Step 0 Whole-Body Duration Sweep (480 physical step trials, all 12 servos)
   - Figure 2 (fig3_h1_cross_domain_lag): H1 Cross-Domain Actuator Lag (9 dynamic profiles per calf)
-  - Figure 3 (fig2_observer_decomposition): Observer Tracking Decomposition (50 ms shift & Model C)
+  - Figure 3 (fig2_observer_decomposition): Observer tracking with command delay and per-calf second-order model
   - Figure 4 (fig4_hardware_multiseed): 36-Trial Multi-Seed Hardware Locomotion Benchmark
 """
 
@@ -261,25 +261,26 @@ def generate_figure2():
     )
 
     ax_trace.plot(t_win, u_win, color="gray", linestyle="--", linewidth=1.1, label="Command $u(t)$")
-    ax_trace.plot(t_win, y_meas_win, color="black", linewidth=1.7, label="Physical Readback $y(t)$")
-    ax_trace.plot(t_win, y_nom_win, color=C_NOM, linestyle=":", linewidth=1.3, label="Nominal $40\\,$ms")
-    ax_trace.plot(t_win, y_shift_win, color=C_SHIFT, linestyle="-.", linewidth=1.3, label="Nominal $+ 50\\,$ms Shift")
-    ax_trace.plot(t_win, y_cal_win, color=C_CAL, linestyle="-", linewidth=1.3, label="Model C (no shift)")
+    ax_trace.plot(t_win, y_meas_win, color="black", linewidth=1.7, label="Servo register $\\hat{q}(t)$")
+    ax_trace.plot(t_win, y_nom_win, color=C_NOM, linestyle=":", linewidth=1.3, label="Nominal observer (40 ms)")
+    ax_trace.plot(t_win, y_shift_win, color=C_SHIFT, linestyle="-.", linewidth=1.3, label="Delayed nominal (+50 ms)")
+    ax_trace.plot(t_win, y_cal_win, color=C_CAL, linestyle="-", linewidth=1.3, label="Per-calf 2nd-order")
 
-    ax_trace.set_ylabel("Joint Angle [$^\\circ$]")
-    ax_trace.set_title("(a) Sinusoidal Tracking & Shift (FL Calf, 1.5 Hz)")
-    ax_trace.set_ylim(-8.5, 15.8)
+    ax_trace.set_ylabel("Angle [$^\\circ$]")
+    ax_trace.set_title("(a) Observer Tracking (FL Calf, 1.5 Hz)")
+    # Keep the tracking legend in clear space above the trajectories.
+    ax_trace.set_ylim(-8.5, 21.5)
     ax_trace.legend(loc="upper center", frameon=True, framealpha=0.92, fontsize=6.0, ncol=2, columnspacing=0.8)
     ax_trace.grid(True)
 
-    ax_err.plot(t_win, y_meas_win - y_nom_win, color=C_NOM, linestyle=":", linewidth=1.2, label="$e_{\\text{nom}}$ (MAE $2.18^\\circ$)")
-    ax_err.plot(t_win, y_meas_win - y_shift_win, color=C_SHIFT, linestyle="-.", linewidth=1.2, label="$e_{\\text{shift}}$ (MAE $0.96^\\circ$)")
-    ax_err.plot(t_win, y_meas_win - y_cal_win, color=C_CAL, linestyle="-", linewidth=1.2, label="$e_C$ (no shift, MAE $0.91^\\circ$)")
+    ax_err.plot(t_win, y_meas_win - y_nom_win, color=C_NOM, linestyle=":", linewidth=1.2, label="$e_{\\mathrm{nom}}$ (MAE $2.18^\\circ$)")
+    ax_err.plot(t_win, y_meas_win - y_shift_win, color=C_SHIFT, linestyle="-.", linewidth=1.2, label="$e_{\\mathrm{delay}}$ (MAE $0.96^\\circ$)")
+    ax_err.plot(t_win, y_meas_win - y_cal_win, color=C_CAL, linestyle="-", linewidth=1.2, label="$e_{\\mathrm{2nd}}$ (MAE $0.91^\\circ$)")
     ax_err.axhline(0, color="gray", linewidth=0.8, linestyle="--")
 
     ax_err.set_xlabel("Time [s]")
     ax_err.set_ylabel("Error [$^\\circ$]")
-    ax_err.set_title("(b) Instantaneous Estimation Error ($y - \\hat{y}$)")
+    ax_err.set_title("(b) Register-Angle Estimation Error")
     ax_err.set_ylim(-8.5, 4.2)
     ax_err.legend(loc="lower center", frameon=True, framealpha=0.92, fontsize=5.8, ncol=2, columnspacing=0.8)
     ax_err.grid(True)
