@@ -35,7 +35,7 @@
   <arg name="cmd_vy"        default="0.0"/>
   <arg name="cmd_yaw"       default="0.0"/>
   <arg name="use_dynamic_cmd_vel" default="false"/>
-  <arg name="cmd_vel_timeout"     default="0.5"/>
+  <arg name="cmd_vel_timeout"     default="1.0"/>
   <!-- ONNX policy is MLP, not recurrent -->
   <arg name="recurrent"     default="false"/>
   <!-- Open Loop: Set to true to bypass RL policy and run purely on CPG -->
@@ -57,15 +57,16 @@
   <arg name="enable_recovery_gate" default="false"/>
   <!-- Roll compensation gain: 0.35 default provides proportional hip counter-torque (matches rospug_env_cfg.py) -->
   <arg name="k_roll" default="0.35"/>
-  <!-- Actuator joint observer configuration (H2 calibrated 2nd-order vs nominal 1st-order) -->
-  <arg name="observer_type" default="calibrated_2nd_order"/>
+  <!-- Actuator joint observer configuration: nominal_1st_order matches Arm 1 Stage 1 Omnidirectional model -->
+  <arg name="observer_type" default="nominal_1st_order"/>
   <arg name="observer_wn"   default="22.492"/>
   <arg name="observer_zeta" default="0.889"/>
-  <!-- Phase 2/3 trial arguments -->
-  <arg name="arm"            default=""/>
-  <arg name="seed"           default=""/>
-  <arg name="trial"          default=""/>
-  <arg name="run_duration_s" default="20.0"/>
+  <!-- Phase 2/3 trial arguments (default to Arm 1 omni model; -1.0 run_duration_s runs continuously) -->
+  <arg name="arm"            default="arm1"/>
+  <arg name="seed"           default="2026"/>
+  <arg name="trial"          default="1"/>
+  <arg name="run_duration_s" default="-1.0"/>
+  <arg name="enable_trial_logging" default="true"/>
 
   <!-- RL inference node - owns Board() serial connection directly.
        IMU is polled via board.get_imu() inside the node.
@@ -124,6 +125,7 @@
     <param name="seed"              value="$(arg seed)"/>
     <param name="trial"             value="$(arg trial)"/>
     <param name="run_duration_s"     value="$(arg run_duration_s)"/>
+    <param name="enable_trial_logging" value="$(arg enable_trial_logging)"/>
     <param name="sim"           value="false"/>
   </node>
 </launch>

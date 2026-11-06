@@ -125,10 +125,10 @@ PMTG_CALF_AMP_MAX_FRONT = 0.55  # rad (lf/rf) — matches rospug_env_cfg.py
 PMTG_CALF_AMP_MAX_REAR = 0.45  # rad (lb/rb) — matches rospug_env_cfg.py
 
 # ── Analytical CPG Differential Steering & Lateral Crabbing Prior (Stage 1) ──
-# Must match rospug_env_cfg.py (cpg_nom_vx, cpg_k_yaw_thigh, cpg_k_yaw_hip, cpg_k_crab_hip)
+# Tuned for hardware floor friction while preserving policy observation contract:
 CPG_NOM_VX = 0.20
-CPG_K_YAW_THIGH = 0.11
-CPG_K_YAW_HIP = 0.08
+CPG_K_YAW_THIGH = 0.20
+CPG_K_YAW_HIP = 0.14
 CPG_K_CRAB_HIP = 1.50
 
 
@@ -676,7 +676,7 @@ class PugRLNode:
         self.cmd_vy = 0.0
         self.cmd_yaw = 0.0
         self.use_dynamic_cmd_vel = bool(rospy.get_param("~use_dynamic_cmd_vel", False))
-        self.cmd_vel_timeout = float(rospy.get_param("~cmd_vel_timeout", 0.5))
+        self.cmd_vel_timeout = float(rospy.get_param("~cmd_vel_timeout", 1.0))
         self._last_cmd_vel_time = time.time()
         self._ctrl_hz = int(rospy.get_param("~ctrl_hz", 20))
         self._dt_ctrl = 1.0 / self._ctrl_hz
@@ -739,79 +739,29 @@ class PugRLNode:
         self._cpg_k_yaw_hip = float(rospy.get_param("~cpg_k_yaw_hip", CPG_K_YAW_HIP))
         self._cpg_k_crab_hip = float(rospy.get_param("~cpg_k_crab_hip", CPG_K_CRAB_HIP))
 
-        # ── Interactive Experiment Configuration (Arm & Seed Prompt) ─────────
-        param_arm = rospy.get_param("~arm", None)
-        param_seed = rospy.get_param("~seed", None)
-        param_trial = rospy.get_param("~trial", None)
+        # ── Experiment Configuration (Arm & Seed) ───────────────────────────
+        # Note: Interactive stdin prompts used during data/from_robot_raw trial collection
+        # are commented out to allow clean, non-blocking startup and continuous locomotion.
+        param_arm = rospy.get_param("~arm", "arm1")
+        param_seed = rospy.get_param("~seed", 2026)
+        param_trial = rospy.get_param("~trial", 1)
 
-        print("\n" + "=" * 74)
-        print("   ROSpug Phase 2 Hardware Trial Setup (20.0s Fixed Protocol)")
-        print("=" * 74)
-        print("Available Experimental Arms:")
-        print(
-            "  [1] arm1 : Nominal Baseline Control (16.5-40ms delay in sim, 1st-order obs)"
-        )
-        print(
-            "  [2] arm3 : Matched Plant Delay Only (50ms delay in sim, 1st-order obs)"
-        )
-        print("  [3] arm4 : Fully Matched Treatment (50ms delay in sim, 2nd-order obs)")
-        print(
-            "  [4] arm5 : Broad Delay Randomization (20-80ms delay in sim, 1st-order obs)"
-        )
-        print("  [5] arm2 : Observer Ablation (nominal delay in sim, 2nd-order obs)")
-        print("-" * 74)
+        self._arm_id = ARM_ALIASES.get(str(param_arm).lower(), str(param_arm).lower()) if param_arm else "arm1"
+        if self._arm_id not in ARM_DEFS:
+            rospy.logwarn(f"[pug_rl] Unknown arm '{self._arm_id}', defaulting to 'arm1'")
+            self._arm_id = "arm1"
+        try:
+            self._seed = int(param_seed) if param_seed else 2026
+        except ValueError:
+            self._seed = 2026
+        try:
+            self._trial = int(param_trial) if param_trial else 1
+        except ValueError:
+            self._trial = 1
 
-        # Check if parameters were already provided via ROS param / launch
-        if param_arm:
-            self._arm_id = ARM_ALIASES.get(str(param_arm).lower(), str(param_arm).lower())
-            if self._arm_id not in ARM_DEFS:
-                rospy.logwarn(f"[pug_rl] Unknown arm '{self._arm_id}', defaulting to 'arm1'")
-                self._arm_id = "arm1"
-            try:
-                self._seed = int(param_seed) if param_seed else 101
-            except ValueError:
-                self._seed = 101
-            try:
-                self._trial = int(param_trial) if param_trial else 1
-            except ValueError:
-                self._trial = 1
-        else:
-            default_arm_choice = "arm1"
-            chosen_arm_input = _prompt_user(
-                f"Select Experimental Arm [1/2/3/4/5 or arm1/arm3/arm4/arm5/arm2] (default: {default_arm_choice}): ",
-                default_val=default_arm_choice,
-            )
-            self._arm_id = ARM_ALIASES.get(
-                chosen_arm_input.lower(), chosen_arm_input.lower()
-            )
-            if self._arm_id not in ARM_DEFS:
-                rospy.logwarn(
-                    f"[pug_rl] Unknown arm '{self._arm_id}', defaulting to 'arm1'"
-                )
-                self._arm_id = "arm1"
-
-            default_seed_choice = "101"
-            chosen_seed_input = _prompt_user(
-                f"Enter Policy Training Seed [42 / 101 / 2026 / 31415] (default: {default_seed_choice}): ",
-                default_val=default_seed_choice,
-            )
-            try:
-                self._seed = int(chosen_seed_input)
-            except ValueError:
-                self._seed = 101
-
-            default_trial_choice = "1"
-            chosen_trial_input = _prompt_user(
-                f"Enter Trial Number [1, 2, 3...] (default: {default_trial_choice}): ",
-                default_val=default_trial_choice,
-            )
-            try:
-                self._trial = int(chosen_trial_input)
-            except ValueError:
-                self._trial = 1
-
-        # Fixed run duration: 20.0s for RSS 2027 3.0m active zone protocol
-        self._run_duration_s = float(rospy.get_param("~run_duration_s", 20.0))
+        # Run duration: -1.0 by default for continuous operation.
+        # (Positive values like 20.0s were used strictly for data/from_robot_raw benchmark trials).
+        self._run_duration_s = float(rospy.get_param("~run_duration_s", -1.0))
 
         # ── Actuator Joint State Observer (H2 Calibrated 2nd-Order vs Nominal) ──
         # Auto-select recommended observer for arm unless explicitly overridden via ROS param
@@ -849,6 +799,8 @@ class PugRLNode:
         print(f"  Observer Mode     : {self._observer_type} (Recommended: {rec_obs})")
         print(
             f"  Fixed Run Duration: {self._run_duration_s:.1f} s ({int(self._run_duration_s * self._ctrl_hz)} steps @ {self._ctrl_hz} Hz)"
+            if self._run_duration_s > 0
+            else "  Locomotion Mode   : Continuous (no timeout)"
         )
         print("=" * 74 + "\n")
 
@@ -995,10 +947,11 @@ class PugRLNode:
         )  # tanh(logit) — used for EMA and CPG decode
         self._last_cmd_ctrl = np.zeros(12)  # stores last computed joint angles
         self._imu_recv = False
-        # Direct-SDK attitude state (unbiased sensor-frame roll/pitch).
+        # Direct-SDK attitude state (unbiased sensor-frame roll/pitch/yaw).
         self._attitude_initialized = False
         self._attitude_roll = 0.0
         self._attitude_pitch = 0.0
+        self._attitude_yaw = 0.0
         self._attitude_last_monotonic = None
         self._js_recv = False
         self._imu_stamp = 0.0  # ROS time of last IMU message
@@ -1208,6 +1161,11 @@ class PugRLNode:
                     )
             rospy.loginfo("[pug_rl] Hardware mode — servo torques enabled")
 
+            # Broadcast hardware-polled IMU to /pug/imu/data for high-level navigator & telemetry
+            # (MUST be initialized before starting the IMU poll thread)
+            self._imu_pub = rospy.Publisher("/pug/imu/data", Imu, queue_size=1)
+            self._attitude_yaw = 0.0
+
             # Poll IMU directly from Board() at ~200 Hz in a background thread.
             # This eliminates the need for ros_robot_controller_node (which would
             # conflict on the same serial port /dev/rrc).
@@ -1226,6 +1184,7 @@ class PugRLNode:
                 "/pug/joint_states", JointState, self._cb_joint_states, queue_size=1
             )
             rospy.Subscriber("/pug/imu/data", Imu, self._cb_imu, queue_size=1)
+            self._imu_pub = None
         else:
             # Hardware: IMU is polled directly from board.get_imu() in _imu_poll_thread.
             # We do NOT subscribe to /imu/data because ros_robot_controller_node
@@ -1242,10 +1201,6 @@ class PugRLNode:
             rospy.Subscriber("/cmd_vel", Twist, self._cb_cmd_vel, queue_size=1)
             rospy.loginfo("[pug_rl] Subscribed to dynamic /cmd_vel (watchdog timeout: %.2fs)", self.cmd_vel_timeout)
 
-        # Broadcast hardware-polled IMU to /pug/imu/data for high-level navigator & telemetry
-        self._imu_pub = rospy.Publisher("/pug/imu/data", Imu, queue_size=1)
-        self._attitude_yaw = 0.0
-
         # ── Publishers (sim mode only — hardware uses board SDK directly) ─────
         if self.sim:
             self._cmd_pubs = [
@@ -1253,15 +1208,33 @@ class PugRLNode:
                 for topic in JOINT_CMD_TOPICS
             ]
 
-        # ── Telemetry JSON logger ──────────────────────────────────────────────
-        os.makedirs(log_dir, exist_ok=True)
-        run_ts = time.strftime("%Y%m%d_%H%M%S")
-        log_path = os.path.join(
-            log_dir,
-            f"pug_rl_{self._arm_id}_seed_{self._seed}_trial{self._trial}_{run_ts}.jsonl",
-        )
-        self._log_path = log_path
-        self._log_file = open(log_path, "w")
+        # ── Telemetry JSON logger ─────────────────────────────────────────────
+        # Asynchronous non-blocking worker thread: zero stress/delay on the 20 Hz control loop.
+        import queue as _queue
+        self._enable_trial_logging = bool(rospy.get_param("~enable_trial_logging", True))
+        self._log_file = None
+        self._log_path = None
+        self._log_queue = None
+        self._log_worker_stop = None
+        self._log_worker_thread = None
+        self._last_cmd_list = []
+
+        if self._enable_trial_logging:
+            os.makedirs(log_dir, exist_ok=True)
+            run_ts = time.strftime("%Y%m%d_%H%M%S")
+            log_path = os.path.join(
+                log_dir,
+                f"pug_rl_{self._arm_id}_seed_{self._seed}_trial{self._trial}_{run_ts}.jsonl",
+            )
+            self._log_path = log_path
+            self._log_file = open(log_path, "w", buffering=64 * 1024)
+            self._log_queue = _queue.Queue(maxsize=3000)
+            self._log_worker_stop = threading.Event()
+            self._log_worker_thread = threading.Thread(
+                target=self._log_worker, daemon=True, name="pug_rl_json_logger"
+            )
+            self._log_worker_thread.start()
+            rospy.loginfo(f"[pug_rl] Asynchronous non-blocking JSON logger active → {self._log_path}")
 
         # ── Battery voltage at run start ──────────────────────────────────────
         # In hardware mode, board.get_battery() reads directly from the STM32
@@ -1405,9 +1378,10 @@ class PugRLNode:
             },
             "sim": self.sim,
         }
-        self._log_file.write(json.dumps(meta) + "\n")
-        self._log_file.flush()
-        rospy.loginfo(f"[pug_rl] Telemetry logging → {log_path}")
+        if self._log_file:
+            self._log_file.write(json.dumps(meta) + "\n")
+            self._log_file.flush()
+            rospy.loginfo(f"[pug_rl] Telemetry logging → {self._log_path}")
 
         # ── Per-servo PWM range tracker (min/max seen across entire run) ────────
         # Servo IDs: 1-4=hips, 5-8=thighs, 9-12=calves (SDK numbering)
@@ -1666,6 +1640,52 @@ class PugRLNode:
         self._lin_vel[:] = 0.0
         self._vel_est_smooth[:] = 0.0
 
+    # ── Non-blocking Telemetry Logging Worker ─────────────────────────────────
+
+    def _enqueue_log(self, record: dict) -> None:
+        """Enqueue a telemetry record for asynchronous background serialization and write.
+        Takes < 5 microseconds; never blocks the 20 Hz control loop."""
+        if self._log_queue is not None:
+            try:
+                self._log_queue.put_nowait(record)
+            except Exception:
+                pass  # If buffer ever fills, drop row rather than introducing control lag
+
+    def _log_worker(self) -> None:
+        """Dedicated background thread: serializes JSON and performs disk I/O outside the control loop."""
+        records_since_flush = 0
+        while (self._log_worker_stop is not None and not self._log_worker_stop.is_set()) or (
+            self._log_queue is not None and not self._log_queue.empty()
+        ):
+            try:
+                record = self._log_queue.get(timeout=0.1)
+            except Exception:
+                if records_since_flush > 0 and self._log_file and not self._log_file.closed:
+                    try:
+                        self._log_file.flush()
+                        records_since_flush = 0
+                    except Exception:
+                        pass
+                continue
+
+            try:
+                line = json.dumps(record)
+                self._log_file.write(line + "\n")
+                records_since_flush += 1
+                if records_since_flush >= 20:
+                    self._log_file.flush()
+                    records_since_flush = 0
+            except Exception as e:
+                rospy.logwarn_throttle(5.0, f"[pug_rl] Log worker write error: {e}")
+            finally:
+                self._log_queue.task_done()
+
+        if self._log_file and not self._log_file.closed:
+            try:
+                self._log_file.flush()
+            except Exception:
+                pass
+
     # ── Callbacks ─────────────────────────────────────────────────────────────
 
     def _record_ros_callback_timing(self, name, start_monotonic, end_monotonic):
@@ -1899,7 +1919,9 @@ class PugRLNode:
                 if not self._attitude_initialized:
                     self._attitude_roll = accel_roll
                     self._attitude_pitch = accel_pitch
+                    self._attitude_yaw = 0.0
                     self._attitude_initialized = True
+                    attitude_dt = 0.0
                 else:
                     last_mono = self._attitude_last_monotonic
                     attitude_dt = (
@@ -1957,7 +1979,8 @@ class PugRLNode:
                 self._imu_recv = True
 
                 # Publish ROS Imu topic if any subscriber is connected
-                if self._imu_pub.get_num_connections() > 0:
+                imu_pub = getattr(self, "_imu_pub", None)
+                if imu_pub is not None and imu_pub.get_num_connections() > 0:
                     imu_msg = Imu()
                     imu_msg.header.stamp = rospy.Time.now()
                     imu_msg.header.frame_id = "imu_link"
@@ -1971,7 +1994,7 @@ class PugRLNode:
                     imu_msg.linear_acceleration.x = float(self._accel_body[0])
                     imu_msg.linear_acceleration.y = float(self._accel_body[1])
                     imu_msg.linear_acceleration.z = float(self._accel_body[2])
-                    self._imu_pub.publish(imu_msg)
+                    imu_pub.publish(imu_msg)
             time.sleep(dt_imu)
 
     # ── CPG → hardware-semantic joint commands ───────────────────────────────
@@ -2444,6 +2467,7 @@ class PugRLNode:
             cmd_list = [
                 [sid, int(round(pwm))] for sid, pwm in zip(SERVO_ID_ORDER, pwm_arr)
             ]
+            self._last_cmd_list = cmd_list
 
             try:
                 # 1.1x trajectory: only 3ms extra over loop period — EMA already provides
@@ -2453,22 +2477,30 @@ class PugRLNode:
                 rospy.logerr(f"[pug_rl] Hardware write failed during step: {e}")
 
             # Software actuator model (no encoders on PWM servos)
+            # Convert hardware-semantic ctrl to Isaac Lab URDF joint sign convention
+            # for software observer feedback (obs[12:36]): LF/LB thighs (4,5) and calves (8,9)
+            # are negated in rospug_env.py via THIGH_SIGN=-1 and CALF_SIGN=-1.
+            isaac_obs_sign = np.array(
+                [1.0, 1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0],
+                dtype=ctrl.dtype,
+            )
+            obs_ctrl = ctrl * isaac_obs_sign
             if self._observer_type == "calibrated_2nd_order":
                 new_pos = (
-                    self._obs_b0 * ctrl
+                    self._obs_b0 * obs_ctrl
                     + self._obs_b1 * self._obs_u_prev1
                     + self._obs_b2 * self._obs_u_prev2
                     - self._obs_a1 * self._obs_y_prev1
                     - self._obs_a2 * self._obs_y_prev2
                 )
                 self._obs_u_prev2[:] = self._obs_u_prev1
-                self._obs_u_prev1[:] = ctrl
+                self._obs_u_prev1[:] = obs_ctrl
                 self._obs_y_prev2[:] = self._obs_y_prev1
                 self._obs_y_prev1[:] = new_pos
             else:
                 # First-order LPF simulates 40ms servo lag for obs feedback
                 alpha = self._dt / (self._actuator_tau + self._dt)
-                new_pos = (1.0 - alpha) * self._joint_pos + alpha * ctrl
+                new_pos = (1.0 - alpha) * self._joint_pos + alpha * obs_ctrl
 
             self._joint_vel[:] = (new_pos - self._joint_pos) / self._dt
             self._joint_pos[:] = new_pos
@@ -2702,15 +2734,14 @@ class PugRLNode:
         previous_json_write_flush_ms = 0.0
         previous_rate_sleep_ms = 0.0
 
-        if self._log_file:
+        if self._enable_trial_logging:
             run_start_record = {
                 "_type": "run_start",
                 "wall_unix_s": t_run_wall,
                 "monotonic_s": t_run_monotonic,
                 "ros_time_s": rospy.Time.now().to_sec(),
             }
-            self._log_file.write(json.dumps(run_start_record) + "\n")
-            self._log_file.flush()
+            self._enqueue_log(run_start_record)
 
         lstm_states = None
         episode_start = np.array([True])
@@ -2722,17 +2753,19 @@ class PugRLNode:
         # Joint staleness tracking (Finding 1)
         _js_stale_warn_step = 0  # last step we emitted a stale-JS warning
 
-        max_policy_steps = int(self._run_duration_s * self._ctrl_hz)
+        max_policy_steps = int(self._run_duration_s * self._ctrl_hz) if self._run_duration_s > 0 else 0
 
         while not rospy.is_shutdown():
-            # ── 30.0s Fixed Duration Check (RSS 2027 protocol) ─────────────────
-            elapsed_run_s = time.perf_counter() - t_run_monotonic
-            if elapsed_run_s >= self._run_duration_s or step >= max_policy_steps:
-                rospy.loginfo(
-                    f"\n[pug_rl] ⏱️ 30.0s trial duration reached ({elapsed_run_s:.2f}s, {step} policy steps). "
-                    f"Stopping locomotion safely..."
-                )
-                break
+            # ── Fixed Duration Check (used during data/from_robot_raw protocol) ─
+            # Only active if run_duration_s > 0. For continuous operation, this is bypassed.
+            if self._run_duration_s > 0:
+                elapsed_run_s = time.perf_counter() - t_run_monotonic
+                if elapsed_run_s >= self._run_duration_s or step >= max_policy_steps:
+                    rospy.loginfo(
+                        f"\n[pug_rl] ⏱️ {self._run_duration_s:.1f}s trial duration reached ({elapsed_run_s:.2f}s, {step} policy steps). "
+                        f"Stopping locomotion safely..."
+                    )
+                    break
 
             loop_index += 1
             t0_wall = time.time()
@@ -2781,7 +2814,7 @@ class PugRLNode:
                     ) * 1000.0
                     previous_rate_sleep_ms = recovery_sleep_ms
                     previous_verbose_log_ms = 0.0
-                    if self._log_file:
+                    if self._enable_trial_logging:
                         rec_log = {
                             "_type": "recovery_step",
                             "loop_index": loop_index,
@@ -2834,17 +2867,7 @@ class PugRLNode:
                                 ),
                             },
                         }
-                        t_recovery_json = time.perf_counter()
-                        recovery_json_line = json.dumps(rec_log)
-                        previous_json_encode_ms = (
-                            time.perf_counter() - t_recovery_json
-                        ) * 1000.0
-                        t_recovery_write = time.perf_counter()
-                        self._log_file.write(recovery_json_line + "\n")
-                        self._log_file.flush()
-                        previous_json_write_flush_ms = (
-                            time.perf_counter() - t_recovery_write
-                        ) * 1000.0
+                        self._enqueue_log(rec_log)
                     continue  # skip RL inference entirely while recovering
 
             # ── Command Watchdog ──────────────────────────────────────────────────
@@ -2876,13 +2899,15 @@ class PugRLNode:
             # jumps to neutral-positioned legs and topples the robot (v101 crash at step 41).
             # Freeze by skipping the CPG step: theta_trot holds its last value (phase=0 at init).
             _in_prepos = self._prepos_step < self._prepos_steps
+            _cmd_speed = abs(self.cmd_vx) + abs(self.cmd_vy) + 0.15 * abs(self.cmd_yaw)
+            _is_stationary = _cmd_speed < 1e-3
             omega_blend = self._cpg_trot_native_omega * self._cpg_omega_scale
             self._cpg_trot.omega[:] = omega_blend
             phase_step_ms = 0.0
             phase_update_start_monotonic = None
             phase_update_wall_dt_s = None
 
-            if not _in_prepos:
+            if not _in_prepos and not _is_stationary:
                 # Matches rospug_env.py CPG integration (one large step rather than micro-steps)
                 t_phase_step = time.perf_counter()
                 phase_update_start_monotonic = t_phase_step
@@ -2894,9 +2919,7 @@ class PugRLNode:
                 phase_step_ms = (time.perf_counter() - t_phase_step) * 1000.0
                 last_phase_update_monotonic = phase_update_start_monotonic
             else:
-                # Frozen during prepos: read current y without advancing.
-                # At startup y=0 (all phases=0), so ctrl_trot→neutral positions,
-                # matching the servo positions commanded by ctrl_policy=0.
+                # Frozen during prepos or stationary zero-command: read current y without advancing.
                 theta_trot = self._cpg_trot.y.copy()
 
             ctrl_trot = self._cpg_to_joints(
@@ -3057,6 +3080,12 @@ class PugRLNode:
                 if _imu_stable:
                     self._startup_ramp_step += 1
                 # else: robot is tilting mid-ramp — freeze ramp scale, don't advance
+
+            # Smooth stationary stance gate: when commanded velocity (vx, vy, yaw) is zero,
+            # scale all joint amplitudes (including calves and thigh offsets) smoothly to 0
+            # so the robot stands still in neutral pose instead of pumping calves in place.
+            motion_scale = float(np.clip(_cmd_speed / 0.04, 0.0, 1.0))
+            ctrl_policy = ctrl_policy * motion_scale
             # Save the target joint positions WITHOUT default_joint_pos applied.
             # This is critical because `self._last_cmd_ctrl` is fed back into the `obs` vector,
             # and Isaac Lab's observation standardizer expects these to be zero-mean residuals.
@@ -3101,15 +3130,18 @@ class PugRLNode:
             poll_sid = None
             pwm_prepare_start = time.perf_counter()
             if not self.sim:
-                hw_ctrl_log = ctrl_policy + self._neutral_offsets
-                pwm_vals_log = self._action_to_pwm(hw_ctrl_log)
-                pwm_log = {
-                    str(sid): int(pwm) for sid, pwm in zip(SERVO_ID_LOG, pwm_vals_log)
-                }
-                # Update per-servo PWM min/max range tracker
-                for sid, pwm in zip(SERVO_ID_LOG, pwm_vals_log):
-                    self._pwm_min[sid] = min(self._pwm_min[sid], int(pwm))
-                    self._pwm_max[sid] = max(self._pwm_max[sid], int(pwm))
+                if self._last_cmd_list:
+                    pwm_log = {str(sid): pwm for sid, pwm in self._last_cmd_list}
+                else:
+                    hw_ctrl_log = ctrl_policy + self._neutral_offsets
+                    pwm_vals_log = self._action_to_pwm(hw_ctrl_log)
+                    pwm_log = {
+                        str(sid): int(pwm) for sid, pwm in zip(SERVO_ID_LOG, pwm_vals_log)
+                    }
+                for sid_str, pwm in pwm_log.items():
+                    sid = int(sid_str)
+                    self._pwm_min[sid] = min(self._pwm_min[sid], pwm)
+                    self._pwm_max[sid] = max(self._pwm_max[sid], pwm)
                 pwm_prepare_ms = (time.perf_counter() - pwm_prepare_start) * 1000.0
             else:
                 pwm_log = {}
@@ -3124,8 +3156,9 @@ class PugRLNode:
             record_monotonic = time.perf_counter()
             record_ros_time = rospy.Time.now().to_sec()
 
-            # ── Telemetry JSON row ─────────────────────────────────────────────
-            log_data = {
+            # ── Non-blocking asynchronous telemetry logging ───────────────────────
+            if self._enable_trial_logging:
+                log_data = {
                 "_type": "policy_step",
                 "loop_index": loop_index,
                 "step": step,
@@ -3348,19 +3381,10 @@ class PugRLNode:
                     ),
                 },
             }
-            log_data["latency_ms"]["record_build"] = round(
-                (time.perf_counter() - record_monotonic) * 1000.0, 3
-            )
-            t_json_encode = time.perf_counter()
-            json_line = json.dumps(log_data)
-            previous_json_encode_ms = (time.perf_counter() - t_json_encode) * 1000.0
-            t_json_write = time.perf_counter()
-            self._log_file.write(json_line + "\n")
-
-            # Flush every 30 steps (~1s) to avoid data loss on crash
-            if step % 30 == 0:
-                self._log_file.flush()
-            previous_json_write_flush_ms = (time.perf_counter() - t_json_write) * 1000.0
+                log_data["latency_ms"]["record_build"] = round(
+                    (time.perf_counter() - record_monotonic) * 1000.0, 3
+                )
+                self._enqueue_log(log_data)
 
             # Concise periodic console heartbeat every 3 seconds (e.g. 60 steps @ 20 Hz)
             if step % max(1, int(3 * self._ctrl_hz)) == 0:
@@ -3435,12 +3459,22 @@ class PugRLNode:
                 "last_json_write_flush_ms": previous_json_write_flush_ms,
                 "last_rate_sleep_ms": previous_rate_sleep_ms,
             }
-            self._log_file.write(json.dumps(end_meta) + "\n")
-            self._log_file.flush()
-            self._log_file.close()
+            self._enqueue_log(end_meta)
+            if self._log_worker_stop is not None:
+                self._log_worker_stop.set()
+            if self._log_worker_thread is not None:
+                self._log_worker_thread.join(timeout=1.0)
+            if self._log_file and not self._log_file.closed:
+                try:
+                    self._log_file.flush()
+                    self._log_file.close()
+                except Exception:
+                    pass
 
-        rospy.loginfo(f"[pug_rl] ✅ Trial data logged cleanly to: {self._log_path}")
-        rospy.signal_shutdown("30s trial completed cleanly")
+            rospy.loginfo(f"[pug_rl] ✅ Trial data logged cleanly to: {self._log_path}")
+
+        # Note: trial auto-shutdown used during data/from_robot_raw is commented out for continuous locomotion
+        # rospy.signal_shutdown("30s trial completed cleanly")
 
 
 # ── Minimal dummy gym env for VecNormalize.load() ─────────────────────────────
@@ -3483,14 +3517,17 @@ if __name__ == "__main__":
     except rospy.ROSInterruptException:
         pass
     finally:
-        if (
-            node is not None
-            and hasattr(node, "_log_file")
-            and node._log_file
-            and not node._log_file.closed
-        ):
-            node._log_file.flush()
-            node._log_file.close()
-            rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
+        if node is not None:
+            if hasattr(node, "_log_worker_stop") and node._log_worker_stop is not None:
+                node._log_worker_stop.set()
+            if hasattr(node, "_log_worker_thread") and node._log_worker_thread is not None:
+                node._log_worker_thread.join(timeout=1.0)
+            if hasattr(node, "_log_file") and node._log_file and not node._log_file.closed:
+                try:
+                    node._log_file.flush()
+                    node._log_file.close()
+                    rospy.loginfo("[pug_rl] Telemetry JSON log closed.")
+                except Exception:
+                    pass
 
 # EOF - v157--
