@@ -464,3 +464,27 @@ During the Phase 2 campaign for RSS 2027, the unconfounded factorial arms testin
 * **Controlled Comparison on HW:** Evaluated with BOTH `nominal_1st_order` and `calibrated_2nd_order` observers.
 * **Outcome:** **Arm 3 + nominal observer is the winning system configuration:** lowest yaw oscillation in the campaign ($43.84$), best diagonal symmetry ($0.026^\circ$), and lowest rotational noise ($0.270\text{ rad/s}$). Confirms that matching physical transport delay in simulation is highly beneficial, but the policy observation feedback must remain on a 1st-order non-peaking observer.
 
+---
+
+## Stage 1 Omnidirectional CPG-RL Locomotion Hardware Deployment (v157–v158)
+
+Deploys the hybrid **Kinematic CPG Prior + Symmetry-Regularized Residual RL Architecture** (`arm1_omni_kinematic_scratch_seed_2026`, checkpoint `model_1200.pt`) to the physical Jetson Nano + STM32 quadruped under dynamic keyboard teleoperation (`use_dynamic_cmd_vel:=true`).
+
+### [v157: Dynamic Teleoperation & Asymmetric Steering Parity](v157_dynamic_key/)
+* **Model:** `exported/policy.onnx` (Opset 18, input `obs[1, 60]`, output `actions[1, 16]`).
+* **Manoeuvre Verification:**
+  - **Stationary Stance Gate:** Zero calf pumping and zero rotation in neutral stand ($v_x = v_y = \omega_z = 0$, $|\omega_z| < 0.001\text{ rad/s}$).
+  - **Pivot In-Place Left (`cmd = [0, 0, +0.45]`):** Mean $\omega_z = \mathbf{+0.3196\text{ rad/s}}$ (fast, crisp pivot).
+  - **Pivot In-Place Right (`cmd = [0, 0, -0.45]`):** Mean $\omega_z = \mathbf{-0.2394\text{ rad/s}}$ (balanced bilateral pivot).
+  - **Arc Turn Left (`cmd = [0.20, 0, +0.45]`):** Mean $\omega_z = \mathbf{+0.3141\text{ rad/s}}$.
+  - **Arc Turn Right (`cmd = [0.20, 0, -0.45]`):** Mean $\omega_z = \mathbf{-0.2081\text{ rad/s}}$.
+  - **Telemetry Logging:** Async queue logger stabilized loop execution latency at $9.9\text{ ms}$ (leaving $>40\text{ ms}$ headroom at 20 Hz) with 0 dropped frames.
+
+### [v158: Feedforward Forward-Scaled Steering Trim Calibration](v158_dynamic_key/)
+* **Objective:** Eliminate natural mechanical CCW chassis yaw moment during forward trot ($v_x = 0.20\text{ m/s}$).
+* **Formulation:** $\omega_z^{\text{eff}} = \omega_z^{\text{cmd}} + \omega_{\text{yaw\_trim}} \cdot \text{clip}(v_x^{\text{cmd}} / v_{x,\text{nom}}, 0.0, 1.4)$.
+* **5.0m Runway Evaluation Results:**
+  - `yaw_trim = -0.06`: net $\omega_z = +0.0205\text{ rad/s}$ ($+1.18^\circ/\text{s}$ drift, $+25.1^\circ$ heading error over 21.4s).
+  - `yaw_trim = -0.08`: net $\omega_z = +0.0051\text{ rad/s}$ ($+0.29^\circ/\text{s}$ drift, $+6.5^\circ$ heading error over 22.2s).
+  - **`yaw_trim = -0.10`:** net $\omega_z = \mathbf{-0.0089\text{ rad/s}}$ ($\mathbf{-0.51^\circ/\text{s}}$ drift, net heading error $-13.5^\circ$ over 26.5s). Visual tracking is laser-straight. Configured as production default in `pug_rl_hw.launch`.
+

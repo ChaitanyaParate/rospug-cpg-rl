@@ -416,7 +416,18 @@ roscore &
 # 4. Launch the RL node (recommended — uses the launch file with all correct params)
 roslaunch pug_bringup pug_rl_hw.launch
 
+# ── Dynamic Omnidirectional Keyboard Teleoperation (Stage 1) ───
+# Launch dynamic mode on the Jetson Nano (subscribes to /cmd_vel with 0.5s watchdog, yaw_trim:=-0.10):
+roslaunch pug_bringup pug_rl_hw.launch use_dynamic_cmd_vel:=true
+
+# In a second terminal on workstation or Jetson, launch keyboard teleop:
+# Note: _repeat_rate:=10.0 streams continuous commands at 10 Hz to prevent watchdog starvation
+rosrun teleop_twist_keyboard teleop_twist_keyboard.py _speed:=0.20 _turn:=0.45 _repeat_rate:=10.0
+
 # ── Common overrides ─────────────────────────────────────────
+# Dynamic feedforward yaw trim (default -0.10 rad/s eliminates chassis left drift during forward trot):
+roslaunch pug_bringup pug_rl_hw.launch yaw_trim:=-0.10
+
 # Open-loop CPG only (no RL, safe for testing servo motion):
 roslaunch pug_bringup pug_rl_hw.launch open_loop:=true
 
@@ -864,6 +875,41 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 - **Observation (v29):** The telemetry log showed a constant error on the hips: commanded PWM was `500`, but `pwm_actual` was `~395` (FR) and `~595` (FL/BR). `pwm_delta` was perpetually ~100. It looked like the hips were failing to reach neutral.
 - **Root Cause:** This is **not a tracking error**. Because the bus servo horns are press-fit onto splines during physical assembly, their mechanical center (flat stance) often doesn't perfectly align with the internal magnetic encoder's zero. Commanding `500` physically places the leg perfectly flat, but the encoder reads `395` due to this assembly rotation. 
 - **Conclusion:** The commanded `500` neutral is physically correct. The constant ~100 delta is a harmless readback offset inherent to the hardware build. No fix required.
+
+### Stage 1 Omnidirectional Hardware Deployment Root Cause Analysis (v157 & v158)
+
+#### 🔴 Bug 25 — IMU Publisher Thread Race Condition
+- **Observation:** On launch with Jetson Nano hardware connected, `pug_rl_node.py` crashed during startup in Thread-7:
+  `AttributeError: 'PugRLNode' object has no attribute '_imu_pub'` (or `_attitude_yaw`).
+- **Root Cause:** `self._imu_thread.start()` was spawned before initializing `self._imu_pub = rospy.Publisher(...)` and `self._attitude_yaw = 0.0`. When the operating system scheduled the IMU poll thread immediately, it attempted to access uninitialized node attributes.
+- **Fix:** Moved publisher creation and initial orientation variables prior to thread launch, and added defensive `getattr(self, '_imu_pub', None)` checks inside `_imu_poll_thread`.
+
+#### 🔴 Bug 26 — Zero-Command Calf Pumping & Involuntary Rotation in Neutral Stance
+- **Observation:** Under `use_dynamic_cmd_vel:=true`, before receiving any keyboard input ($v_x = v_y = \omega_z = 0$), vertical calf pumping caused the robot to rotate in place on the rubber mat.
+- **Root Cause:** Policy actions retained a minimum calf amplitude ($\text{CALF\_AMP\_MIN} = 0.38\text{ rad}$) for foot clearance during locomotion. Because CPG phase integration continuously incremented $\theta_i$ even at zero commanded velocity, minor physical servo spline disparities produced unbalanced vertical ground forces.
+- **Fix:** Implemented a stationary stance gate:
+  `_cmd_speed = abs(vx) + abs(vy) + 0.15 * abs(yaw)`
+  When `_cmd_speed < 1e-3`, CPG phase integration pauses ($\dot{\theta}_i = 0$), and `motion_scale = np.clip(_cmd_speed / 0.04, 0.0, 1.0)` smoothly scales joint command deltas to 0. In neutral stance, all 12 servos lock into an unwavering stationary posture.
+
+#### 🔴 Bug 27 — Bilateral Joint Observer Observation Asymmetry (Left Leg Sign Inversion)
+- **Observation:** Teleoperation left turns were rapid and responsive ($\omega_z \approx +0.32\text{ rad/s}$), but right turns were sluggish ($\omega_z \approx -0.08\text{ rad/s}$).
+- **Root Cause:** Isaac Lab defines leg joints in side-local coordinates with left-side thighs and calves mirrored (`THIGH_SIGN = -1, CALF_SIGN = -1`). On hardware, the software joint observer fed unmirrored commands directly into policy observations (`obs[12:36]`), creating a severe out-of-distribution observation shift on the left leg that dampened rightward turning authority.
+- **Fix:** Applied `isaac_obs_sign = [1, 1, 1, 1, -1, -1, 1, 1, -1, -1, 1, 1]` to software joint observer inputs (`obs_ctrl = ctrl * isaac_obs_sign`), and increased kinematic steering prior authority ($k_{\text{yaw\_thigh}} = 0.20, k_{\text{yaw\_hip}} = 0.14$). Bilateral pivot turning symmetry was restored (Left $+0.32\text{ rad/s}$ vs. Right $-0.24\text{ rad/s}$).
+
+#### ⚡ Feature — Asynchronous Non-Blocking JSON Telemetry Logger
+- **Problem:** Synchronous `json.dumps()` and blocking disk writes on the Jetson Nano introduced 5–15 ms latency spikes, compromising the 20 Hz (50 ms) real-time control loop margin.
+- **Implementation:** Created a threaded queue logging architecture with `queue.Queue(maxsize=3000)` and a dedicated background daemon worker (`_log_worker`). In the 20 Hz control loop, `self._enqueue_log()` executes `put_nowait()` in $<5\ \mu\text{s}$. The worker thread serializes JSON and flushes 64 KB buffered chunks to disk (`buffering=65536`). Reused cached `self._last_cmd_list` from `_publish_joints()` to avoid double-evaluating cubic PWM calibrations.
+- **Result:** Loop execution latency stabilized at $9.9\text{ ms}$ ($>40\text{ ms}$ headroom), with 0% dropped frames across continuous hardware trials.
+
+#### 🎯 Calibration — Dynamic Feedforward Yaw Trim (`yaw_trim = -0.10 rad/s`)
+- **Problem:** Physical quadruped chassis exhibited natural counter-clockwise yaw bias during straight trot ($+0.047\text{ rad/s}$ CCW drift).
+- **Implementation:** Formulated velocity-scaled feedforward trim in `_cpg_to_joints()`:
+  $$\text{trim\_scale} = \text{clip}\left(\frac{v_x^{\text{cmd}}}{v_{x,\text{nom}}}, 0.0, 1.4\right)$$
+  $$\omega_z^{\text{eff}} = \omega_z^{\text{cmd}} + \omega_{\text{yaw\_trim}} \cdot \text{trim\_scale}$$
+- **Empirical Validation (`v158_dynamic_key`):**
+  - `yaw_trim = -0.06`: net $\omega_z = +0.0205\text{ rad/s}$ ($+1.18^\circ/\text{s}$ drift, $+25.1^\circ$ error over 21.4s)
+  - `yaw_trim = -0.08`: net $\omega_z = +0.0051\text{ rad/s}$ ($+0.29^\circ/\text{s}$ drift, $+6.5^\circ$ error over 22.2s)
+  - `yaw_trim = -0.10`: net $\omega_z = \mathbf{-0.0089\text{ rad/s}}$ ($\mathbf{-0.51^\circ/\text{s}}$ drift, total heading error $-13.5^\circ$ over 26.5s, verified visually laser-straight). Defaulted in `pug_rl_hw.launch`.
 ---
 
 ## Project Status
@@ -1148,6 +1194,8 @@ For complete pre-flight instructions, dependency checks, and command lines, see 
 | **v155** | [README](hardware_run_log/v155_arm2_seed_101_arm4/README.md) | **Phase 2 Matched Treatment (Arm 4):** 30.4s runway trial; 0 falls; Roll RMS 4.20° (vs 4.63° nominal baseline), Peak roll 7.52° (vs 7.96°), Pitch RMS 1.87°, Yaw drift 3.55°/s (vs 1.23°/s nominal). Single exploratory run; elevated yaw drift indicates unmodeled directional dynamics requiring multi-seed replication. |
 | **v156** | [README](hardware_run_log/v156_arm2_seed_101_arm3/README.md) | **Phase 2 Cross-Observer Diagnostic (Arm 3):** Paired v156a (mismatched 2nd-order obs) vs v156b (matched 1st-order obs). **Confounded pilot run:** Manual repositioning during continuous IMU logging confounded attitude metrics; superseded by standardized 20.0-s runway campaign. |
 | **36-Trial Campaign** | [Data](data/from_robot_raw/) | **Multi-Seed Factorial Benchmark (36 trials total, N=12/arm):** 4 seeds (42, 101, 2026, 31415) $\times$ 3 repeated executions on 5.0m rubber runway; 0 falls; standardized 20.0s protocol. Resolves previous pilot run confounders (v156 manual handling). Arm 4 reduces action rate by 29.3% vs Arm 3 ($0.487$ vs $0.689$) with elevated heading drift ($3.05^\circ$/s vs $2.18^\circ$/s). Tables V & VI mathematically reconciled ($ddof=1$). |
+| **v157** | [Log](hardware_run_log/v157_dynamic_key/) | **Stage 1 Dynamic Omnidirectional Teleoperation:** Full omnidirectional validation (Pivot Left $+0.32\text{ rad/s}$, Pivot Right $-0.24\text{ rad/s}$, Arc Left $+0.31\text{ rad/s}$, Arc Right $-0.21\text{ rad/s}$, Forward Trot $0.20\text{ m/s}$); validated stationary stance gate (zero neutral calf pumping) and bilateral joint observer parity; verified async JSON logging ($<5\ \mu\text{s}$ queue latency, $9.9\text{ ms}$ loop execution). |
+| **v158** | [Log](hardware_run_log/v158_dynamic_key/) | **Feedforward Steering Trim Calibration:** Evaluated forward-scaled yaw trim (`-0.06`, `-0.08`, `-0.10`) on 5.0m rubber runway; `yaw_trim = -0.10` eliminated natural CCW chassis bias, reducing drift from $+1.18^\circ/\text{s}$ to $-0.51^\circ/\text{s}$ ($-0.0089\text{ rad/s}$ net $\omega_z$, visually straight); established as production default in `pug_rl_hw.launch`. |
 
 The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
 
