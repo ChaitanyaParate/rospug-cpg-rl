@@ -34,6 +34,8 @@
   <arg name="cmd_vx"        default="0.2"/>
   <arg name="cmd_vy"        default="0.0"/>
   <arg name="cmd_yaw"       default="0.0"/>
+  <!-- yaw_trim: Feedforward trim (rad/s) added to CPG steering during forward motion to cancel natural chassis CCW drift -->
+  <arg name="yaw_trim"      default="-0.10"/>
   <arg name="use_dynamic_cmd_vel" default="false"/>
   <arg name="cmd_vel_timeout"     default="1.0"/>
   <!-- ONNX policy is MLP, not recurrent -->
@@ -82,6 +84,7 @@
     <param name="cmd_vx"        value="$(arg cmd_vx)"/>
     <param name="cmd_vy"        value="$(arg cmd_vy)"/>
     <param name="cmd_yaw"       value="$(arg cmd_yaw)"/>
+    <param name="yaw_trim"      value="$(arg yaw_trim)"/>
     <param name="use_dynamic_cmd_vel" value="$(arg use_dynamic_cmd_vel)"/>
     <param name="cmd_vel_timeout"     value="$(arg cmd_vel_timeout)"/>
     <param name="recurrent"     value="$(arg recurrent)"/>

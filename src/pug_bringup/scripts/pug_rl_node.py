@@ -738,6 +738,7 @@ class PugRLNode:
         self._cpg_k_yaw_thigh = float(rospy.get_param("~cpg_k_yaw_thigh", CPG_K_YAW_THIGH))
         self._cpg_k_yaw_hip = float(rospy.get_param("~cpg_k_yaw_hip", CPG_K_YAW_HIP))
         self._cpg_k_crab_hip = float(rospy.get_param("~cpg_k_crab_hip", CPG_K_CRAB_HIP))
+        self._yaw_trim = float(rospy.get_param("~yaw_trim", -0.10))
 
         # ── Experiment Configuration (Arm & Seed) ───────────────────────────
         # Note: Interactive stdin prompts used during data/from_robot_raw trial collection
@@ -2076,10 +2077,15 @@ class PugRLNode:
                 hip_base -= self._k_roll * roll
 
             # Kinematic CPG Hip Prior (Oncilla AA turning + lateral crabbing, in phase with theta[cpg_thigh]):
+            # Forward motion feedforward yaw trim: cancels chassis natural leftward drift during walking.
+            # Scaled by forward speed (vx_scale) so in-place pivot turns and neutral stand remain unaffected.
+            trim_scale = float(np.clip(self.cmd_vx / max(self._cpg_nom_vx, 1e-4), 0.0, 1.4))
+            effective_yaw = self.cmd_yaw + self._yaw_trim * trim_scale
+
             aa_sign = 1.0 if leg in ("lf", "rb") else -1.0
             crab_sign = 1.0 if leg in ("lf", "lb") else -1.0
             kin_hip_amp = (
-                aa_sign * self._cpg_k_yaw_hip * self.cmd_yaw
+                aa_sign * self._cpg_k_yaw_hip * effective_yaw
                 + crab_sign * self._cpg_k_crab_hip * self.cmd_vy
             )
 
@@ -2099,7 +2105,7 @@ class PugRLNode:
             side_sign = -1.0 if leg in ("lf", "lb") else 1.0
             eff_thigh_amp = float(
                 np.clip(
-                    curr_thigh_amp * vx_scale + side_sign * self._cpg_k_yaw_thigh * self.cmd_yaw,
+                    curr_thigh_amp * vx_scale + side_sign * self._cpg_k_yaw_thigh * effective_yaw,
                     -0.45,
                     0.45,
                 )
@@ -3207,6 +3213,7 @@ class PugRLNode:
                     "vx": round(self.cmd_vx, 4),
                     "vy": round(self.cmd_vy, 4),
                     "yaw": round(self.cmd_yaw, 4),
+                    "yaw_trim": round(self._yaw_trim, 4),
                     "target_vx": round(self.target_vx, 4),
                     "target_vy": round(self.target_vy, 4),
                     "target_yaw": round(self.target_yaw, 4),
