@@ -959,11 +959,11 @@ class PugRLNode:
         self._js_stamp = 0.0  # ROS time of last JointState message
         self._lidar_recv = False
         self._lidar_stamp = 0.0
-        self._lidar_min_clr = 3.5
-        self._lidar_min_front = 3.5
-        self._lidar_min_left = 3.5
-        self._lidar_min_right = 3.5
-        self._lidar_sectors_36 = np.full(36, 3.5, dtype=np.float32)
+        self._lidar_min_clr = 2.5
+        self._lidar_min_front = 2.5
+        self._lidar_min_left = 2.5
+        self._lidar_min_right = 2.5
+        self._lidar_sectors_36 = np.full(36, 2.5, dtype=np.float32)
         self._lidar_min_overall = float("inf")
         self._lidar_caution_steps = 0
         self._lidar_collision_steps = 0
@@ -1822,7 +1822,7 @@ class PugRLNode:
         active_angles = angles[valid]
         active_ranges = ranges[valid]
 
-        sectors_36 = np.full(36, 3.5, dtype=np.float32)
+        sectors_36 = np.full(36, 2.5, dtype=np.float32)
         if len(active_ranges) > 0:
             min_clr = float(np.min(active_ranges))
             bin_edges = np.linspace(-fov_rad, fov_rad, 37)
@@ -1830,9 +1830,9 @@ class PugRLNode:
                 mask = (active_angles >= bin_edges[i]) & (active_angles < bin_edges[i + 1])
                 if np.any(mask):
                     sectors_36[i] = np.min(active_ranges[mask])
-            sectors_36 = np.clip(sectors_36, 0.12, 3.5)
+            sectors_36 = np.clip(sectors_36, 0.12, 2.5)
         else:
-            min_clr = 3.5
+            min_clr = 2.5
 
         self._lidar_min_clr = min_clr
         self._lidar_min_right = float(np.min(sectors_36[0:14]))
@@ -2404,9 +2404,9 @@ class PugRLNode:
         _BUF = 30  # PWM safety buffer
         PWM_LO = [
             310 + _BUF,  # FR_calf  (ID3):  physical lo=310
-            495,  # FL_calf  (ID6):  clamped to 495 PWM (towards ground limit)
+            485,  # FL_calf  (ID6):  clamped to 485 PWM (towards ground limit)
             470,  # BR_calf  (ID9):  clamped to 470 PWM (swing lift limit to prevent knee ground strike)
-            495,  # BL_calf  (ID12): clamped to 495 PWM (towards ground limit)
+            485,  # BL_calf  (ID12): clamped to 485 PWM (towards ground limit)
             100 + _BUF,  # FR_thigh (ID2):  physical lo=100
             230 + _BUF,  # FL_thigh (ID5):  physical lo=230
             0 + _BUF,  # BR_thigh (ID8):  physical lo=0
@@ -2417,9 +2417,9 @@ class PugRLNode:
             435 + _BUF,  # BL_hip   (ID10): physical lo=435
         ]
         PWM_HI = [
-            505,  # FR_calf  (ID3):  clamped to 505 PWM (towards ground limit)
+            515,  # FR_calf  (ID3):  clamped to 515 PWM (towards ground limit)
             690 - _BUF,  # FL_calf  (ID6):  physical hi=690
-            505,  # BR_calf  (ID9):  clamped to 505 PWM (towards ground limit)
+            515,  # BR_calf  (ID9):  clamped to 515 PWM (towards ground limit)
             530,  # BL_calf  (ID12): clamped to 530 PWM (swing lift limit to prevent knee ground strike)
             800 - _BUF,  # FR_thigh (ID2):  physical hi=800
             885 - _BUF,  # FL_thigh (ID5):  physical hi=885

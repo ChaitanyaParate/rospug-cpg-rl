@@ -79,7 +79,7 @@ class PugHighLevelController:
         self.clearance_dist = float(rospy.get_param("~clearance_dist", 0.65))
         self.stop_dist = float(rospy.get_param("~stop_dist", 0.22))  # Hard reflex stop
         self.lidar_height = float(rospy.get_param("~lidar_height", 0.191))
-        self.lidar_max_dist = float(rospy.get_param("~lidar_max_dist", 3.5))
+        self.lidar_max_dist = float(rospy.get_param("~lidar_max_dist", 2.5))
 
         # Classical mode PID gains
         self.heading_kp = float(rospy.get_param("~heading_kp", 1.5))
@@ -109,6 +109,7 @@ class PugHighLevelController:
         self.current_cmd = np.zeros(3, dtype=np.float32)  # [vx, vy, wz]
         self.prev_cmd = np.zeros(3, dtype=np.float32)
         self.last_neural_eval_time = 0.0
+        self.trap_turn_dir = None  # Latched turn direction (+1 or -1) when escaping 3-sided dead-end
 
         # ── Initialize Neural Inference Session (ONNX Runtime or TorchScript) ─
         self.ort_session = None
@@ -312,16 +313,41 @@ class PugHighLevelController:
             return Twist()
 
         # Action mapping (100% parity with RospugNavEnv._pre_physics_step)
-        min_vx = 0.12 if (min_front * self.lidar_max_dist) >= 0.50 else 0.0
+        d_front = min_front * self.lidar_max_dist
+        d_left = min_left * self.lidar_max_dist
+        d_right = min_right * self.lidar_max_dist
+
+        min_vx = 0.12 if d_front >= 0.50 else 0.0
         raw_vx = min_vx + 0.5 * (math.tanh(action_logits[0]) + 1.0) * (self.max_vx - min_vx)
         raw_vy = math.tanh(action_logits[1]) * self.max_vy
         raw_wz = math.tanh(action_logits[2]) * self.max_yaw_rate
 
         # Kinematic speed-turn coupling: smoothly reduce forward speed during sharp turns
-        # so the robot does not roll or skid when executing high yaw rates
         turn_ratio = abs(raw_wz) / max(self.max_yaw_rate, 1e-4)
         vx_cap = self.max_vx * (1.0 - 0.45 * turn_ratio)
-        eff_vx = min(raw_vx, vx_cap)
+
+        # Front-obstacle braking gate: smoothly throttle max forward speed to 0.0 as front clearance
+        # drops from 0.65m down to 0.42m, preventing forward walking into 3-sided dead-ends/walls
+        front_scale = float(np.clip((d_front - 0.42) / (0.65 - 0.42), 0.0, 1.0))
+        front_vx_cap = self.max_vx * front_scale
+        eff_vx = min(raw_vx, vx_cap, front_vx_cap)
+
+        # 3-Sided Dead-End Escape Latch: when Front (<0.55m), Left (<0.70m), and Right (<0.70m) are all blocked,
+        # latch a decisive turn direction until Front opens (>=0.80m) so the robot never oscillates in place
+        if d_front >= 0.80:
+            self.trap_turn_dir = None
+        elif d_front < 0.55 and d_left < 0.70 and d_right < 0.70:
+            if self.trap_turn_dir is None:
+                right_sum = float(np.sum(sectors_36[:18]))
+                left_sum = float(np.sum(sectors_36[18:]))
+                self.trap_turn_dir = +1.0 if left_sum >= right_sum else -1.0
+                rospy.loginfo(
+                    f"[pug_highlevel] 3-sided block detected (F={d_front:.2f}m, L={d_left:.2f}m, R={d_right:.2f}m) "
+                    f"-> Latching {'LEFT (+wz)' if self.trap_turn_dir > 0 else 'RIGHT (-wz)'} escape pivot"
+                )
+            eff_vx = 0.0
+            raw_vy = 0.0
+            raw_wz = self.trap_turn_dir * 0.32
 
         # Exponential Moving Average filter across steps
         alpha = self.cmd_ema_alpha
