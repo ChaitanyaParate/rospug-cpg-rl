@@ -17,9 +17,10 @@ include_directories(
   ${catkin_INCLUDE_DIRS}
 )
 
-## Install Python executable node
+## Install Python executable nodes
 catkin_install_python(PROGRAMS
   scripts/pug_rl_node.py
+  scripts/pug_highlevel_controller.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
@@ -29,6 +30,8 @@ install(DIRECTORY launch
 )
 
 ## Install exported models and artifacts
-install(DIRECTORY scripts/exported
+install(DIRECTORY
+  scripts/exported
+  scripts/exported_high_level_control
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}/scripts
 )

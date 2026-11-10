@@ -177,7 +177,7 @@ def _decode_pmtg_action(action: np.ndarray):
 # ── ROS imports (must come before SB3 to avoid OpenCV conflicts) ──────────────
 import rospy
 from std_msgs.msg import Float64, UInt16
-from sensor_msgs.msg import JointState, Imu
+from sensor_msgs.msg import JointState, Imu, LaserScan
 from geometry_msgs.msg import Twist
 
 # Locate the ros_robot_controller SDK by searching upward from the script
@@ -957,6 +957,16 @@ class PugRLNode:
         self._js_recv = False
         self._imu_stamp = 0.0  # ROS time of last IMU message
         self._js_stamp = 0.0  # ROS time of last JointState message
+        self._lidar_recv = False
+        self._lidar_stamp = 0.0
+        self._lidar_min_clr = 3.5
+        self._lidar_min_front = 3.5
+        self._lidar_min_left = 3.5
+        self._lidar_min_right = 3.5
+        self._lidar_sectors_36 = np.full(36, 3.5, dtype=np.float32)
+        self._lidar_min_overall = float("inf")
+        self._lidar_caution_steps = 0
+        self._lidar_collision_steps = 0
         self._diagnostics_lock = threading.Lock()
         self._ros_callback_stats = {
             name: {
@@ -967,7 +977,7 @@ class PugRLNode:
                 "last_interval_ms": None,
                 "last_start_monotonic": None,
             }
-            for name in ("imu", "joint_states")
+            for name in ("imu", "joint_states", "scan")
         }
         self._imu_poll_stats = {
             "calls": 0,
@@ -1201,6 +1211,9 @@ class PugRLNode:
         if self.use_dynamic_cmd_vel:
             rospy.Subscriber("/cmd_vel", Twist, self._cb_cmd_vel, queue_size=1)
             rospy.loginfo("[pug_rl] Subscribed to dynamic /cmd_vel (watchdog timeout: %.2fs)", self.cmd_vel_timeout)
+
+        # Subscribe to 2D LiDAR /scan for obstacle distance & collision telemetry logging
+        rospy.Subscriber("/scan", LaserScan, self._cb_scan, queue_size=1)
 
         # ── Publishers (sim mode only — hardware uses board SDK directly) ─────
         if self.sim:
@@ -1788,6 +1801,49 @@ class PugRLNode:
         self.target_vx = float(np.clip(msg.linear.x, 0.0, 0.28))
         self.target_vy = float(np.clip(msg.linear.y, -0.08, 0.08))
         self.target_yaw = float(np.clip(msg.angular.z, -0.45, 0.45))
+
+    def _cb_scan(self, msg: LaserScan):
+        """Processes 2D LiDAR /scan into 36 sectors and minimum obstacle clearances for JSON telemetry."""
+        callback_start = time.perf_counter()
+        if msg is None or len(msg.ranges) == 0:
+            return
+        angles = np.arange(len(msg.ranges)) * msg.angle_increment + msg.angle_min
+        ranges = np.array(msg.ranges, dtype=np.float32)
+        angles = np.arctan2(np.sin(angles), np.cos(angles))
+
+        fov_rad = math.radians(100.0)
+        valid = (
+            (angles >= -fov_rad)
+            & (angles <= fov_rad)
+            & (ranges >= 0.12)
+            & np.isfinite(ranges)
+            & (ranges <= msg.range_max)
+        )
+        active_angles = angles[valid]
+        active_ranges = ranges[valid]
+
+        sectors_36 = np.full(36, 3.5, dtype=np.float32)
+        if len(active_ranges) > 0:
+            min_clr = float(np.min(active_ranges))
+            bin_edges = np.linspace(-fov_rad, fov_rad, 37)
+            for i in range(36):
+                mask = (active_angles >= bin_edges[i]) & (active_angles < bin_edges[i + 1])
+                if np.any(mask):
+                    sectors_36[i] = np.min(active_ranges[mask])
+            sectors_36 = np.clip(sectors_36, 0.12, 3.5)
+        else:
+            min_clr = 3.5
+
+        self._lidar_min_clr = min_clr
+        self._lidar_min_right = float(np.min(sectors_36[0:14]))
+        self._lidar_min_front = float(np.min(sectors_36[14:22]))
+        self._lidar_min_left = float(np.min(sectors_36[22:36]))
+        self._lidar_sectors_36 = sectors_36
+        if min_clr < self._lidar_min_overall:
+            self._lidar_min_overall = min_clr
+        self._lidar_stamp = time.time()
+        self._lidar_recv = True
+        self._record_ros_callback_timing("scan", callback_start, time.perf_counter())
 
     def _cb_imu(self, msg: Imu):
         callback_start = time.perf_counter()
@@ -3373,9 +3429,53 @@ class PugRLNode:
                 },
                 "system_health": runtime_health,
                 "recovery_mode": self._recovery_active,
+                "lidar": {
+                    "received": self._lidar_recv,
+                    "scan_age_s": (
+                        round(time.time() - self._lidar_stamp, 4)
+                        if self._lidar_stamp > 0.0
+                        else None
+                    ),
+                    "min_clearance_m": (
+                        round(float(self._lidar_min_clr), 4)
+                        if self._lidar_recv
+                        else None
+                    ),
+                    "min_front_m": (
+                        round(float(self._lidar_min_front), 4)
+                        if self._lidar_recv
+                        else None
+                    ),
+                    "min_left_m": (
+                        round(float(self._lidar_min_left), 4)
+                        if self._lidar_recv
+                        else None
+                    ),
+                    "min_right_m": (
+                        round(float(self._lidar_min_right), 4)
+                        if self._lidar_recv
+                        else None
+                    ),
+                    "too_close_caution": (
+                        bool(self._lidar_min_clr < 0.60)
+                        if self._lidar_recv
+                        else False
+                    ),
+                    "collision_alert": (
+                        bool(self._lidar_min_clr < 0.22)
+                        if self._lidar_recv
+                        else False
+                    ),
+                    "sectors_36_m": (
+                        [round(float(v), 3) for v in self._lidar_sectors_36]
+                        if self._lidar_recv
+                        else None
+                    ),
+                },
                 "stamps": {
                     "imu": round(self._imu_stamp, 6),
                     "js": round(self._js_stamp, 6),
+                    "scan": round(self._lidar_stamp, 6),
                     "imu_age_s": (
                         round(record_ros_time - self._imu_stamp, 6)
                         if self._imu_stamp > 0.0
@@ -3388,6 +3488,11 @@ class PugRLNode:
                     ),
                 },
             }
+                if self._lidar_recv:
+                    if self._lidar_min_clr < 0.60:
+                        self._lidar_caution_steps += 1
+                    if self._lidar_min_clr < 0.22:
+                        self._lidar_collision_steps += 1
                 log_data["latency_ms"]["record_build"] = round(
                     (time.perf_counter() - record_monotonic) * 1000.0, 3
                 )
@@ -3399,10 +3504,17 @@ class PugRLNode:
                 vx = self._lin_vel[0]
                 roll_d = math.degrees(self._rpy[0])
                 pitch_d = math.degrees(self._rpy[1])
+                lidar_str = (
+                    f" | clr={self._lidar_min_clr:.2f}m(F={self._lidar_min_front:.2f}m)"
+                    + (" [COLLISION!]" if self._lidar_min_clr < 0.22 else (" [TOO CLOSE]" if self._lidar_min_clr < 0.60 else ""))
+                    if self._lidar_recv
+                    else ""
+                )
                 rospy.loginfo(
                     f"[pug_rl] T={step/self._ctrl_hz:4.1f}s | step={step:4d} | "
                     f"R={roll_d:+5.1f}° P={pitch_d:+5.1f}° | "
-                    f"vx={vx:+.2f} (cmd={self.cmd_vx:.2f}) | "
+                    f"vx={vx:+.2f} (cmd={self.cmd_vx:.2f},{self.cmd_vy:+.2f},{self.cmd_yaw:+.2f})"
+                    f"{lidar_str} | "
                     f"ω={omega_blend/(2*math.pi):.2f}Hz inf={inference_ms:.1f}ms | "
                     f"sat={action_sat_frac:.0%} rec={self._recovery_active}"
                 )
@@ -3462,6 +3574,16 @@ class PugRLNode:
                     >= self._run_duration_s
                 ),
                 "recovery_loop_count": recovery_loop_count,
+                "lidar_summary": {
+                    "lidar_received": self._lidar_recv,
+                    "min_clearance_m_overall": (
+                        round(float(self._lidar_min_overall), 4)
+                        if math.isfinite(self._lidar_min_overall)
+                        else None
+                    ),
+                    "too_close_caution_steps": self._lidar_caution_steps,
+                    "collision_alert_steps": self._lidar_collision_steps,
+                },
                 "last_json_encode_ms": previous_json_encode_ms,
                 "last_json_write_flush_ms": previous_json_write_flush_ms,
                 "last_rate_sleep_ms": previous_rate_sleep_ms,

@@ -47,13 +47,14 @@ else
     ssh "${ROBOT_USER}@${ROBOT_IP}" \
         "mkdir -p ${REMOTE_BASE}/scripts \
                   ${REMOTE_BASE}/src/pug_bringup/scripts/exported \
+                  ${REMOTE_BASE}/src/pug_bringup/scripts/exported_high_level_control \
                   ${REMOTE_BASE}/src/pug_bringup/launch"
 
     echo "-> Syncing h1_optical_delay_test.py ..."
     scp scripts/h1_optical_delay_test.py \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/scripts/"
 
-    echo "-> Syncing pug_rl_node.py & pug_rl_hw.launch ..."
+    echo "-> Syncing pug_rl_node.py, pug_highlevel_controller.py & launch files ..."
     scp src/pug_bringup/scripts/pug_rl_node.py \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/scripts/"
     scp src/pug_bringup/scripts/pug_highlevel_controller.py \
@@ -62,16 +63,26 @@ else
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/launch/"
     scp src/pug_bringup/launch/pug_highlevel_nav.launch \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/launch/"
+    scp src/pug_bringup/CMakeLists.txt \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/"
 
-    echo "-> Syncing exported policies (active policy + 16-policy library) ..."
+    echo "-> Ensuring executable permissions on remote ROS nodes ..."
+    ssh "${ROBOT_USER}@${ROBOT_IP}" \
+        "chmod +x ${REMOTE_BASE}/src/pug_bringup/scripts/pug_rl_node.py \
+                  ${REMOTE_BASE}/src/pug_bringup/scripts/pug_highlevel_controller.py"
+
+    echo "-> Syncing exported low-level policies (Stage 1 CPG-RL) ..."
     rsync -avz src/pug_bringup/scripts/exported/ \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/scripts/exported/"
 
+    echo "-> Syncing exported high-level navigation policies (Stage 2B RL) ..."
+    rsync -avz src/pug_bringup/scripts/exported_high_level_control/ \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/scripts/exported_high_level_control/"
+
     echo "================================================================="
     echo "  Push complete!"
-    echo "  To deploy a specific policy for a run:"
-    echo "    ssh ${ROBOT_USER}@${ROBOT_IP} \\"
-    echo "      'cp ${REMOTE_BASE}/src/pug_bringup/scripts/exported/policies/arm1_seed42/policy.onnx* \\"
-    echo "           ${REMOTE_BASE}/src/pug_bringup/scripts/exported/'"
+    echo "  To launch hierarchical autonomous navigation on robot:"
+    echo "    ssh ${ROBOT_USER}@${ROBOT_IP}"
+    echo "    roslaunch pug_bringup pug_highlevel_nav.launch mode:=neural"
     echo "================================================================="
 fi
