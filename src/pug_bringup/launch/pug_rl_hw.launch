@@ -35,7 +35,7 @@
   <arg name="cmd_vy"        default="0.0"/>
   <arg name="cmd_yaw"       default="0.0"/>
   <!-- yaw_trim: Feedforward trim (rad/s) added to CPG steering during forward motion to cancel natural chassis CCW drift -->
-  <arg name="yaw_trim"      default="-0.034"/>
+  <arg name="yaw_trim"      default="-0.005"/>
   <arg name="use_dynamic_cmd_vel" default="false"/>
   <arg name="cmd_vel_timeout"     default="1.0"/>
   <!-- ONNX policy is MLP, not recurrent -->
@@ -51,18 +51,23 @@
   <arg name="rear_trot_duty_factor" default="0.60"/>
   <!-- Smooth per-pair calf amplitude scaling (keeps sinusoidal profile, lowers front lift & landing impact) -->
   <arg name="calf_scale_front"        default="0.58"/>
-  <arg name="calf_scale_rear"         default="0.70"/>
+  <arg name="calf_scale_rear"         default="0.80"/>
   <!-- Calf swing/stance control limits (training bounds; unclipped with default scaling) -->
   <arg name="calf_swing_limit_front"  default="0.38"/>
   <arg name="calf_swing_limit_rear"   default="0.32"/>
   <arg name="calf_stance_limit_front" default="0.20"/>
   <arg name="calf_stance_limit_rear"  default="0.20"/>
   <!-- Stance PWM margin around 500 neutral (5.0 -> [495, 505] stance clamp for roll/pitch stability) -->
-  <arg name="calf_stance_pwm_margin"  default="5.0"/>
+  <arg name="calf_stance_pwm_margin"  default="10.0"/>
   <!-- Gait swing phase warp preserving fixed 1.25s period: >0 speeds up swing and extends 4-leg stance -->
   <arg name="cpg_swing_phase_warp"    default="0.40"/>
   <!-- Extra calf phase lead beyond nominal 90 deg coupling (deg): >0 lifts calf earlier at swing onset -->
   <arg name="calf_extra_lead_deg"     default="12.0"/>
+  <!-- Rear CPG phase lag behind front pair (deg, >0 delays rear lift/touchdown for >=3-leg overlap) -->
+  <arg name="rear_cpg_phase_lag_deg"  default="27.0"/>
+  <!-- Per-pair thigh neutral trims (rad, negative pulls thighs rearward to raise rear knees & shift CoP aft) -->
+  <arg name="thigh_offset_trim_front" default="-0.05"/>
+  <arg name="thigh_offset_trim_rear"  default="-0.05"/>
   <!-- Calf neutral-slowdown exponential warp: 0.0 disables; >0 moves slower near neutral and faster far from neutral -->
   <arg name="calf_excursion_warp"      default="0.0"/>
   <arg name="calf_excursion_warp_mode" default="symmetric"/>
@@ -120,6 +125,9 @@
     <param name="calf_stance_pwm_margin"  value="$(arg calf_stance_pwm_margin)"/>
     <param name="cpg_swing_phase_warp"    value="$(arg cpg_swing_phase_warp)"/>
     <param name="calf_extra_lead_deg"     value="$(arg calf_extra_lead_deg)"/>
+    <param name="rear_cpg_phase_lag_deg"  value="$(arg rear_cpg_phase_lag_deg)"/>
+    <param name="thigh_offset_trim_front" value="$(arg thigh_offset_trim_front)"/>
+    <param name="thigh_offset_trim_rear"  value="$(arg thigh_offset_trim_rear)"/>
     <param name="calf_excursion_warp"      value="$(arg calf_excursion_warp)"/>
     <param name="calf_excursion_warp_mode" value="$(arg calf_excursion_warp_mode)"/>
     <param name="calf_neutral_shift_front_pwm" value="$(arg calf_neutral_shift_front_pwm)"/>

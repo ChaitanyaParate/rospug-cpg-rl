@@ -715,7 +715,7 @@ class PugRLNode:
         if not 0.10 <= self._calf_scale_front <= 1.50:
             raise ValueError("~calf_scale_front must be within [0.10, 1.50]")
         self._calf_scale_rear = float(
-            rospy.get_param("~calf_scale_rear", 0.70)
+            rospy.get_param("~calf_scale_rear", 0.80)
         )
         if not 0.10 <= self._calf_scale_rear <= 1.50:
             raise ValueError("~calf_scale_rear must be within [0.10, 1.50]")
@@ -778,6 +778,27 @@ class PugRLNode:
         )
         if not -30.0 <= self._calf_extra_lead_deg <= 45.0:
             raise ValueError("~calf_extra_lead_deg must be within [-30.0, 45.0]")
+        # Rear CPG phase lag behind the front pair (deg, positive = rear lags front):
+        # breaks synchronous 2-leg swing transitions, widens >=3-leg support overlap,
+        # and reduces nose-up tail squat without inducing knee ground strikes.
+        self._rear_cpg_phase_lag_deg = float(
+            rospy.get_param("~rear_cpg_phase_lag_deg", 27.0)
+        )
+        if not -45.0 <= self._rear_cpg_phase_lag_deg <= 60.0:
+            raise ValueError("~rear_cpg_phase_lag_deg must be within [-45.0, 60.0]")
+        # Per-pair thigh neutral trims (rad, hardware sign: negative = sweep leg
+        # rearward): offsets positive policy thigh_offset to raise rear four-bar
+        # knees and pull the stance support polygon aft toward the rear CoM.
+        self._thigh_offset_trim_front = float(
+            rospy.get_param("~thigh_offset_trim_front", -0.05)
+        )
+        if not -0.30 <= self._thigh_offset_trim_front <= 0.30:
+            raise ValueError("~thigh_offset_trim_front must be within [-0.30, 0.30]")
+        self._thigh_offset_trim_rear = float(
+            rospy.get_param("~thigh_offset_trim_rear", -0.10)
+        )
+        if not -0.30 <= self._thigh_offset_trim_rear <= 0.30:
+            raise ValueError("~thigh_offset_trim_rear must be within [-0.30, 0.30]")
         # Optional shifted calf neutrals (PWM offset around 500; 0.0 keeps 500 neutral).
         self._calf_neutral_shift_front_pwm = float(
             rospy.get_param("~calf_neutral_shift_front_pwm", 0.0)
@@ -807,6 +828,8 @@ class PugRLNode:
             f"duty=({self._trot_duty_factor:.2f} F, {self._rear_trot_duty_factor:.2f} R) | "
             f"swing_phase_warp={self._cpg_swing_phase_warp:.2f} | "
             f"calf_extra_lead={self._calf_extra_lead_deg:+.1f}deg | "
+            f"rear_lag={self._rear_cpg_phase_lag_deg:+.1f}deg | "
+            f"thigh_trim=({self._thigh_offset_trim_front:+.2f} F, {self._thigh_offset_trim_rear:+.2f} R) | "
             f"warp={self._calf_excursion_warp:.2f} ({self._calf_excursion_warp_mode}) | "
             f"neutral_pwm=(FR={self._calf_neutral_pwm['FR']:.0f}, FL={self._calf_neutral_pwm['FL']:.0f}, "
             f"BR={self._calf_neutral_pwm['BR']:.0f}, BL={self._calf_neutral_pwm['BL']:.0f})"
@@ -1512,6 +1535,9 @@ class PugRLNode:
             "calf_stance_pwm_margin": self._calf_stance_pwm_margin,
             "cpg_swing_phase_warp": self._cpg_swing_phase_warp,
             "calf_extra_lead_deg": self._calf_extra_lead_deg,
+            "rear_cpg_phase_lag_deg": self._rear_cpg_phase_lag_deg,
+            "thigh_offset_trim_front": self._thigh_offset_trim_front,
+            "thigh_offset_trim_rear": self._thigh_offset_trim_rear,
             "calf_excursion_warp": self._calf_excursion_warp,
             "calf_excursion_warp_mode": self._calf_excursion_warp_mode,
             "calf_neutral_shift_front_pwm": self._calf_neutral_shift_front_pwm,
@@ -2216,21 +2242,25 @@ class PugRLNode:
             return (1.0 - return_blend) * clipped + return_blend * shaped
         return shaped
 
-    def _warp_leg_oscillator(self, theta_thigh: float, theta_calf: float):
-        """Compress swing phase and extend 4-leg stance overlap at fixed gait period.
+    def _warp_leg_oscillator(
+        self, theta_thigh: float, theta_calf: float, phase_shift_rad: float = 0.0
+    ):
+        """Compress swing phase, apply optional rear lag, and extend 4-leg stance.
 
-        Maps leg phase u = atan2(theta_thigh, theta_calf) through the strictly
-        monotonic C-infinity warp u_eff = u + alpha * sin(u), then applies an
-        optional extra calf phase lead beyond the nominal 90 deg thigh-calf offset.
+        Shifts leg phase u = atan2(theta_thigh, theta_calf) by -phase_shift_rad
+        (wrapped to [-pi, pi]) before applying the monotonic C-infinity warp
+        u_eff = u + alpha * sin(u), then adds any extra calf phase lead beyond
+        the nominal 90 deg thigh-calf offset.
         """
         alpha = getattr(self, "_cpg_swing_phase_warp", 0.0)
         lead_rad = math.radians(getattr(self, "_calf_extra_lead_deg", 0.0))
-        if alpha <= 1e-6 and abs(lead_rad) <= 1e-6:
+        if alpha <= 1e-6 and abs(lead_rad) <= 1e-6 and abs(phase_shift_rad) <= 1e-6:
             return theta_thigh, theta_calf
         radius = math.hypot(theta_thigh, theta_calf)
         if radius <= 1e-6:
             return theta_thigh, theta_calf
-        u = math.atan2(theta_thigh, theta_calf)
+        u_raw = math.atan2(theta_thigh, theta_calf) - phase_shift_rad
+        u = math.atan2(math.sin(u_raw), math.cos(u_raw))
         u_eff = u + alpha * math.sin(u) if alpha > 1e-6 else u
         return radius * math.sin(u_eff), radius * math.cos(u_eff + lead_rad)
 
@@ -2327,8 +2357,13 @@ class PugRLNode:
                 + crab_sign * self._cpg_k_crab_hip * self.cmd_vy
             )
 
+            phase_lag_deg = (
+                0.0 if is_front else getattr(self, "_rear_cpg_phase_lag_deg", 0.0)
+            )
             theta_thigh, theta_calf = self._warp_leg_oscillator(
-                float(theta[cpg_thigh]), float(theta[cpg_calf])
+                float(theta[cpg_thigh]),
+                float(theta[cpg_calf]),
+                phase_shift_rad=math.radians(phase_lag_deg),
             )
 
             ctrl[j_hip] = float(
@@ -2353,7 +2388,12 @@ class PugRLNode:
                     0.45,
                 )
             )
-            ctrl[j_thigh] = eff_thigh_amp * theta_thigh + thigh_offset[i]
+            thigh_trim = (
+                getattr(self, "_thigh_offset_trim_front", 0.0)
+                if is_front
+                else getattr(self, "_thigh_offset_trim_rear", 0.0)
+            )
+            ctrl[j_thigh] = eff_thigh_amp * theta_thigh + thigh_offset[i] + thigh_trim
 
             # Same calf trajectory expression as Isaac; the sign convention differs
             # intentionally because hardware polarity/nonlinearity is handled by LUTs.
@@ -2374,8 +2414,15 @@ class PugRLNode:
             )
             cpg_x_calf = (
                 -theta_thigh
-                if getattr(self, "_cpg_swing_phase_warp", 0.0) > 1e-6
-                else (float(self._cpg_trot.x[cpg_calf]) if hasattr(self, "_cpg_trot") else 0.0)
+                if (
+                    getattr(self, "_cpg_swing_phase_warp", 0.0) > 1e-6
+                    or abs(phase_lag_deg) > 1e-6
+                )
+                else (
+                    float(self._cpg_trot.x[cpg_calf])
+                    if hasattr(self, "_cpg_trot")
+                    else 0.0
+                )
             )
             shaped_calf = self._shape_calf_wave(
                 calf_wave=calf_wave,

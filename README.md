@@ -12,7 +12,7 @@ Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF qu
 > 7. **Safety limits & hardware calibration parity**:
 >    - Hardware deployment unified right-side calf cubic polynomials (`FR` & `BR`) to eliminate the 10× flatter linear slope artifact (BR 0.695 $\to$ 6.277), equalizing right-rear leg extension.
 >    - Hardware velocity estimator aligned with training proxy (`lin_vel = [cmd_vx, 0.0, 0.0]`), preventing ONNX `EmpiricalNormalization` blow-up on unmodeled lateral velocities.
->    - Deployment calf ground-extension clamps updated to `[485, 515]` PWM across all four legs (`FL/BL` `PWM_LO=485`, `FR/BR` `PWM_HI=515`; expanded from `[495, 505]` PWM in v151).
+>    - Deployment calf ground-extension stance clamps default to `[495, 505]` PWM across all four legs (`FL/BL` `PWM_LO=495`, `FR/BR` `PWM_HI=505` via `~calf_stance_pwm_margin=5.0`), paired with smooth per-pair calf scaling (`~calf_scale_front=0.58`, `~calf_scale_rear=0.80`), period-preserving swing phase warp (`~cpg_swing_phase_warp=0.40`), extra calf phase lead (`~calf_extra_lead_deg=12.0°`), rear CPG phase lag (`~rear_cpg_phase_lag_deg=27.0°`), and rearward thigh neutral trims (`~thigh_offset_trim_front=-0.05`, `~thigh_offset_trim_rear=-0.10`).
 > 8. **GPO & Checkpoint Resumption**: GPO schedule offset configured with `resume_start_iter = 1800` when continuing from checkpoint `model_1800.pt`, ensuring authority parameter $\beta_t$ does not restart at minimum.
 > 9. **PPO Hyperparameters**: `entropy_coef = 0.06` (raised from 0.03 to maintain healthy exploration budget and prevent action std collapse without the instability of 0.08), `desired_kl = 0.013` (relaxed from 0.010 for re-exploration headroom), `max_grad_norm = 1.0`. Evaluated golden checkpoint: `model_1800.pt`. See [the Isaac Lab training README](../rospug/README.md) for full training details.
 > 10. **Calibrated 2nd-Order Observer ($O_\text{cal}$)**: Replaced the historical nominal 1st-order 40 ms LPF with the **H2-calibrated 2nd-order LTI observer** ($\omega_n = 22.492\text{ rad/s}$, $\zeta = 0.889$). On five held-out evaluation profiles per calf, the deployed shared observer achieves $p = 0.03125$ (one-sided Wilcoxon signed-rank test vs nominal 40-ms baseline; minimum achievable $p$ for $n=5$, indicating directional consistency) across all four calves: 50.6% on FL ($0.915^\circ$), 62.1% on FR ($0.702^\circ$), 52.1% on BL ($0.921^\circ$), and 51.1% on BR ($1.197^\circ$). A discrete 50-ms sample shift is the dominant factor (accounting for 48.1%–61.4% of baseline error reduction). The back-right (BR) calf is a per-unit outlier ($\tau = 58.9$~ms post-shift vs 38.7–45.0~ms for FL/FR/BL); per-calf customization reduces BR MAE by 32.8% relative to the shared observer ($0.804^\circ$ vs $1.197^\circ$), or 16.0 percentage points relative to nominal baseline. Bilinear discrete difference equations are implemented with exact unity DC gain across both Isaac Lab (`rospug_env.py`) and ROS hardware inference (`pug_rl_node.py`). See [H2 Results Report](scripts/results/h2/README.md) and [`scripts/results/h2/observer_reconciliation_summary.json`](scripts/results/h2/observer_reconciliation_summary.json).
@@ -246,29 +246,35 @@ The Phase-Modulated Trajectory Generator (PMTG) uses absolute amplitude scaling 
 
 The calibrated training calf command ranges (relative to each neutral, measured from the cubic PWM/angle fits and physical end-stops with a 30-PWM margin) are LF `[-0.5960, +0.4583]`, RF `[-0.7847, +0.6002]`, LB `[-0.4408, +0.5199]`, and RB `[-0.5401, +0.6100]` rad. These are actuator safety limits, not preferred gait amplitudes.
 
-### Interim Deployment Calf PWM Clamps (v130+ / Updated)
+### Interim Deployment Calf PWM Clamps & Gait Shaping (Updated)
 
-The current hardware behavior clamps in [`pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py#L2405-L2432) enforce calibrated physical safety limits and ground contact bounds:
+The current hardware behavior clamps in [`pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py#L2668-L2702) enforce calibrated physical end-stop buffers (`_BUF = 30` PWM) alongside configurable stance ground-extension bounds (`~calf_stance_pwm_margin = 5.0` → `[495, 505]` PWM):
 
 | Servo | Clamped PWM Range | Directional Meaning & Mechanics |
 |---|---:|---|
-| **FR calf, ID 3** | **340–515** | Higher PWM extends toward ground (currently clamped at `+15` above `500`, expanded from `505` in v151); lower PWM lifts during swing (safe mechanical stop `340`). Swing excursion is governed by `~calf_swing_limit_front=0.24 rad`. |
-| **FL calf, ID 6** | **485–660** | Lower PWM extends toward ground (currently clamped at `-15` below `500`, expanded from `495` in v151); higher PWM lifts during swing (safe mechanical stop `660`). Swing excursion is governed by `~calf_swing_limit_front=0.24 rad`. |
-| **BR calf, ID 9** | **470–515** | Lower PWM lifts (capped at `470` for knee ground strike protection); higher PWM extends toward ground (currently clamped at `+15` above `500`, expanded from `505` in v151). |
-| **BL calf, ID 12** | **485–530** | Lower PWM extends toward ground (currently clamped at `-15` below `500`, expanded from `495` in v151); higher PWM lifts (capped at `530` for knee ground strike protection). |
+| **FR calf, ID 3** | **340–505** | Higher PWM extends toward ground (`PWM_HI=505` via `~calf_stance_pwm_margin=5.0`); lower PWM lifts during swing (physical buffer stop `340`, swing peak shaped by `~calf_scale_front=0.58` & `~calf_swing_limit_front=0.38 rad`). |
+| **FL calf, ID 6** | **495–660** | Lower PWM extends toward ground (`PWM_LO=495` via `~calf_stance_pwm_margin=5.0`); higher PWM lifts during swing (physical buffer stop `660`, swing peak shaped by `~calf_scale_front=0.58` & `~calf_swing_limit_front=0.38 rad`). |
+| **BR calf, ID 9** | **345–505** | Higher PWM extends toward ground (`PWM_HI=505`); lower PWM lifts (physical buffer stop `345`; nominal lift kept near `~449` PWM via `~calf_scale_rear=0.80` & `~calf_swing_limit_rear=0.32 rad` rather than a hard `470` ceiling). |
+| **BL calf, ID 12** | **495–620** | Lower PWM extends toward ground (`PWM_LO=495`); higher PWM lifts (physical buffer stop `620`; nominal lift kept near `~556` PWM via `~calf_scale_rear=0.80` & `~calf_swing_limit_rear=0.32 rad` rather than a hard `530` ceiling). |
 
 Keep these as a deployment safety/behavior constraint until hardware validation is complete; do not treat them as the policy's learned target range. The training simulation instead models the calibrated physical-safe envelope and adds a contact-gated foot-slip penalty so the policy can learn a less-sliding gait without those narrow manual caps. Confirm the limits against the actual node before hardware use; archived run notes are not a live specification.
 
-### Dynamic Trot Cadence & Swing-Phase Balance (v132+)
+### Dynamic Trot Cadence, Phase Shaping & Rear Clearance Trim
 
 In a 2-point diagonal support phase (LF+RB or RF+LB), the robot acts as an inverted pendulum with time constant $\tau = \sqrt{h/g} \approx 0.12\text{ s}$ ($h \approx 14\text{ cm}$). When trotting at a slow 1.90s period with duty factor 0.73, the swing phase lasts $\approx 0.51\text{ s}$ (>4 time constants), giving gravity ample time to tilt the rear-heavy body toward the unsupported swing corner.
 
-To achieve dynamic limit-cycle stability and match Isaac Lab training parameters (`model_1800.pt`), deployment defaults to a **1.25 s trot period** (0.80 Hz cadence, 10 steps swing at 20 Hz / 500 ms):
-* Swing duration allows servos sufficient time to reach peak ground clearance before touchdown without phase-lag stumbling.
-* Fully parameterized via ROS launch parameters:
+To achieve dynamic limit-cycle stability and match Isaac Lab training parameters (`model_1800.pt`), deployment defaults to a **1.25 s trot period** (`0.80 Hz`), augmented by period-preserving CPG shaping and per-pair stance/swing trims in [`_warp_leg_oscillator`](src/pug_bringup/scripts/pug_rl_node.py#L2245-L2265) and [`_cpg_to_joints`](src/pug_bringup/scripts/pug_rl_node.py#L2267-L2442):
+* Fully parameterized via ROS launch parameters (`pug_rl_hw.launch` & `pug_highlevel_nav.launch`):
   * `~trot_period_s`: Nominal stride duration in seconds (default `1.25`, range `[0.20, 3.0]`).
   * `~cpg_omega_scale`: Multiplicative frequency scale (default `1.0`, range `[0.10, 3.0]`), active in both RL closed-loop and open-loop modes.
   * `~k_roll`: Proportional roll compensation gain (default `0.35`, aligned with sim `pmtg_roll_comp_gain=0.35`).
+  * `~calf_scale_front` / `~calf_scale_rear`: Smooth sinusoidal calf amplitude scaling (defaults `0.58` front, `0.80` rear; safe below `0.95` where four-bar rear knees strike the ground).
+  * `~calf_stance_pwm_margin`: Half-width around `500` PWM for stance clamp (default `5.0` → `[495, 505]` PWM, preventing load-stall roll/pitch collapse).
+  * `~cpg_swing_phase_warp`: Monotonic $C^\infty$ swing speed warp $u_{\text{eff}} = u + \alpha \sin(u)$ at fixed `1.25 s` period (default `0.40`, compresses swing phase and widens 4-leg stance overlap).
+  * `~calf_extra_lead_deg`: Extra calf phase lead beyond the nominal $90^\circ$ thigh–calf coupling (default `+12.0°`, clears calves past `500` PWM earlier at swing onset).
+  * `~rear_cpg_phase_lag_deg`: Phase lag applied jointly to rear `(thigh, calf)` oscillators behind front legs before warping (default `+27.0°`, ~`94 ms` delay at `1.25 s` period), breaking synchronous 2-leg swing transitions to increase $\ge 3$-leg support and reduce tail-down pitch squat.
+  * `~thigh_offset_trim_front` / `~thigh_offset_trim_rear`: Per-pair rearward thigh trims (defaults `-0.05 rad` front, `-0.10 rad` rear) offsetting positive policy `thigh_offset` (`~+0.10 rad`) to elevate rear four-bar knees and shift the stance support polygon aft toward the CoM (automatically scaled by startup ramp and the stationary stand gate).
+  * `~yaw_trim`: Forward-speed-scaled yaw steering trim (default `-0.005 rad/s` in `pug_rl_hw.launch`, updated from `-0.10` after `v169–v170` hardware straight-line checks; `pug_highlevel_nav.launch` passes `-0.0` so Stage 2 closes heading via `/cmd_vel`).
 
 ### Physical Servo Mapping (Hardware Inversions)
 **Sign convention:** Do not copy sign constants blindly between simulation and hardware. Isaac applies mirrored `THIGH_SIGN` and `CALF_SIGN` values in joint-local coordinates. Deployment uses a shared hardware-semantic thigh command (positive means forward); left/right thigh PWM polarity is converted in `_action_to_pwm()`. For calves, deployment uses positive CPG command signs and the per-leg cubic calibration to represent each servo/linkage's direction and nonlinear response. The cubic calibration—not Isaac's sign table—is authoritative for hardware PWM.
@@ -418,7 +424,7 @@ roscore &
 roslaunch pug_bringup pug_rl_hw.launch
 
 # ── Dynamic Omnidirectional Keyboard Teleoperation (Stage 1) ───
-# Launch dynamic mode on the Jetson Nano (subscribes to /cmd_vel with 1.0s watchdog, yaw_trim:=-0.10):
+# Launch dynamic mode on the Jetson Nano (subscribes to /cmd_vel with 1.0s watchdog, default yaw_trim:=-0.005):
 roslaunch pug_bringup pug_rl_hw.launch use_dynamic_cmd_vel:=true
 
 # In a second terminal on workstation or Jetson, launch keyboard teleop:
@@ -436,8 +442,11 @@ roslaunch pug_bringup pug_highlevel_nav.launch mode:=neural
 roslaunch pug_bringup pug_highlevel_nav.launch mode:=classical
 
 # ── Common overrides ─────────────────────────────────────────
-# Dynamic feedforward yaw trim (default -0.10 rad/s eliminates chassis left drift during forward trot):
-roslaunch pug_bringup pug_rl_hw.launch yaw_trim:=-0.10
+# Dynamic feedforward yaw trim (default -0.005 rad/s after v169-v170 straight-line calibration):
+roslaunch pug_bringup pug_rl_hw.launch yaw_trim:=-0.005
+
+# Gait shaping & rear clearance trims (defaults shown):
+roslaunch pug_bringup pug_rl_hw.launch calf_scale_front:=0.58 calf_scale_rear:=0.80 rear_cpg_phase_lag_deg:=27.0 thigh_offset_trim_front:=-0.05 thigh_offset_trim_rear:=-0.10
 
 # Open-loop CPG only (no RL, safe for testing servo motion):
 roslaunch pug_bringup pug_rl_hw.launch open_loop:=true
@@ -451,7 +460,7 @@ roslaunch pug_bringup pug_rl_hw.launch model_path:=/abs/path/to/policy.onnx
 # Custom VE path (default points to ve_best_scripted.onnx):
 roslaunch pug_bringup pug_rl_hw.launch ve_model_path:=/abs/path/to/ve_best_scripted.onnx
 
-# Custom trot cadence (default 1.00s for fast dynamic balance, prevents 2-leg swing tilt):
+# Custom trot cadence (default 1.25s matching training; example 1.00s for faster stepping):
 roslaunch pug_bringup pug_rl_hw.launch trot_period_s:=1.00
 
 # Dynamic frequency scale multiplier (e.g. 1.25x faster stepping):
@@ -479,7 +488,9 @@ roslaunch pug_bringup driver.launch
 
 ## Hardware Tuning (Physical Sim-to-Real)
 
-The following constants at the top of `pug_rl_node.py` can be tuned to correct physical mounting offsets without retraining:
+Active RL deployments expose live gait shaping and per-pair stance/clearance trims directly as ROS launch parameters (`~thigh_offset_trim_front=-0.05`, `~thigh_offset_trim_rear=-0.10`, `~calf_scale_front=0.58`, `~calf_scale_rear=0.80`, `~calf_stance_pwm_margin=5.0`, `~cpg_swing_phase_warp=0.40`, `~calf_extra_lead_deg=12.0`, `~rear_cpg_phase_lag_deg=27.0`, `~yaw_trim=-0.005`) without editing source files.
+
+For `open_loop:=true` baseline testing only, the static constants at the top of `pug_rl_node.py` set the base offsets:
 
 ```python
 # ── Hardware Tuning Offsets (Radians) ─────────────────────
@@ -681,11 +692,11 @@ Following a rigorous manual re-calibration, the true physical baseline PWM value
 > - `ID 11 (BL_thigh)`: PWM < 500 (or < 700) = Front (Forward), PWM > 500 (or > 700) = Back
 > - `ID 12 (BL_calf)`: PWM < 500 = Down (towards ground), PWM > 500 = Up (away from ground)
 >
-> ⚠️ **Calf Clamping Limits (v130+):**
-> - `ID 3 (FR_calf)`: Clamped to **[340, 520] PWM** (ground extension capped at +20 counts from neutral 500; swing lift governed by CPG `~calf_swing_limit_front=0.24 rad`).
-> - `ID 6 (FL_calf)`: Clamped to **[480, 660] PWM** (ground extension capped at -20 counts from neutral 500; swing lift governed by CPG `~calf_swing_limit_front=0.24 rad`).
-> - `ID 9 (BR_calf)`: Clamped to **[470, 540] PWM** (swing lift capped at -30 counts, ground extension expanded to +40 counts from neutral 500, eliminating stance saturation).
-> - `ID 12 (BL_calf)`: Clamped to **[460, 530] PWM** (ground extension expanded to -40 counts from neutral 500, eliminating stance saturation; swing lift capped at +30 counts).
+> ⚠️ **Calf Clamping Limits (`pug_rl_node.py`, default `~calf_stance_pwm_margin = 5.0`):**
+> - `ID 3 (FR_calf)`: Clamped to **[340, 505] PWM** (ground extension capped at `+5` counts from neutral `500`; swing lift governed by `~calf_scale_front=0.58` & `~calf_swing_limit_front=0.38 rad`).
+> - `ID 6 (FL_calf)`: Clamped to **[495, 660] PWM** (ground extension capped at `-5` counts from neutral `500`; swing lift governed by `~calf_scale_front=0.58` & `~calf_swing_limit_front=0.38 rad`).
+> - `ID 9 (BR_calf)`: Clamped to **[345, 505] PWM** (ground extension capped at `+5` counts from neutral `500`; smooth swing lift shaped via `~calf_scale_rear=0.80` & `~calf_swing_limit_rear=0.32 rad` around `~449` PWM).
+> - `ID 12 (BL_calf)`: Clamped to **[495, 620] PWM** (ground extension capped at `-5` counts from neutral `500`; smooth swing lift shaped via `~calf_scale_rear=0.80` & `~calf_swing_limit_rear=0.32 rad` around `~556` PWM).
 
 ### IMU (Static, Flat Surface, n=249)
 
@@ -1212,6 +1223,8 @@ For complete pre-flight instructions, dependency checks, and command lines, see 
 | **v159** | [Log](hardware_run_log/v159_dynamic_keys_full/) | **Full Dynamic Keyboard Teleoperation Validation:** 102.23s continuous teleoperation (`2,033` steps, `0` recoveries, `v_end = 11.93 V`); full velocity and symmetric turning authority (`vx ∈ [0.00, 0.20] m/s`, `yaw ∈ [-0.45, +0.45] rad/s`, Roll RMS `4.21°`, Pitch RMS `3.56°`). |
 | **v160** | [Log](hardware_run_log/v160_high_level_control/) | **Stage 2B Neural High-Level Navigation (Initial Hardware Trial):** 101.60s closed-loop autonomous navigation (`2,020` steps, `0` recoveries, `v_end = 12.04 V`); validated 4 Hz ONNX high-level policy + Oradar MS200 `/scan` 36-sector logging (`0.20 m` min clearance, `1,125` caution / `386` collision-alert steps, Roll RMS `4.61°`, Pitch RMS `2.84°`). |
 | **v161** | [Log](hardware_run_log/v161_high_level_control/) | **Stage 2B Neural High-Level Navigation (Extended Bilateral Run):** 148.66s continuous autonomous obstacle avoidance (`2,961` steps, `0` recoveries, `v_end = 12.01 V`); active forward/lateral/yaw modulation (`vx ∈ [0.00, 0.216] m/s`, `vy ∈ [-0.060, +0.060] m/s`, `yaw ∈ [-0.300, +0.300] rad/s`; Roll RMS `4.32°`, Pitch RMS `2.58°`; `0.20 m` min clearance). |
+| **v167–v169** | [v167](hardware_run_log/v167/) · [v168](hardware_run_log/v168/) · [v169](hardware_run_log/v169/) | **Per-Pair Calf Scaling, Swing Warp & Extra Calf Lead Tuning:** Added smooth `~calf_scale_front`/`rear` (`0.58`/`0.70`) with `[495, 505]` PWM stance clamps (`v167`, `629` walk steps, mean roll `+6.48°`), synchronized $C^\infty$ swing phase warp `~cpg_swing_phase_warp=0.40` (`v168`, `306` walk steps, extended `All4@500±5` from `25.0%` to `45.1%`, mean roll `+4.06°`, mean pitch `+0.09°`), and `+12.0°` extra calf lead (`v169`, `487` walk steps, straight heading `+0.4° → +2.1°` at `yaw_trim=-0.034`, `BR=455/BL=548`, residual rear ground sliding). |
+| **v170** | [Log](hardware_run_log/v170/) | **Straight Walk Baseline & Rear-Slide Root-Cause Isolation:** Evaluated `calf_scale_rear=0.76` with `yaw_trim=-0.005` (`342` walk steps, straight heading `+0.7° → -2.5°`, mean roll `+4.51°`, mean pitch `+0.66°`, `BR=451/BL=552`, `All4@500±5 = 45.0%`). Confirmed `calf_scale_rear=0.95` induces rear knee ground strikes while `0.76` still slides rear feet due to positive policy `thigh_offset` (`+0.099 rad`) and synchronous diagonal swing; mitigated via `~calf_scale_rear=0.80`, `~rear_cpg_phase_lag_deg=27.0`, and `~thigh_offset_trim_front/rear=(-0.05, -0.10)`. |
 
 The table above (`Hardware Run Log Analysis`) contains a high-level summary of the critical milestones.
 
@@ -1257,7 +1270,7 @@ The table above (`Hardware Run Log Analysis`) contains a high-level summary of t
     - *5-Sector Clearance Evaluation:* Modulates forward velocity ($v_x \in [0.0, 0.22]\text{ m/s}$), applies dynamic side-stepping crabbing ($v_y \in [-0.06, 0.06]\text{ m/s}$), and executes in-place pivot maneuvers ($\omega_z \in [-0.35, 0.35]\text{ rad/s}$) when obstacles enter `stop_dist = 0.22 m` (`clearance_dist = 0.65 m`).
   - **[x] Stage 2B: Learned End-to-End High-Level RL Navigator (`_mode:=neural`, Implemented & Hardware-Tested in v160–v161):**
     Hierarchical learned ONNX policy ([`highlevel_nav_policy.onnx`](src/pug_bringup/scripts/exported_high_level_control/highlevel_nav_policy.onnx)) trained in NVIDIA Isaac Lab and deployed on the Jetson Nano:
-    - *Architecture:* High-level ONNX network evaluates at **4 Hz** ($\Delta t = 0.25\text{ s}$) with EMA smoothing ($\alpha = 0.65$) while publishing and checking safety reflexes at **10 Hz**, stepping the low-level Stage 1 omnidirectional CPG-RL policy (`pug_rl_node.py`, `yaw_trim:=-0.10`) at 20 Hz.
+    - *Architecture:* High-level ONNX network evaluates at **4 Hz** ($\Delta t = 0.25\text{ s}$) with EMA smoothing ($\alpha = 0.65$) while publishing and checking safety reflexes at **10 Hz**, stepping the low-level Stage 1 omnidirectional CPG-RL policy (`pug_rl_node.py`, `yaw_trim:=-0.0` in `pug_highlevel_nav.launch`) at 20 Hz.
     - *Observation Space (48 dims):* 36 min-pooled 2D LiDAR sectors over $[-100^\circ, +100^\circ]$ normalized to **`2.5 m` max range** (matched across [`ms200_scan.launch`](src/pug_peripherals/launch/include/ms200_scan.launch), [`laser_filter.yaml`](src/pug_peripherals/config/laser_filter.yaml), `pug_rl_node.py`, and `pug_highlevel_controller.py`) + regional clearances (`min_front`, `min_left`, `min_right`) + IMU attitude (`roll`, `pitch`, `gyro_z`) + `current_cmd` (3) + `prev_cmd` (3).
     - *Action Space & Envelopes:* $[v_x, v_y, \omega_z]$ bounded to $[0.0, 0.22] \times [-0.06, 0.06] \times [-0.35, 0.35]$ with kinematic speed-turn coupling (`vx_cap = max_vx * (1 - 0.45 * turn_ratio)`).
     - *Safety Reflexes & Dead-End Escape:* Hard obstacle reflex (`min_clr < 0.22 m` stops forward/lateral motion and pivots away at `±0.30 rad/s`), smooth front-obstacle braking gate (`0.65 m -> 0.42 m` throttles `vx` to zero), and a **3-sided dead-end escape latch** (when `d_front < 0.55 m`, `d_left < 0.70 m`, and `d_right < 0.70 m`, latches a decisive `±0.32 rad/s` pivot until `d_front >= 0.80 m`).
