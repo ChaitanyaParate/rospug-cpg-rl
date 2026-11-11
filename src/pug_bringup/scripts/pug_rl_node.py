@@ -699,13 +699,117 @@ class PugRLNode:
         self._trot_duty_factor = float(rospy.get_param("~trot_duty_factor", 0.60))
         if not 0.50 <= self._trot_duty_factor <= 0.85:
             raise ValueError("~trot_duty_factor must be within [0.50, 0.85]")
+        # Rear duty factor: defaults to 0.60 matching the front legs and training CPG.
+        self._rear_trot_duty_factor = float(
+            rospy.get_param("~rear_trot_duty_factor", 0.60)
+        )
+        if not 0.50 <= self._rear_trot_duty_factor <= 0.85:
+            raise ValueError("~rear_trot_duty_factor must be within [0.50, 0.85]")
 
-        # Calf swing limits: front 0.24 rad softens touchdown impact, rear 0.28 rad
+        # Smooth per-pair calf amplitude scaling preserves the sinusoidal trajectory
+        # without square-wave plateau slamming (front lower than rear to avoid
+        # nose-high lift and touchdown impact spikes).
+        self._calf_scale_front = float(
+            rospy.get_param("~calf_scale_front", 0.58)
+        )
+        if not 0.10 <= self._calf_scale_front <= 1.50:
+            raise ValueError("~calf_scale_front must be within [0.10, 1.50]")
+        self._calf_scale_rear = float(
+            rospy.get_param("~calf_scale_rear", 0.70)
+        )
+        if not 0.10 <= self._calf_scale_rear <= 1.50:
+            raise ValueError("~calf_scale_rear must be within [0.10, 1.50]")
+
+        # Calf swing and stance control limits (default to training bounds so scaled
+        # trajectories remain smooth and unclipped).
         self._calf_swing_limit_front = float(
             rospy.get_param("~calf_swing_limit_front", PMTG_CALF_SWING_CTRL_LIMIT_FRONT)
         )
         self._calf_swing_limit_rear = float(
             rospy.get_param("~calf_swing_limit_rear", PMTG_CALF_SWING_CTRL_LIMIT_REAR)
+        )
+        self._calf_stance_limit_front = float(
+            rospy.get_param("~calf_stance_limit_front", PMTG_CALF_STANCE_CTRL_LIMIT)
+        )
+        if not 0.0 <= self._calf_stance_limit_front <= PMTG_CALF_STANCE_CTRL_LIMIT:
+            raise ValueError("~calf_stance_limit_front must be within [0.0, 0.20]")
+        self._calf_stance_limit_rear = float(
+            rospy.get_param("~calf_stance_limit_rear", PMTG_CALF_STANCE_CTRL_LIMIT)
+        )
+        if not 0.0 <= self._calf_stance_limit_rear <= PMTG_CALF_STANCE_CTRL_LIMIT:
+            raise ValueError("~calf_stance_limit_rear must be within [0.0, 0.20]")
+        # Stance PWM margin around 500 neutral (default 5.0 -> [495, 505] stance clamp
+        # matching v152-v161 stability; prevents stance over-extension roll/pitch collapse).
+        self._calf_stance_pwm_margin = float(
+            rospy.get_param("~calf_stance_pwm_margin", 5.0)
+        )
+        if not 0.0 <= self._calf_stance_pwm_margin <= 200.0:
+            raise ValueError("~calf_stance_pwm_margin must be within [0.0, 200.0]")
+        # Exponential displacement warp around neutral (0.0 rad) for calves:
+        # 0.0 = disabled (baseline sine); >0 slows motion near neutral and speeds up
+        # at larger excursions without changing CPG period or phase alignment.
+        self._calf_excursion_warp = float(
+            rospy.get_param("~calf_excursion_warp", 0.0)
+        )
+        if not 0.0 <= self._calf_excursion_warp <= 5.0:
+            raise ValueError("~calf_excursion_warp must be within [0.0, 5.0]")
+        self._calf_excursion_warp_mode = (
+            str(rospy.get_param("~calf_excursion_warp_mode", "symmetric"))
+            .strip()
+            .lower()
+        )
+        if self._calf_excursion_warp_mode not in ("symmetric", "return_only"):
+            raise ValueError(
+                "~calf_excursion_warp_mode must be 'symmetric' or 'return_only'"
+            )
+        # Smooth C-infinity gait phase warp preserving the exact trot period:
+        # 0.0 = uniform phase; >0 speeds up swing (1 + alpha) and extends
+        # simultaneous 4-leg ground support (u_eff = u + alpha * sin(u)).
+        self._cpg_swing_phase_warp = float(
+            rospy.get_param("~cpg_swing_phase_warp", 0.40)
+        )
+        if not 0.0 <= self._cpg_swing_phase_warp <= 0.75:
+            raise ValueError("~cpg_swing_phase_warp must be within [0.0, 0.75]")
+        # Extra calf phase lead beyond the nominal 90 deg thigh-calf coupling:
+        # >0 deg lifts the calf earlier at swing onset so feet clear 500 PWM as
+        # the thigh begins sweeping forward.
+        self._calf_extra_lead_deg = float(
+            rospy.get_param("~calf_extra_lead_deg", 12.0)
+        )
+        if not -30.0 <= self._calf_extra_lead_deg <= 45.0:
+            raise ValueError("~calf_extra_lead_deg must be within [-30.0, 45.0]")
+        # Optional shifted calf neutrals (PWM offset around 500; 0.0 keeps 500 neutral).
+        self._calf_neutral_shift_front_pwm = float(
+            rospy.get_param("~calf_neutral_shift_front_pwm", 0.0)
+        )
+        if not 0.0 <= self._calf_neutral_shift_front_pwm <= 50.0:
+            raise ValueError("~calf_neutral_shift_front_pwm must be within [0.0, 50.0]")
+        self._calf_neutral_shift_rear_pwm = float(
+            rospy.get_param("~calf_neutral_shift_rear_pwm", 0.0)
+        )
+        if not 0.0 <= self._calf_neutral_shift_rear_pwm <= 50.0:
+            raise ValueError("~calf_neutral_shift_rear_pwm must be within [0.0, 50.0]")
+        self._calf_neutral_pwm = {
+            "FR": 500.0 - self._calf_neutral_shift_front_pwm,
+            "FL": 500.0 + self._calf_neutral_shift_front_pwm,
+            "BR": 500.0 + self._calf_neutral_shift_rear_pwm,
+            "BL": 500.0 - self._calf_neutral_shift_rear_pwm,
+        }
+        self._calf_neutral_rad = {
+            leg: calf_pwm_to_rad(pwm, leg=leg)
+            for leg, pwm in self._calf_neutral_pwm.items()
+        }
+        rospy.loginfo(
+            f"[pug_rl] Calf config: scale=({self._calf_scale_front:.2f} F, {self._calf_scale_rear:.2f} R) | "
+            f"swing=({self._calf_swing_limit_front:.3f} F, {self._calf_swing_limit_rear:.3f} R) | "
+            f"stance=({self._calf_stance_limit_front:.3f} F, {self._calf_stance_limit_rear:.3f} R) | "
+            f"stance_pwm_margin={self._calf_stance_pwm_margin:.1f} | "
+            f"duty=({self._trot_duty_factor:.2f} F, {self._rear_trot_duty_factor:.2f} R) | "
+            f"swing_phase_warp={self._cpg_swing_phase_warp:.2f} | "
+            f"calf_extra_lead={self._calf_extra_lead_deg:+.1f}deg | "
+            f"warp={self._calf_excursion_warp:.2f} ({self._calf_excursion_warp_mode}) | "
+            f"neutral_pwm=(FR={self._calf_neutral_pwm['FR']:.0f}, FL={self._calf_neutral_pwm['FL']:.0f}, "
+            f"BR={self._calf_neutral_pwm['BR']:.0f}, BL={self._calf_neutral_pwm['BL']:.0f})"
         )
 
         self._cpg_omega_scale = float(
@@ -735,7 +839,9 @@ class PugRLNode:
         )  # 40ms servo latency (legacy fallback)
         self._k_roll = float(rospy.get_param("~k_roll", K_ROLL))
         self._cpg_nom_vx = float(rospy.get_param("~cpg_nom_vx", CPG_NOM_VX))
-        self._cpg_k_yaw_thigh = float(rospy.get_param("~cpg_k_yaw_thigh", CPG_K_YAW_THIGH))
+        self._cpg_k_yaw_thigh = float(
+            rospy.get_param("~cpg_k_yaw_thigh", CPG_K_YAW_THIGH)
+        )
         self._cpg_k_yaw_hip = float(rospy.get_param("~cpg_k_yaw_hip", CPG_K_YAW_HIP))
         self._cpg_k_crab_hip = float(rospy.get_param("~cpg_k_crab_hip", CPG_K_CRAB_HIP))
         self._yaw_trim = float(rospy.get_param("~yaw_trim", -0.10))
@@ -747,9 +853,15 @@ class PugRLNode:
         param_seed = rospy.get_param("~seed", 2026)
         param_trial = rospy.get_param("~trial", 1)
 
-        self._arm_id = ARM_ALIASES.get(str(param_arm).lower(), str(param_arm).lower()) if param_arm else "arm1"
+        self._arm_id = (
+            ARM_ALIASES.get(str(param_arm).lower(), str(param_arm).lower())
+            if param_arm
+            else "arm1"
+        )
         if self._arm_id not in ARM_DEFS:
-            rospy.logwarn(f"[pug_rl] Unknown arm '{self._arm_id}', defaulting to 'arm1'")
+            rospy.logwarn(
+                f"[pug_rl] Unknown arm '{self._arm_id}', defaulting to 'arm1'"
+            )
             self._arm_id = "arm1"
         try:
             self._seed = int(param_seed) if param_seed else 2026
@@ -967,6 +1079,13 @@ class PugRLNode:
         self._lidar_min_overall = float("inf")
         self._lidar_caution_steps = 0
         self._lidar_collision_steps = 0
+        self._last_pwm_unclamped = [pwm for _, pwm in self._neutral_stand_cmd_list()]
+        self._last_calf_clip_flags = {
+            leg: {"lift": False, "stance": False} for leg in ("FR", "FL", "BR", "BL")
+        }
+        self._calf_clip_counts = {
+            leg: {"lift": 0, "stance": 0} for leg in ("FR", "FL", "BR", "BL")
+        }
         self._diagnostics_lock = threading.Lock()
         self._ros_callback_stats = {
             name: {
@@ -1210,7 +1329,10 @@ class PugRLNode:
         # Dynamic velocity command subscriber (for high-level navigation / teleop)
         if self.use_dynamic_cmd_vel:
             rospy.Subscriber("/cmd_vel", Twist, self._cb_cmd_vel, queue_size=1)
-            rospy.loginfo("[pug_rl] Subscribed to dynamic /cmd_vel (watchdog timeout: %.2fs)", self.cmd_vel_timeout)
+            rospy.loginfo(
+                "[pug_rl] Subscribed to dynamic /cmd_vel (watchdog timeout: %.2fs)",
+                self.cmd_vel_timeout,
+            )
 
         # Subscribe to 2D LiDAR /scan for obstacle distance & collision telemetry logging
         rospy.Subscriber("/scan", LaserScan, self._cb_scan, queue_size=1)
@@ -1225,7 +1347,10 @@ class PugRLNode:
         # ── Telemetry JSON logger ─────────────────────────────────────────────
         # Asynchronous non-blocking worker thread: zero stress/delay on the 20 Hz control loop.
         import queue as _queue
-        self._enable_trial_logging = bool(rospy.get_param("~enable_trial_logging", True))
+
+        self._enable_trial_logging = bool(
+            rospy.get_param("~enable_trial_logging", True)
+        )
         self._log_file = None
         self._log_path = None
         self._log_queue = None
@@ -1248,7 +1373,9 @@ class PugRLNode:
                 target=self._log_worker, daemon=True, name="pug_rl_json_logger"
             )
             self._log_worker_thread.start()
-            rospy.loginfo(f"[pug_rl] Asynchronous non-blocking JSON logger active → {self._log_path}")
+            rospy.loginfo(
+                f"[pug_rl] Asynchronous non-blocking JSON logger active → {self._log_path}"
+            )
 
         # ── Battery voltage at run start ──────────────────────────────────────
         # In hardware mode, board.get_battery() reads directly from the STM32
@@ -1375,8 +1502,23 @@ class PugRLNode:
             "cpg_omega_scale": self._cpg_omega_scale,
             "trot_period_s": 2.0 * math.pi / float(self._cpg_trot.omega[0]),
             "trot_duty_factor": self._trot_duty_factor,
+            "rear_trot_duty_factor": self._rear_trot_duty_factor,
+            "calf_scale_front": self._calf_scale_front,
+            "calf_scale_rear": self._calf_scale_rear,
             "calf_swing_limit_front": self._calf_swing_limit_front,
             "calf_swing_limit_rear": self._calf_swing_limit_rear,
+            "calf_stance_limit_front": self._calf_stance_limit_front,
+            "calf_stance_limit_rear": self._calf_stance_limit_rear,
+            "calf_stance_pwm_margin": self._calf_stance_pwm_margin,
+            "cpg_swing_phase_warp": self._cpg_swing_phase_warp,
+            "calf_extra_lead_deg": self._calf_extra_lead_deg,
+            "calf_excursion_warp": self._calf_excursion_warp,
+            "calf_excursion_warp_mode": self._calf_excursion_warp_mode,
+            "calf_neutral_shift_front_pwm": self._calf_neutral_shift_front_pwm,
+            "calf_neutral_shift_rear_pwm": self._calf_neutral_shift_rear_pwm,
+            "calf_neutral_pwm": {
+                leg: int(round(pwm)) for leg, pwm in self._calf_neutral_pwm.items()
+            },
             "roll_comp_gain": self._k_roll,
             "recovery_gate_enabled": self._enable_recovery_gate,
             "recovery_auto_resume": self._recovery_auto_resume,
@@ -1450,10 +1592,10 @@ class PugRLNode:
             5: 700,
             8: 300,
             11: 700,  # thighs
-            3: 500,
-            6: 500,
-            9: 500,
-            12: 500,  # calves
+            3: int(round(self._calf_neutral_pwm["FR"])),
+            6: int(round(self._calf_neutral_pwm["FL"])),
+            9: int(round(self._calf_neutral_pwm["BR"])),
+            12: int(round(self._calf_neutral_pwm["BL"])),  # calves
         }
 
         # ── PWM smoothing filter (EMA on raw PWM output) ─────────────────
@@ -1461,20 +1603,7 @@ class PugRLNode:
         # from the standing pose rather than jumping from zero.
         # SDK order: [FR_calf, FL_calf, BR_calf, BL_calf, FR_thigh, FL_thigh, BR_thigh, BL_thigh, FR_hip, FL_hip, BR_hip, BL_hip]
         self._pwm_cmd_prev = np.array(
-            [
-                500,
-                500,
-                500,
-                500,  # calves
-                300,
-                700,
-                300,
-                700,  # thighs
-                500,
-                500,
-                500,
-                500,
-            ],  # hips
+            [pwm for _, pwm in self._neutral_stand_cmd_list()],
             dtype=np.float64,
         )
         # EMA alpha: 1.0 = disabled (no smoothing).
@@ -1536,21 +1665,8 @@ class PugRLNode:
                 "[pug_rl] Hardware mode — smoothly transitioning to neutral stand over 1.0s ..."
             )
 
-            # Build cmd_list directly from manual_servo_calibration.py DEFAULT_PWMS
-            cmd_list = [
-                [3, 500],
-                [6, 500],
-                [9, 500],
-                [12, 500],  # calves (FR, FL, BR, BL)
-                [2, 300],
-                [5, 700],
-                [8, 300],
-                [11, 700],  # thighs (FR, FL, BR, BL)
-                [1, 500],
-                [4, 500],
-                [7, 500],
-                [10, 500],  # hips (FR, FL, BR, BL)
-            ]
+            # Build cmd_list directly from configured neutral pose
+            cmd_list = self._neutral_stand_cmd_list()
 
             # The EMA seed array needs to match the same SDK order
             pwm_vals = [cmd[1] for cmd in cmd_list]
@@ -1668,13 +1784,17 @@ class PugRLNode:
     def _log_worker(self) -> None:
         """Dedicated background thread: serializes JSON and performs disk I/O outside the control loop."""
         records_since_flush = 0
-        while (self._log_worker_stop is not None and not self._log_worker_stop.is_set()) or (
-            self._log_queue is not None and not self._log_queue.empty()
-        ):
+        while (
+            self._log_worker_stop is not None and not self._log_worker_stop.is_set()
+        ) or (self._log_queue is not None and not self._log_queue.empty()):
             try:
                 record = self._log_queue.get(timeout=0.1)
             except Exception:
-                if records_since_flush > 0 and self._log_file and not self._log_file.closed:
+                if (
+                    records_since_flush > 0
+                    and self._log_file
+                    and not self._log_file.closed
+                ):
                     try:
                         self._log_file.flush()
                         records_since_flush = 0
@@ -1827,7 +1947,9 @@ class PugRLNode:
             min_clr = float(np.min(active_ranges))
             bin_edges = np.linspace(-fov_rad, fov_rad, 37)
             for i in range(36):
-                mask = (active_angles >= bin_edges[i]) & (active_angles < bin_edges[i + 1])
+                mask = (active_angles >= bin_edges[i]) & (
+                    active_angles < bin_edges[i + 1]
+                )
                 if np.any(mask):
                     sectors_36[i] = np.min(active_ranges[mask])
             sectors_36 = np.clip(sectors_36, 0.12, 2.5)
@@ -2018,7 +2140,9 @@ class PugRLNode:
                 roll = self._attitude_roll - self._imu_roll_bias
                 pitch = self._attitude_pitch - self._imu_pitch_bias
                 self._attitude_yaw += float(self._ang_vel[2]) * attitude_dt
-                self._attitude_yaw = math.atan2(math.sin(self._attitude_yaw), math.cos(self._attitude_yaw))
+                self._attitude_yaw = math.atan2(
+                    math.sin(self._attitude_yaw), math.cos(self._attitude_yaw)
+                )
                 yaw = self._attitude_yaw
 
                 # Reconstruct quaternion from bias-corrected RPY for VE gravity vector computation
@@ -2055,6 +2179,60 @@ class PugRLNode:
             time.sleep(dt_imu)
 
     # ── CPG → hardware-semantic joint commands ───────────────────────────────
+
+    def _shape_calf_wave(
+        self,
+        calf_wave: float,
+        cpg_x_calf: float,
+        pos_peak: float,
+        stance_limit: float,
+        swing_limit: float,
+    ) -> float:
+        """Shape calf excursion around neutral (0.0 rad) while preserving trot period.
+
+        Maps normalized distance u = |y| / L through (exp(k*u) - 1) / (exp(k) - 1),
+        which slows motion near neutral (0.0 rad) and speeds it up farther away
+        without altering CPG frequency, zero-crossings, or thigh phase alignment.
+        """
+        clipped = float(np.clip(calf_wave, -stance_limit, swing_limit))
+        k = self._calf_excursion_warp
+        if k <= 1e-6:
+            return clipped
+
+        scale = (
+            min(max(pos_peak, 1e-6), max(swing_limit, 1e-6))
+            if clipped >= 0.0
+            else max(stance_limit, 1e-6)
+        )
+        u = min(abs(clipped) / scale, 1.0)
+        shaped = scale * (math.expm1(k * u) / math.expm1(k))
+        if clipped < 0.0:
+            shaped = -shaped
+
+        if self._calf_excursion_warp_mode == "return_only" and clipped >= 0.0:
+            # Keep lift-off unwarped while oscillator x > 0 (rising), blending smoothly
+            # into the warped return trajectory across the swing peak (x in [-0.2, +0.2]).
+            return_blend = min(max((0.2 - cpg_x_calf) / 0.4, 0.0), 1.0)
+            return (1.0 - return_blend) * clipped + return_blend * shaped
+        return shaped
+
+    def _warp_leg_oscillator(self, theta_thigh: float, theta_calf: float):
+        """Compress swing phase and extend 4-leg stance overlap at fixed gait period.
+
+        Maps leg phase u = atan2(theta_thigh, theta_calf) through the strictly
+        monotonic C-infinity warp u_eff = u + alpha * sin(u), then applies an
+        optional extra calf phase lead beyond the nominal 90 deg thigh-calf offset.
+        """
+        alpha = getattr(self, "_cpg_swing_phase_warp", 0.0)
+        lead_rad = math.radians(getattr(self, "_calf_extra_lead_deg", 0.0))
+        if alpha <= 1e-6 and abs(lead_rad) <= 1e-6:
+            return theta_thigh, theta_calf
+        radius = math.hypot(theta_thigh, theta_calf)
+        if radius <= 1e-6:
+            return theta_thigh, theta_calf
+        u = math.atan2(theta_thigh, theta_calf)
+        u_eff = u + alpha * math.sin(u) if alpha > 1e-6 else u
+        return radius * math.sin(u_eff), radius * math.cos(u_eff + lead_rad)
 
     def _cpg_to_joints(
         self,
@@ -2100,25 +2278,27 @@ class PugRLNode:
 
             # Base offsets computed dynamically from omnidirectional velocity (matches rospug_env.py)
             v = abs(self.cmd_vx) + abs(self.cmd_vy) + 0.15 * abs(self.cmd_yaw)
-            vx_scale = float(np.clip(self.cmd_vx / max(self._cpg_nom_vx, 1e-4), 0.0, 1.4))
+            vx_scale = float(
+                np.clip(self.cmd_vx / max(self._cpg_nom_vx, 1e-4), 0.0, 1.4)
+            )
+            is_front = leg in ("lf", "rf")
+            base_df = (
+                self._trot_duty_factor if is_front else self._rear_trot_duty_factor
+            )
             if gait_id == 1:
-                # Trot duty factor: 0.60 yields exactly 50ms (1 control step @ 20 Hz)
-                # of 4-leg ground contact overlap at each diagonal transition.
-                # Scaled dynamically around nominal v=0.20 m/s; configurable via ~trot_duty_factor.
+                # Trot duty factor: front 0.60 yields 50ms 4-leg support overlap; rear can
+                # use a smaller offset factor so calves clear 500 PWM throughout swing.
                 dynamic_duty_factor = float(
-                    np.clip(self._trot_duty_factor - 0.10 * (v - 0.20), 0.52, 0.75)
+                    np.clip(base_df - 0.10 * (v - 0.20), 0.50, 0.75)
                 )
             else:
                 dynamic_duty_factor = max(0.75, min(0.80, 0.80 - 0.10 * v))
 
-            # PMTG: calf amplitude comes directly from the policy via calf_amp[i].
-            # Previously hardcoded per-leg scale factors (HW_CALF_SCALE_LF for LF,
-            # BACK_CALF_AMP for rear) are replaced by the policy's learned output.
-            # The per-leg cubic polynomial (rad_to_calf_pwm) in _action_to_pwm handles
-            # the physical nonlinearity, making the sim→HW conversion accurate without
-            # any manual multipliers.
+            # PMTG: apply smooth per-pair calf amplitude scaling to the policy output
+            # so front lift stays lower than rear without flat-top swing clipping.
             # calf_amp order: [lf=0, lb=1, rf=2, rb=3] — matches LEG_ORDER
-            c_amp = float(calf_amp[i])
+            c_amp_scale = self._calf_scale_front if is_front else self._calf_scale_rear
+            c_amp = float(calf_amp[i]) * c_amp_scale
 
             calf_offset = c_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5))
             hip_base = 0.0
@@ -2135,7 +2315,9 @@ class PugRLNode:
             # Kinematic CPG Hip Prior (Oncilla AA turning + lateral crabbing, in phase with theta[cpg_thigh]):
             # Forward motion feedforward yaw trim: cancels chassis natural leftward drift during walking.
             # Scaled by forward speed (vx_scale) so in-place pivot turns and neutral stand remain unaffected.
-            trim_scale = float(np.clip(self.cmd_vx / max(self._cpg_nom_vx, 1e-4), 0.0, 1.4))
+            trim_scale = float(
+                np.clip(self.cmd_vx / max(self._cpg_nom_vx, 1e-4), 0.0, 1.4)
+            )
             effective_yaw = self.cmd_yaw + self._yaw_trim * trim_scale
 
             aa_sign = 1.0 if leg in ("lf", "rb") else -1.0
@@ -2145,9 +2327,13 @@ class PugRLNode:
                 + crab_sign * self._cpg_k_crab_hip * self.cmd_vy
             )
 
+            theta_thigh, theta_calf = self._warp_leg_oscillator(
+                float(theta[cpg_thigh]), float(theta[cpg_calf])
+            )
+
             ctrl[j_hip] = float(
                 np.clip(
-                    (hs * curr_hip_amp + kin_hip_amp) * theta[cpg_thigh] + hip_base,
+                    (hs * curr_hip_amp + kin_hip_amp) * theta_thigh + hip_base,
                     -0.15,
                     0.15,  # hard limit: ±36 PWM, within physical ±37 PWM range
                 )
@@ -2161,30 +2347,44 @@ class PugRLNode:
             side_sign = -1.0 if leg in ("lf", "lb") else 1.0
             eff_thigh_amp = float(
                 np.clip(
-                    curr_thigh_amp * vx_scale + side_sign * self._cpg_k_yaw_thigh * effective_yaw,
+                    curr_thigh_amp * vx_scale
+                    + side_sign * self._cpg_k_yaw_thigh * effective_yaw,
                     -0.45,
                     0.45,
                 )
             )
-            ctrl[j_thigh] = eff_thigh_amp * theta[cpg_thigh] + thigh_offset[i]
+            ctrl[j_thigh] = eff_thigh_amp * theta_thigh + thigh_offset[i]
 
             # Same calf trajectory expression as Isaac; the sign convention differs
             # intentionally because hardware polarity/nonlinearity is handled by LUTs.
             # Positive phase is the swing/lift half-cycle; cap stance and swing separately.
             stance_amp = min(c_amp, PMTG_CALF_STANCE_AMP_MAX)
-            # Preserve the previous stance-angle ceiling while the higher duty
-            # factor shortens swing. This avoids increasing knee flexion on support.
+            stance_cap = (
+                self._calf_stance_limit_front if is_front else self._calf_stance_limit_rear
+            )
+            # Cap stance flexion per pair so shifted rear neutrals hold knee height without
+            # over-extending down into roll/pitch collapse.
             stance_limit = min(
                 stance_amp * math.sin(math.pi * (dynamic_duty_factor - 0.5)),
-                PMTG_CALF_STANCE_CTRL_LIMIT,
+                stance_cap,
             )
-            calf_wave = c_amp * theta[cpg_calf] - calf_offset
+            calf_wave = c_amp * theta_calf - calf_offset
             swing_limit = (
-                self._calf_swing_limit_front
-                if leg in ("lf", "rf")
-                else self._calf_swing_limit_rear
+                self._calf_swing_limit_front if is_front else self._calf_swing_limit_rear
             )
-            ctrl[j_calf] = cs * float(np.clip(calf_wave, -stance_limit, swing_limit))
+            cpg_x_calf = (
+                -theta_thigh
+                if getattr(self, "_cpg_swing_phase_warp", 0.0) > 1e-6
+                else (float(self._cpg_trot.x[cpg_calf]) if hasattr(self, "_cpg_trot") else 0.0)
+            )
+            shaped_calf = self._shape_calf_wave(
+                calf_wave=calf_wave,
+                cpg_x_calf=cpg_x_calf,
+                pos_peak=c_amp - calf_offset,
+                stance_limit=stance_limit,
+                swing_limit=swing_limit,
+            )
+            ctrl[j_calf] = cs * shaped_calf
 
             # Soft-clip rear calf output to stay safely within the 1.5 rad hardware limit.
             # The combined CPG + c_amp*theta can exceed 1.5 even with c_amp=1.65 since
@@ -2342,6 +2542,23 @@ class PugRLNode:
 
     # ── Joint publisher ───────────────────────────────────────────────────────
 
+    def _neutral_stand_cmd_list(self):
+        """Return the 12-servo neutral stand [id, pwm] list in SDK SERVO_ID_ORDER."""
+        return [
+            [3, int(round(self._calf_neutral_pwm["FR"]))],
+            [6, int(round(self._calf_neutral_pwm["FL"]))],
+            [9, int(round(self._calf_neutral_pwm["BR"]))],
+            [12, int(round(self._calf_neutral_pwm["BL"]))],
+            [2, 300],
+            [5, 700],
+            [8, 300],
+            [11, 700],
+            [1, 500],
+            [4, 500],
+            [7, 500],
+            [10, 500],
+        ]
+
     def _action_to_pwm(self, ctrl: np.ndarray) -> list:
         # ctrl array is in Isaac Lab's alphabetical type-grouped order (JOINT_IDX from cpg.py):
         # [0]=lf_hip  [1]=lb_hip  [2]=rf_hip  [3]=rb_hip
@@ -2357,8 +2574,8 @@ class PugRLNode:
         # Falls back to FL baseline for any leg not yet individually characterised.
         RAD_TO_PWM = 1000.0 / 4.1887902047863905  # 240 degrees in rad (thigh/hip only)
 
-        # Compute standing-neutral angle per leg from their own LUT (PWM 500)
-        CN = {leg: calf_pwm_to_rad(500.0, leg=leg) for leg in ("FL", "FR", "BL", "BR")}
+        # Standing-neutral angle per leg evaluated at configured calf neutral PWMs
+        CN = self._calf_neutral_rad
 
         # FR=rf: hip=ctrl[2], thigh=ctrl[6], calf=ctrl[10]
         # Calf: convert the hardware-semantic command through the FR cubic
@@ -2402,11 +2619,13 @@ class PugRLNode:
         # A 30 PWM safety buffer (~7°) is subtracted from each physical end-stop to
         # prevent jamming the servo gears against the mechanical hard stop.
         _BUF = 30  # PWM safety buffer
+        stance_lo = int(round(500.0 - self._calf_stance_pwm_margin))
+        stance_hi = int(round(500.0 + self._calf_stance_pwm_margin))
         PWM_LO = [
-            310 + _BUF,  # FR_calf  (ID3):  physical lo=310
-            485,  # FL_calf  (ID6):  clamped to 485 PWM (towards ground limit)
-            470,  # BR_calf  (ID9):  clamped to 470 PWM (swing lift limit to prevent knee ground strike)
-            485,  # BL_calf  (ID12): clamped to 485 PWM (towards ground limit)
+            310 + _BUF,  # FR_calf  (ID3):  physical lo=310 (swing/lift side)
+            max(340 + _BUF, stance_lo),  # FL_calf  (ID6):  stance clamp (default 495)
+            315 + _BUF,  # BR_calf  (ID9):  physical lo=315 (swing/lift side)
+            max(325 + _BUF, stance_lo),  # BL_calf  (ID12): stance clamp (default 495)
             100 + _BUF,  # FR_thigh (ID2):  physical lo=100
             230 + _BUF,  # FL_thigh (ID5):  physical lo=230
             0 + _BUF,  # BR_thigh (ID8):  physical lo=0
@@ -2417,10 +2636,10 @@ class PugRLNode:
             435 + _BUF,  # BL_hip   (ID10): physical lo=435
         ]
         PWM_HI = [
-            515,  # FR_calf  (ID3):  clamped to 515 PWM (towards ground limit)
-            690 - _BUF,  # FL_calf  (ID6):  physical hi=690
-            515,  # BR_calf  (ID9):  clamped to 515 PWM (towards ground limit)
-            530,  # BL_calf  (ID12): clamped to 530 PWM (swing lift limit to prevent knee ground strike)
+            min(720 - _BUF, stance_hi),  # FR_calf  (ID3):  stance clamp (default 505)
+            690 - _BUF,  # FL_calf  (ID6):  physical hi=690 (swing/lift side)
+            min(680 - _BUF, stance_hi),  # BR_calf  (ID9):  stance clamp (default 505)
+            650 - _BUF,  # BL_calf  (ID12): physical hi=650 (swing/lift side)
             800 - _BUF,  # FR_thigh (ID2):  physical hi=800
             885 - _BUF,  # FL_thigh (ID5):  physical hi=885
             790 - _BUF,  # BR_thigh (ID8):  physical hi=790
@@ -2434,6 +2653,25 @@ class PugRLNode:
         clipped_pwm = [
             float(max(lo, min(hi, p))) for lo, hi, p in zip(PWM_LO, PWM_HI, pwm)
         ]
+        self._last_pwm_unclamped = [int(round(p)) for p in pwm]
+        self._last_calf_clip_flags = {
+            "FR": {
+                "lift": bool(pwm[0] < PWM_LO[0] - 0.5),
+                "stance": bool(pwm[0] > PWM_HI[0] + 0.5),
+            },
+            "FL": {
+                "lift": bool(pwm[1] > PWM_HI[1] + 0.5),
+                "stance": bool(pwm[1] < PWM_LO[1] - 0.5),
+            },
+            "BR": {
+                "lift": bool(pwm[2] < PWM_LO[2] - 0.5),
+                "stance": bool(pwm[2] > PWM_HI[2] + 0.5),
+            },
+            "BL": {
+                "lift": bool(pwm[3] > PWM_HI[3] + 0.5),
+                "stance": bool(pwm[3] < PWM_LO[3] - 0.5),
+            },
+        }
 
         return clipped_pwm
 
@@ -2468,6 +2706,11 @@ class PugRLNode:
             # Convert joint angles → per-servo PWM values (0-1000 scale)
             # using the same kinematics as the training environment.
             pwm_vals = self._action_to_pwm(hw_ctrl)
+            for _leg, _flags in self._last_calf_clip_flags.items():
+                if _flags["lift"]:
+                    self._calf_clip_counts[_leg]["lift"] += 1
+                if _flags["stance"]:
+                    self._calf_clip_counts[_leg]["stance"] += 1
 
             # Build the SDK command list: [[servo_id, pwm], ...]
             # PWM array layout from _action_to_pwm:
@@ -2707,21 +2950,8 @@ class PugRLNode:
                 # Use exactly the same perfect neutral pose as initialization
                 _NS = np.zeros(12, dtype=np.float32)
 
-                # Command hardware neutral manually to bypass _action_to_pwm math
-                cmd_list = [
-                    [3, 500],
-                    [6, 500],
-                    [9, 500],
-                    [12, 500],
-                    [2, 300],
-                    [5, 700],
-                    [8, 300],
-                    [11, 700],
-                    [1, 500],
-                    [4, 500],
-                    [7, 500],
-                    [10, 500],
-                ]
+                # Command configured hardware neutral stand directly
+                cmd_list = self._neutral_stand_cmd_list()
                 try:
                     self.board.bus_servo_set_position(self._dt * 1.1, cmd_list)
                     # Update EMA seed so RL resumes smoothly from the physical recovery pose
@@ -2815,7 +3045,9 @@ class PugRLNode:
         # Joint staleness tracking (Finding 1)
         _js_stale_warn_step = 0  # last step we emitted a stale-JS warning
 
-        max_policy_steps = int(self._run_duration_s * self._ctrl_hz) if self._run_duration_s > 0 else 0
+        max_policy_steps = (
+            int(self._run_duration_s * self._ctrl_hz) if self._run_duration_s > 0 else 0
+        )
 
         while not rospy.is_shutdown():
             # ── Fixed Duration Check (used during data/from_robot_raw protocol) ─
@@ -2933,7 +3165,9 @@ class PugRLNode:
                     continue  # skip RL inference entirely while recovering
 
             # ── Command Watchdog ──────────────────────────────────────────────────
-            if self.use_dynamic_cmd_vel and (time.time() - self._last_cmd_vel_time > self.cmd_vel_timeout):
+            if self.use_dynamic_cmd_vel and (
+                time.time() - self._last_cmd_vel_time > self.cmd_vel_timeout
+            ):
                 self.target_vx = 0.0
                 self.target_vy = 0.0
                 self.target_yaw = 0.0
@@ -3198,7 +3432,8 @@ class PugRLNode:
                     hw_ctrl_log = ctrl_policy + self._neutral_offsets
                     pwm_vals_log = self._action_to_pwm(hw_ctrl_log)
                     pwm_log = {
-                        str(sid): int(pwm) for sid, pwm in zip(SERVO_ID_LOG, pwm_vals_log)
+                        str(sid): int(pwm)
+                        for sid, pwm in zip(SERVO_ID_LOG, pwm_vals_log)
                     }
                 for sid_str, pwm in pwm_log.items():
                     sid = int(sid_str)
@@ -3221,273 +3456,292 @@ class PugRLNode:
             # ── Non-blocking asynchronous telemetry logging ───────────────────────
             if self._enable_trial_logging:
                 log_data = {
-                "_type": "policy_step",
-                "loop_index": loop_index,
-                "step": step,
-                "ros_time": round(record_ros_time, 6),
-                "wall_time": round(time.perf_counter() - t_run_monotonic, 6),
-                "timestamps_s": {
-                    "loop_start_unix": t0_wall,
-                    "loop_start_monotonic": t0_monotonic,
-                    "command_publish_start_monotonic": t_publish,
-                    "command_publish_end_monotonic": t_publish
-                    + command_publish_ms / 1000.0,
-                    "cpg_phase_update_start_monotonic": phase_update_start_monotonic,
-                    "servo_readback_start_monotonic": readback_start_mono,
-                    "servo_readback_end_monotonic": readback_end_mono,
-                    "record_monotonic": record_monotonic,
-                },
-                "loop_interval_valid": step_gap_ms is not None,
-                "imu": {
-                    "roll_deg": round(math.degrees(self._rpy[0]), 4),
-                    "pitch_deg": round(math.degrees(self._rpy[1]), 4),
-                    "yaw_deg": round(math.degrees(self._rpy[2]), 4),
-                    "quat": {
-                        "w": round(self._quat[0], 6),
-                        "x": round(self._quat[1], 6),
-                        "y": round(self._quat[2], 6),
-                        "z": round(self._quat[3], 6),
+                    "_type": "policy_step",
+                    "loop_index": loop_index,
+                    "step": step,
+                    "ros_time": round(record_ros_time, 6),
+                    "wall_time": round(time.perf_counter() - t_run_monotonic, 6),
+                    "timestamps_s": {
+                        "loop_start_unix": t0_wall,
+                        "loop_start_monotonic": t0_monotonic,
+                        "command_publish_start_monotonic": t_publish,
+                        "command_publish_end_monotonic": t_publish
+                        + command_publish_ms / 1000.0,
+                        "cpg_phase_update_start_monotonic": phase_update_start_monotonic,
+                        "servo_readback_start_monotonic": readback_start_mono,
+                        "servo_readback_end_monotonic": readback_end_mono,
+                        "record_monotonic": record_monotonic,
                     },
-                },
-                "gyro": {
-                    "x": round(self._ang_vel[0], 4),
-                    "y": round(self._ang_vel[1], 4),
-                    "z": round(self._ang_vel[2], 4),
-                },
-                "accel_raw": {
-                    "x": round(self._accel_body[0], 4),
-                    "y": round(self._accel_body[1], 4),
-                    "z": round(self._accel_body[2], 4),
-                },
-                "vel_est": {
-                    "x": round(self._lin_vel[0], 4),
-                    "y": round(self._lin_vel[1], 4),
-                    "z": round(self._lin_vel[2], 4),
-                },
-                "velocity_source": self._velocity_source,
-                "cmd": {
-                    "vx": round(self.cmd_vx, 4),
-                    "vy": round(self.cmd_vy, 4),
-                    "yaw": round(self.cmd_yaw, 4),
-                    "yaw_trim": round(self._yaw_trim, 4),
-                    "target_vx": round(self.target_vx, 4),
-                    "target_vy": round(self.target_vy, 4),
-                    "target_yaw": round(self.target_yaw, 4),
-                },
-                "joints": {
-                    name: {
-                        "pos": round(self._joint_pos[i], 4),
-                        "vel": round(self._joint_vel[i], 4),
-                        "cmd": round(ctrl_policy[i], 4),
-                        "cmd_cpg_raw": round(ctrl_cpg_raw[i], 4),
-                        "cmd_hw": round(
-                            ctrl_policy[i] + float(self._neutral_offsets[i]), 4
-                        ),
-                    }
-                    for i, name in enumerate(self._joint_names)
-                },
-                "pwm_cmd": pwm_log,
-                "servo_readback_poll": {
-                    "enabled": False,
-                    "attempted": False,
-                    "servo_id": poll_sid,
-                    "success": None,
-                    "error": None,
-                },
-                "pwm_actual": {
-                    str(sid): v
-                    for sid, v in self._servo_actual_pwm.items()
-                    if v is not None
-                },
-                # Matched command/readback snapshots are the valid signal for
-                # servo tracking. `pwm_delta` below remains the current-target vs
-                # cached-readback difference and may include round-robin staleness.
-                "pwm_readback": (
-                    {
-                        str(sid): {
-                            "actual_pwm": self._servo_actual_pwm[sid],
-                            "target_pwm_at_readback": self._servo_cmd_at_readback[sid],
-                            "error_pwm_at_readback": (
-                                int(self._servo_cmd_at_readback[sid])
-                                - int(self._servo_actual_pwm[sid])
-                                if self._servo_cmd_at_readback[sid] is not None
-                                and self._servo_actual_pwm[sid] is not None
-                                else None
-                            ),
-                            "age_steps": (
-                                step - self._servo_readback_step[sid]
-                                if self._servo_readback_step[sid] is not None
-                                else None
-                            ),
-                            "age_s": (
-                                round(
-                                    record_monotonic
-                                    - self._servo_readback_monotonic[sid],
-                                    4,
-                                )
-                                if self._servo_readback_monotonic[sid] is not None
-                                else None
-                            ),
-                            "sequence": self._servo_readback_seq[sid],
-                        }
-                        for sid in range(1, 13)
-                    }
-                    if not self.sim
-                    else {}
-                ),
-                "pwm_delta": (
-                    {
-                        str(sid): int(pwm_log.get(str(sid), 0))
-                        - (
-                            self._servo_actual_pwm.get(sid)
-                            or int(pwm_log.get(str(sid), 0))
-                        )
-                        for sid in SERVO_ID_LOG
-                    }
-                    if not self.sim
-                    else {}
-                ),
-                "pwm_range": (
-                    {
-                        str(sid): {
-                            "min": self._pwm_min[sid],
-                            "max": self._pwm_max[sid],
-                            "span": self._pwm_max[sid] - self._pwm_min[sid],
-                        }
-                        for sid in range(1, 13)
-                    }
-                    if not self.sim
-                    else {}
-                ),
-                "action": {
-                    "raw": [round(float(v), 4) for v in action],
-                    "bounded": [round(float(v), 4) for v in action],
-                    "policy_logits": [round(float(v), 4) for v in action_logit],
-                    "thigh_amp": [round(float(v), 4) for v in thigh_amp_new],
-                    "hip_signed": [round(float(v), 4) for v in hip_signed_new],
-                    "calf_amp": [round(float(v), 4) for v in calf_amp_new],
-                    "thigh_offset": [round(float(v), 4) for v in thigh_offset_new],
-                    "ctrl": [round(float(v), 4) for v in ctrl],
-                    "saturation_frac": round(action_sat_frac, 3),
-                },
-                "cpg": {
-                    "gait": "TROT",
-                    "phase_clock": "fixed_configured_dt_per_policy_step",
-                    "phase_advanced": not _in_prepos,
-                    "phase_dt_configured_s": self._dt_ctrl if not _in_prepos else 0.0,
-                    "phase_update_wall_interval_s": phase_update_wall_dt_s,
-                    "phase_angle_rad_per_leg": {
-                        leg: round(float(angle), 6)
-                        for leg, angle in cpg_phase_angles.items()
+                    "loop_interval_valid": step_gap_ms is not None,
+                    "imu": {
+                        "roll_deg": round(math.degrees(self._rpy[0]), 4),
+                        "pitch_deg": round(math.degrees(self._rpy[1]), 4),
+                        "yaw_deg": round(math.degrees(self._rpy[2]), 4),
+                        "quat": {
+                            "w": round(self._quat[0], 6),
+                            "x": round(self._quat[1], 6),
+                            "y": round(self._quat[2], 6),
+                            "z": round(self._quat[3], 6),
+                        },
                     },
-                    "omega_rad_s": round(float(omega_blend), 4),
-                    "freq_hz": round(float(omega_blend) / (2 * math.pi), 3),
-                    "theta_per_leg": {
-                        leg: {
-                            "hip": round(float(theta_trot[IDX[leg][0]]), 4),
-                            "thigh": round(float(theta_trot[IDX[leg][1]]), 4),
-                            "calf": round(float(theta_trot[IDX[leg][2]]), 4),
-                            # The CPG convention uses positive calf phase for swing.
-                            "stance": bool(theta_trot[IDX[leg][2]] <= 0.0),
-                        }
-                        for leg in LEG_ORDER
+                    "gyro": {
+                        "x": round(self._ang_vel[0], 4),
+                        "y": round(self._ang_vel[1], 4),
+                        "z": round(self._ang_vel[2], 4),
                     },
-                },
-                "latency_ms": {
-                    "loop_start_to_start": (
-                        round(step_gap_ms, 3) if step_gap_ms is not None else None
-                    ),
-                    "cpg_phase_step": round(phase_step_ms, 3),
-                    "prop_frame_and_ve_history": round(prop_frame_ms, 3),
-                    "inference": round(inference_ms, 3),
-                    "velocity_update": round(velocity_update_ms, 3),
-                    "observation_build_and_normalize": round(observation_build_ms, 3),
-                    "action_prepare": round(action_prepare_ms, 3),
-                    "command_publish": round(command_publish_ms, 3),
-                    "servo_readback": round(readback_ms, 3),
-                    "loop_start_to_command_publish_end": round(step_ms, 3),
-                    "runtime_health_sample": round(runtime_health_ms, 3),
-                    "pwm_prepare": round(pwm_prepare_ms, 3),
-                    "recovery_gate": round(recovery_gate_ms, 3),
-                    "previous_verbose_log": round(previous_verbose_log_ms, 3),
-                    "previous_json_encode": round(previous_json_encode_ms, 3),
-                    "previous_json_write_flush": round(previous_json_write_flush_ms, 3),
-                    "previous_rate_sleep": round(previous_rate_sleep_ms, 3),
-                },
-                "previous_iteration_timing_scope": "previous loop; excludes current row serialization/write",
-                "velocity_estimator": {
-                    "use_learned_ve": self.use_learned_ve,
-                    "model_loaded": self._ve_model is not None,
-                    "history_steps": len(self._ve_hist),
-                    "history_required_steps": VE_HIST_LEN,
+                    "accel_raw": {
+                        "x": round(self._accel_body[0], 4),
+                        "y": round(self._accel_body[1], 4),
+                        "z": round(self._accel_body[2], 4),
+                    },
+                    "vel_est": {
+                        "x": round(self._lin_vel[0], 4),
+                        "y": round(self._lin_vel[1], 4),
+                        "z": round(self._lin_vel[2], 4),
+                    },
                     "velocity_source": self._velocity_source,
-                },
-                "execution_diagnostics": self._diagnostics_snapshot(),
-                "observation": {
-                    "raw": [round(float(value), 6) for value in obs],
-                    "normalized": [round(float(value), 6) for value in obs_norm],
-                },
-                "system_health": runtime_health,
-                "recovery_mode": self._recovery_active,
-                "lidar": {
-                    "received": self._lidar_recv,
-                    "scan_age_s": (
-                        round(time.time() - self._lidar_stamp, 4)
-                        if self._lidar_stamp > 0.0
-                        else None
+                    "cmd": {
+                        "vx": round(self.cmd_vx, 4),
+                        "vy": round(self.cmd_vy, 4),
+                        "yaw": round(self.cmd_yaw, 4),
+                        "yaw_trim": round(self._yaw_trim, 4),
+                        "target_vx": round(self.target_vx, 4),
+                        "target_vy": round(self.target_vy, 4),
+                        "target_yaw": round(self.target_yaw, 4),
+                    },
+                    "joints": {
+                        name: {
+                            "pos": round(self._joint_pos[i], 4),
+                            "vel": round(self._joint_vel[i], 4),
+                            "cmd": round(ctrl_policy[i], 4),
+                            "cmd_cpg_raw": round(ctrl_cpg_raw[i], 4),
+                            "cmd_hw": round(
+                                ctrl_policy[i] + float(self._neutral_offsets[i]), 4
+                            ),
+                        }
+                        for i, name in enumerate(self._joint_names)
+                    },
+                    "pwm_cmd": pwm_log,
+                    "pwm_unclamped": (
+                        {
+                            str(sid): int(p)
+                            for sid, p in zip(SERVO_ID_LOG, self._last_pwm_unclamped)
+                        }
+                        if not self.sim
+                        else {}
                     ),
-                    "min_clearance_m": (
-                        round(float(self._lidar_min_clr), 4)
-                        if self._lidar_recv
-                        else None
+                    "calf_clipped": (
+                        dict(self._last_calf_clip_flags) if not self.sim else {}
                     ),
-                    "min_front_m": (
-                        round(float(self._lidar_min_front), 4)
-                        if self._lidar_recv
-                        else None
+                    "servo_readback_poll": {
+                        "enabled": False,
+                        "attempted": False,
+                        "servo_id": poll_sid,
+                        "success": None,
+                        "error": None,
+                    },
+                    "pwm_actual": {
+                        str(sid): v
+                        for sid, v in self._servo_actual_pwm.items()
+                        if v is not None
+                    },
+                    # Matched command/readback snapshots are the valid signal for
+                    # servo tracking. `pwm_delta` below remains the current-target vs
+                    # cached-readback difference and may include round-robin staleness.
+                    "pwm_readback": (
+                        {
+                            str(sid): {
+                                "actual_pwm": self._servo_actual_pwm[sid],
+                                "target_pwm_at_readback": self._servo_cmd_at_readback[
+                                    sid
+                                ],
+                                "error_pwm_at_readback": (
+                                    int(self._servo_cmd_at_readback[sid])
+                                    - int(self._servo_actual_pwm[sid])
+                                    if self._servo_cmd_at_readback[sid] is not None
+                                    and self._servo_actual_pwm[sid] is not None
+                                    else None
+                                ),
+                                "age_steps": (
+                                    step - self._servo_readback_step[sid]
+                                    if self._servo_readback_step[sid] is not None
+                                    else None
+                                ),
+                                "age_s": (
+                                    round(
+                                        record_monotonic
+                                        - self._servo_readback_monotonic[sid],
+                                        4,
+                                    )
+                                    if self._servo_readback_monotonic[sid] is not None
+                                    else None
+                                ),
+                                "sequence": self._servo_readback_seq[sid],
+                            }
+                            for sid in range(1, 13)
+                        }
+                        if not self.sim
+                        else {}
                     ),
-                    "min_left_m": (
-                        round(float(self._lidar_min_left), 4)
-                        if self._lidar_recv
-                        else None
+                    "pwm_delta": (
+                        {
+                            str(sid): int(pwm_log.get(str(sid), 0))
+                            - (
+                                self._servo_actual_pwm.get(sid)
+                                or int(pwm_log.get(str(sid), 0))
+                            )
+                            for sid in SERVO_ID_LOG
+                        }
+                        if not self.sim
+                        else {}
                     ),
-                    "min_right_m": (
-                        round(float(self._lidar_min_right), 4)
-                        if self._lidar_recv
-                        else None
+                    "pwm_range": (
+                        {
+                            str(sid): {
+                                "min": self._pwm_min[sid],
+                                "max": self._pwm_max[sid],
+                                "span": self._pwm_max[sid] - self._pwm_min[sid],
+                            }
+                            for sid in range(1, 13)
+                        }
+                        if not self.sim
+                        else {}
                     ),
-                    "too_close_caution": (
-                        bool(self._lidar_min_clr < 0.60)
-                        if self._lidar_recv
-                        else False
-                    ),
-                    "collision_alert": (
-                        bool(self._lidar_min_clr < 0.22)
-                        if self._lidar_recv
-                        else False
-                    ),
-                    "sectors_36_m": (
-                        [round(float(v), 3) for v in self._lidar_sectors_36]
-                        if self._lidar_recv
-                        else None
-                    ),
-                },
-                "stamps": {
-                    "imu": round(self._imu_stamp, 6),
-                    "js": round(self._js_stamp, 6),
-                    "scan": round(self._lidar_stamp, 6),
-                    "imu_age_s": (
-                        round(record_ros_time - self._imu_stamp, 6)
-                        if self._imu_stamp > 0.0
-                        else None
-                    ),
-                    "js_age_s": (
-                        round(record_ros_time - self._js_stamp, 6)
-                        if self._js_stamp > 0.0
-                        else None
-                    ),
-                },
-            }
+                    "action": {
+                        "raw": [round(float(v), 4) for v in action],
+                        "bounded": [round(float(v), 4) for v in action],
+                        "policy_logits": [round(float(v), 4) for v in action_logit],
+                        "thigh_amp": [round(float(v), 4) for v in thigh_amp_new],
+                        "hip_signed": [round(float(v), 4) for v in hip_signed_new],
+                        "calf_amp": [round(float(v), 4) for v in calf_amp_new],
+                        "thigh_offset": [round(float(v), 4) for v in thigh_offset_new],
+                        "ctrl": [round(float(v), 4) for v in ctrl],
+                        "saturation_frac": round(action_sat_frac, 3),
+                    },
+                    "cpg": {
+                        "gait": "TROT",
+                        "phase_clock": "fixed_configured_dt_per_policy_step",
+                        "phase_advanced": not _in_prepos,
+                        "phase_dt_configured_s": (
+                            self._dt_ctrl if not _in_prepos else 0.0
+                        ),
+                        "phase_update_wall_interval_s": phase_update_wall_dt_s,
+                        "phase_angle_rad_per_leg": {
+                            leg: round(float(angle), 6)
+                            for leg, angle in cpg_phase_angles.items()
+                        },
+                        "omega_rad_s": round(float(omega_blend), 4),
+                        "freq_hz": round(float(omega_blend) / (2 * math.pi), 3),
+                        "theta_per_leg": {
+                            leg: {
+                                "hip": round(float(theta_trot[IDX[leg][0]]), 4),
+                                "thigh": round(float(theta_trot[IDX[leg][1]]), 4),
+                                "calf": round(float(theta_trot[IDX[leg][2]]), 4),
+                                # The CPG convention uses positive calf phase for swing.
+                                "stance": bool(theta_trot[IDX[leg][2]] <= 0.0),
+                            }
+                            for leg in LEG_ORDER
+                        },
+                    },
+                    "latency_ms": {
+                        "loop_start_to_start": (
+                            round(step_gap_ms, 3) if step_gap_ms is not None else None
+                        ),
+                        "cpg_phase_step": round(phase_step_ms, 3),
+                        "prop_frame_and_ve_history": round(prop_frame_ms, 3),
+                        "inference": round(inference_ms, 3),
+                        "velocity_update": round(velocity_update_ms, 3),
+                        "observation_build_and_normalize": round(
+                            observation_build_ms, 3
+                        ),
+                        "action_prepare": round(action_prepare_ms, 3),
+                        "command_publish": round(command_publish_ms, 3),
+                        "servo_readback": round(readback_ms, 3),
+                        "loop_start_to_command_publish_end": round(step_ms, 3),
+                        "runtime_health_sample": round(runtime_health_ms, 3),
+                        "pwm_prepare": round(pwm_prepare_ms, 3),
+                        "recovery_gate": round(recovery_gate_ms, 3),
+                        "previous_verbose_log": round(previous_verbose_log_ms, 3),
+                        "previous_json_encode": round(previous_json_encode_ms, 3),
+                        "previous_json_write_flush": round(
+                            previous_json_write_flush_ms, 3
+                        ),
+                        "previous_rate_sleep": round(previous_rate_sleep_ms, 3),
+                    },
+                    "previous_iteration_timing_scope": "previous loop; excludes current row serialization/write",
+                    "velocity_estimator": {
+                        "use_learned_ve": self.use_learned_ve,
+                        "model_loaded": self._ve_model is not None,
+                        "history_steps": len(self._ve_hist),
+                        "history_required_steps": VE_HIST_LEN,
+                        "velocity_source": self._velocity_source,
+                    },
+                    "execution_diagnostics": self._diagnostics_snapshot(),
+                    "observation": {
+                        "raw": [round(float(value), 6) for value in obs],
+                        "normalized": [round(float(value), 6) for value in obs_norm],
+                    },
+                    "system_health": runtime_health,
+                    "recovery_mode": self._recovery_active,
+                    "lidar": {
+                        "received": self._lidar_recv,
+                        "scan_age_s": (
+                            round(time.time() - self._lidar_stamp, 4)
+                            if self._lidar_stamp > 0.0
+                            else None
+                        ),
+                        "min_clearance_m": (
+                            round(float(self._lidar_min_clr), 4)
+                            if self._lidar_recv
+                            else None
+                        ),
+                        "min_front_m": (
+                            round(float(self._lidar_min_front), 4)
+                            if self._lidar_recv
+                            else None
+                        ),
+                        "min_left_m": (
+                            round(float(self._lidar_min_left), 4)
+                            if self._lidar_recv
+                            else None
+                        ),
+                        "min_right_m": (
+                            round(float(self._lidar_min_right), 4)
+                            if self._lidar_recv
+                            else None
+                        ),
+                        "too_close_caution": (
+                            bool(self._lidar_min_clr < 0.60)
+                            if self._lidar_recv
+                            else False
+                        ),
+                        "collision_alert": (
+                            bool(self._lidar_min_clr < 0.22)
+                            if self._lidar_recv
+                            else False
+                        ),
+                        "sectors_36_m": (
+                            [round(float(v), 3) for v in self._lidar_sectors_36]
+                            if self._lidar_recv
+                            else None
+                        ),
+                    },
+                    "stamps": {
+                        "imu": round(self._imu_stamp, 6),
+                        "js": round(self._js_stamp, 6),
+                        "scan": round(self._lidar_stamp, 6),
+                        "imu_age_s": (
+                            round(record_ros_time - self._imu_stamp, 6)
+                            if self._imu_stamp > 0.0
+                            else None
+                        ),
+                        "js_age_s": (
+                            round(record_ros_time - self._js_stamp, 6)
+                            if self._js_stamp > 0.0
+                            else None
+                        ),
+                    },
+                }
                 if self._lidar_recv:
                     if self._lidar_min_clr < 0.60:
                         self._lidar_caution_steps += 1
@@ -3506,7 +3760,11 @@ class PugRLNode:
                 pitch_d = math.degrees(self._rpy[1])
                 lidar_str = (
                     f" | clr={self._lidar_min_clr:.2f}m(F={self._lidar_min_front:.2f}m)"
-                    + (" [COLLISION!]" if self._lidar_min_clr < 0.22 else (" [TOO CLOSE]" if self._lidar_min_clr < 0.60 else ""))
+                    + (
+                        " [COLLISION!]"
+                        if self._lidar_min_clr < 0.22
+                        else (" [TOO CLOSE]" if self._lidar_min_clr < 0.60 else "")
+                    )
                     if self._lidar_recv
                     else ""
                 )
@@ -3584,6 +3842,19 @@ class PugRLNode:
                     "too_close_caution_steps": self._lidar_caution_steps,
                     "collision_alert_steps": self._lidar_collision_steps,
                 },
+                "calf_clip_summary": {
+                    leg: {
+                        "lift_clipped_steps": int(cnts["lift"]),
+                        "lift_clipped_frac": round(
+                            float(cnts["lift"]) / max(1, step), 4
+                        ),
+                        "stance_clipped_steps": int(cnts["stance"]),
+                        "stance_clipped_frac": round(
+                            float(cnts["stance"]) / max(1, step), 4
+                        ),
+                    }
+                    for leg, cnts in self._calf_clip_counts.items()
+                },
                 "last_json_encode_ms": previous_json_encode_ms,
                 "last_json_write_flush_ms": previous_json_write_flush_ms,
                 "last_rate_sleep_ms": previous_rate_sleep_ms,
@@ -3649,9 +3920,16 @@ if __name__ == "__main__":
         if node is not None:
             if hasattr(node, "_log_worker_stop") and node._log_worker_stop is not None:
                 node._log_worker_stop.set()
-            if hasattr(node, "_log_worker_thread") and node._log_worker_thread is not None:
+            if (
+                hasattr(node, "_log_worker_thread")
+                and node._log_worker_thread is not None
+            ):
                 node._log_worker_thread.join(timeout=1.0)
-            if hasattr(node, "_log_file") and node._log_file and not node._log_file.closed:
+            if (
+                hasattr(node, "_log_file")
+                and node._log_file
+                and not node._log_file.closed
+            ):
                 try:
                     node._log_file.flush()
                     node._log_file.close()

@@ -35,7 +35,7 @@
   <arg name="cmd_vy"        default="0.0"/>
   <arg name="cmd_yaw"       default="0.0"/>
   <!-- yaw_trim: Feedforward trim (rad/s) added to CPG steering during forward motion to cancel natural chassis CCW drift -->
-  <arg name="yaw_trim"      default="-0.10"/>
+  <arg name="yaw_trim"      default="-0.034"/>
   <arg name="use_dynamic_cmd_vel" default="false"/>
   <arg name="cmd_vel_timeout"     default="1.0"/>
   <!-- ONNX policy is MLP, not recurrent -->
@@ -46,11 +46,29 @@
   <arg name="open_loop_gait" default="trot"/>
   <!-- Trot period in seconds: 1.25s default matches model_1800.pt training (0.80 Hz, 10-step swing) -->
   <arg name="trot_period_s" default="1.25"/>
-  <!-- Trot duty factor: 0.60 yields exactly 50ms (1 control step) of 4-leg support overlap -->
-  <arg name="trot_duty_factor" default="0.60"/>
-  <!-- Calf swing limits must match the PMTG training configuration. -->
-  <arg name="calf_swing_limit_front" default="0.38"/>
-  <arg name="calf_swing_limit_rear"  default="0.32"/>
+  <!-- Trot duty factor: 0.60 yields 50ms 4-leg contact overlap (matching training CPG) -->
+  <arg name="trot_duty_factor"      default="0.60"/>
+  <arg name="rear_trot_duty_factor" default="0.60"/>
+  <!-- Smooth per-pair calf amplitude scaling (keeps sinusoidal profile, lowers front lift & landing impact) -->
+  <arg name="calf_scale_front"        default="0.58"/>
+  <arg name="calf_scale_rear"         default="0.70"/>
+  <!-- Calf swing/stance control limits (training bounds; unclipped with default scaling) -->
+  <arg name="calf_swing_limit_front"  default="0.38"/>
+  <arg name="calf_swing_limit_rear"   default="0.32"/>
+  <arg name="calf_stance_limit_front" default="0.20"/>
+  <arg name="calf_stance_limit_rear"  default="0.20"/>
+  <!-- Stance PWM margin around 500 neutral (5.0 -> [495, 505] stance clamp for roll/pitch stability) -->
+  <arg name="calf_stance_pwm_margin"  default="5.0"/>
+  <!-- Gait swing phase warp preserving fixed 1.25s period: >0 speeds up swing and extends 4-leg stance -->
+  <arg name="cpg_swing_phase_warp"    default="0.40"/>
+  <!-- Extra calf phase lead beyond nominal 90 deg coupling (deg): >0 lifts calf earlier at swing onset -->
+  <arg name="calf_extra_lead_deg"     default="12.0"/>
+  <!-- Calf neutral-slowdown exponential warp: 0.0 disables; >0 moves slower near neutral and faster far from neutral -->
+  <arg name="calf_excursion_warp"      default="0.0"/>
+  <arg name="calf_excursion_warp_mode" default="symmetric"/>
+  <!-- Optional shifted calf neutrals (PWM counts around 500; 0.0 keeps neutral at 500) -->
+  <arg name="calf_neutral_shift_front_pwm" default="0.0"/>
+  <arg name="calf_neutral_shift_rear_pwm"  default="0.0"/>
   <!-- Multiplicative CPG frequency scale (applies in both RL and open-loop modes) -->
   <arg name="cpg_omega_scale" default="1.0"/>
   <!-- Legacy open_loop_omega_scale alias kept for backward compatibility -->
@@ -91,9 +109,21 @@
     <param name="open_loop"     value="$(arg open_loop)"/>
     <param name="open_loop_gait" value="$(arg open_loop_gait)"/>
     <param name="trot_period_s" value="$(arg trot_period_s)"/>
-    <param name="trot_duty_factor" value="$(arg trot_duty_factor)"/>
-    <param name="calf_swing_limit_front" value="$(arg calf_swing_limit_front)"/>
-    <param name="calf_swing_limit_rear"  value="$(arg calf_swing_limit_rear)"/>
+    <param name="trot_duty_factor"      value="$(arg trot_duty_factor)"/>
+    <param name="rear_trot_duty_factor" value="$(arg rear_trot_duty_factor)"/>
+    <param name="calf_scale_front"        value="$(arg calf_scale_front)"/>
+    <param name="calf_scale_rear"         value="$(arg calf_scale_rear)"/>
+    <param name="calf_swing_limit_front"  value="$(arg calf_swing_limit_front)"/>
+    <param name="calf_swing_limit_rear"   value="$(arg calf_swing_limit_rear)"/>
+    <param name="calf_stance_limit_front" value="$(arg calf_stance_limit_front)"/>
+    <param name="calf_stance_limit_rear"  value="$(arg calf_stance_limit_rear)"/>
+    <param name="calf_stance_pwm_margin"  value="$(arg calf_stance_pwm_margin)"/>
+    <param name="cpg_swing_phase_warp"    value="$(arg cpg_swing_phase_warp)"/>
+    <param name="calf_extra_lead_deg"     value="$(arg calf_extra_lead_deg)"/>
+    <param name="calf_excursion_warp"      value="$(arg calf_excursion_warp)"/>
+    <param name="calf_excursion_warp_mode" value="$(arg calf_excursion_warp_mode)"/>
+    <param name="calf_neutral_shift_front_pwm" value="$(arg calf_neutral_shift_front_pwm)"/>
+    <param name="calf_neutral_shift_rear_pwm"  value="$(arg calf_neutral_shift_rear_pwm)"/>
     <param name="cpg_omega_scale" value="$(arg cpg_omega_scale)"/>
     <param name="open_loop_omega_scale" value="$(arg open_loop_omega_scale)"/>
     <param name="enable_recovery_gate" value="$(arg enable_recovery_gate)"/>

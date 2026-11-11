@@ -22,6 +22,20 @@
   <arg name="enable_avoidance"    default="true"/>
   <arg name="enable_heading_lock" default="true"/>
   <arg name="enable_recovery_gate" default="false"/>
+  <arg name="rear_trot_duty_factor"   default="0.60"/>
+  <arg name="calf_scale_front"        default="0.58"/>
+  <arg name="calf_scale_rear"         default="0.70"/>
+  <arg name="calf_swing_limit_front"  default="0.38"/>
+  <arg name="calf_swing_limit_rear"   default="0.32"/>
+  <arg name="calf_stance_limit_front" default="0.20"/>
+  <arg name="calf_stance_limit_rear"  default="0.20"/>
+  <arg name="calf_stance_pwm_margin"  default="5.0"/>
+  <arg name="cpg_swing_phase_warp"    default="0.40"/>
+  <arg name="calf_extra_lead_deg"     default="12.0"/>
+  <arg name="calf_excursion_warp"      default="0.0"/>
+  <arg name="calf_excursion_warp_mode" default="symmetric"/>
+  <arg name="calf_neutral_shift_front_pwm" default="0.0"/>
+  <arg name="calf_neutral_shift_rear_pwm"  default="0.0"/>
 
   <!-- 1. Stock Factory LiDAR Driver (Oradar MS200 @ 230400 baud on /dev/lidar -> /scan) -->
   <include file="$(find pug_peripherals)/launch/lidar.launch"/>
@@ -33,8 +47,22 @@
     <arg name="cmd_vel_timeout"      value="0.5"/>
     <arg name="cmd_vx"               value="$(arg target_vx)"/>
     <arg name="cmd_vy"               value="$(arg target_vy)"/>
-    <arg name="yaw_trim"             value="-0.10"/>
+    <arg name="yaw_trim"             value="-0.1"/>
     <arg name="enable_recovery_gate" value="$(arg enable_recovery_gate)"/>
+    <arg name="rear_trot_duty_factor"   value="$(arg rear_trot_duty_factor)"/>
+    <arg name="calf_scale_front"        value="$(arg calf_scale_front)"/>
+    <arg name="calf_scale_rear"         value="$(arg calf_scale_rear)"/>
+    <arg name="calf_swing_limit_front"  value="$(arg calf_swing_limit_front)"/>
+    <arg name="calf_swing_limit_rear"   value="$(arg calf_swing_limit_rear)"/>
+    <arg name="calf_stance_limit_front" value="$(arg calf_stance_limit_front)"/>
+    <arg name="calf_stance_limit_rear"  value="$(arg calf_stance_limit_rear)"/>
+    <arg name="calf_stance_pwm_margin"  value="$(arg calf_stance_pwm_margin)"/>
+    <arg name="cpg_swing_phase_warp"    value="$(arg cpg_swing_phase_warp)"/>
+    <arg name="calf_extra_lead_deg"     value="$(arg calf_extra_lead_deg)"/>
+    <arg name="calf_excursion_warp"      value="$(arg calf_excursion_warp)"/>
+    <arg name="calf_excursion_warp_mode" value="$(arg calf_excursion_warp_mode)"/>
+    <arg name="calf_neutral_shift_front_pwm" value="$(arg calf_neutral_shift_front_pwm)"/>
+    <arg name="calf_neutral_shift_rear_pwm"  value="$(arg calf_neutral_shift_rear_pwm)"/>
   </include>
 
   <!-- 3. Stage 2 High-Level Navigation Controller (Pinned to CPU cores 2,3, running in rl_venv) -->
