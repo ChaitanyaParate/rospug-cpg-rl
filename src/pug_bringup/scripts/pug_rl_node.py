@@ -688,9 +688,8 @@ class PugRLNode:
         self.open_loop_gait = rospy.get_param("~open_loop_gait", "trot")
 
         # CPG cadence configuration:
-        # Default trot_period_s: 1.25s (0.80 Hz cadence, 10 steps swing at 20 Hz / 500ms),
-        # matching model_1800.pt training parameters and preventing phase-lag stumbling.
-        self._trot_period_s = float(rospy.get_param("~trot_period_s", 1.25))
+        # Default trot_period_s: 0.90s (1.11 Hz cadence, 360ms swing at 20 Hz).
+        self._trot_period_s = float(rospy.get_param("~trot_period_s", 0.9))
         if not 0.20 <= self._trot_period_s <= 3.0:
             raise ValueError("~trot_period_s must be within [0.20, 3.0] seconds")
 

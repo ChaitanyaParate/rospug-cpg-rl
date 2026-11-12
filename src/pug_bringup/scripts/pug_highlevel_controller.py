@@ -46,6 +46,15 @@ def wrap_to_pi(angle: float) -> float:
     return math.atan2(math.sin(angle), math.cos(angle))
 
 
+def _apply_deadband(value: float, deadband: float) -> float:
+    """Zero small commands inside [-deadband, +deadband] with soft shrinkage outside."""
+    if deadband <= 0.0:
+        return value
+    if abs(value) <= deadband:
+        return 0.0
+    return math.copysign(abs(value) - deadband, value)
+
+
 class PugHighLevelController:
     def __init__(self):
         rospy.init_node("pug_highlevel_controller", anonymous=False)
@@ -80,6 +89,23 @@ class PugHighLevelController:
         self.stop_dist = float(rospy.get_param("~stop_dist", 0.22))  # Hard reflex stop
         self.lidar_height = float(rospy.get_param("~lidar_height", 0.191))
         self.lidar_max_dist = float(rospy.get_param("~lidar_max_dist", 2.5))
+        # Clear-corridor deadband for neural mode: when front & side clearances exceed
+        # caution distance, suppress idle lateral crabbing wobble and yaw drift bias.
+        self.neural_clear_dist = float(
+            rospy.get_param("~neural_clear_dist", self.clearance_dist)
+        )
+        if self.neural_clear_dist < 0.0:
+            raise ValueError("~neural_clear_dist must be >= 0.0")
+        self.neural_clear_vy_deadband = float(
+            rospy.get_param("~neural_clear_vy_deadband", self.max_vy)
+        )
+        if self.neural_clear_vy_deadband < 0.0:
+            raise ValueError("~neural_clear_vy_deadband must be >= 0.0")
+        self.neural_clear_yaw_deadband = float(
+            rospy.get_param("~neural_clear_yaw_deadband", 0.25)
+        )
+        if self.neural_clear_yaw_deadband < 0.0:
+            raise ValueError("~neural_clear_yaw_deadband must be >= 0.0")
 
         # Classical mode PID gains
         self.heading_kp = float(rospy.get_param("~heading_kp", 1.5))
@@ -246,6 +272,23 @@ class PugHighLevelController:
 
     # ── Step Computations ─────────────────────────────────────────────────────
 
+    def _filter_clear_corridor_cmd(
+        self,
+        raw_vy: float,
+        raw_wz: float,
+        d_front: float,
+        d_left: float,
+        d_right: float,
+    ) -> tuple[float, float]:
+        """Suppress lateral wobble and yaw drift bias when all clearances exceed caution distance."""
+        clear_dist = self.neural_clear_dist
+        if d_front > clear_dist and d_left > clear_dist and d_right > clear_dist:
+            return (
+                _apply_deadband(raw_vy, self.neural_clear_vy_deadband),
+                _apply_deadband(raw_wz, self.neural_clear_yaw_deadband),
+            )
+        return raw_vy, raw_wz
+
     def _compute_neural_step(self) -> Twist:
         """Evaluates Stage 2B ONNX Navigation Policy (at 4 Hz) and applies hard safety reflexes (at 10 Hz)."""
         sectors_36, min_clr = self._extract_36_sectors()
@@ -321,6 +364,12 @@ class PugHighLevelController:
         raw_vx = min_vx + 0.5 * (math.tanh(action_logits[0]) + 1.0) * (self.max_vx - min_vx)
         raw_vy = math.tanh(action_logits[1]) * self.max_vy
         raw_wz = math.tanh(action_logits[2]) * self.max_yaw_rate
+
+        # Suppress idle lateral wobble and yaw drift bias when front & side clearances
+        # are all above the caution distance.
+        raw_vy, raw_wz = self._filter_clear_corridor_cmd(
+            raw_vy, raw_wz, d_front, d_left, d_right
+        )
 
         # Kinematic speed-turn coupling: smoothly reduce forward speed during sharp turns
         turn_ratio = abs(raw_wz) / max(self.max_yaw_rate, 1e-4)
