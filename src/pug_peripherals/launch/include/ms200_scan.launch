@@ -11,7 +11,7 @@
         <param name="angle_min"    type="double"   value="0.0" /> 	      <!--Configure minimum angle, unit degree, value range [0, 360]. Default value is "0"-->
         <param name="angle_max"    type="double"   value="360.0"/>   	    <!--Configure maximum angle, unit degree, value range [0, 360]. Default value is "360"-->
         <param name="range_min"    type="double"   value="0.05" />    	  <!--Minimum distance, in meters, Default value is "0.05"-->
-        <param name="range_max"    type="double"   value="2.5" />    	  <!--Maximum distance, in meters, set to 2.5m for Stage 2B parity-->
+        <param name="range_max"    type="double"   value="20.0" />    	  <!--Maximum distance, in meters, Default value is "20.0"-->
         <param name="clockwise"    type="bool"     value="false"/>    	  <!--Configure the direction of the point cloud. True is clockwise, and false is counterclockwise. Default value is "false"-->
         <param name="motor_speed"  type="int"      value="10" />      	  <!--Lidar speed, unit: Hz, value range: 5~15Hz. Default value is "10Hz"-->
     </node>

@@ -65,10 +65,6 @@ else
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/launch/"
     scp src/pug_bringup/CMakeLists.txt \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/"
-    scp src/pug_peripherals/config/laser_filter.yaml \
-        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_peripherals/config/"
-    scp src/pug_peripherals/launch/include/ms200_scan.launch \
-        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_peripherals/launch/include/"
 
     echo "-> Ensuring executable permissions on remote ROS nodes ..."
     ssh "${ROBOT_USER}@${ROBOT_IP}" \
