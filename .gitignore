@@ -100,3 +100,4 @@ DATA/06_obs_normaliser/*.npz
 *.npy
 scratch/
 imposters_archive/
+software/

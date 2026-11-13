@@ -65,12 +65,12 @@ HIP_AMP = 0.00  # rad lateral hip CoM shift (disabled)
 THIGH_AMP = (
     0.28  # Increased for natural fore-aft swing visibility (RL policy uses 0.35)
 )
-CALF_AMP = 0.80  # Front legs: MuJoCo test ctrl=-0.8 → Z=0.077m ✅
-CALF_STANCE_AMP_MAX = 0.50  # Keep stance flexion shallow; swing lift remains independently generated.
-CALF_SWING_LIMIT_FRONT = 0.60  # rad; conservative front-lift bound
-CALF_SWING_LIMIT_REAR = 0.70  # rad; conservative rear-lift bound
+CALF_AMP = 0.46  # Front legs: moderated to match pmtg_calf_amp_max_front (keeps nose level)
+CALF_STANCE_AMP_MAX = 0.35  # Keep stance flexion shallow; matches pmtg_calf_stance_amp_max
+CALF_SWING_LIMIT_FRONT = 0.30  # rad; moderated front-lift bound (CALF_CTRL_SAFE_LIMITS lb/lf >= 0.4583)
+CALF_SWING_LIMIT_REAR = 0.50  # rad; raised rear-lift bound (within CALF_CTRL_SAFE_LIMITS lb=0.5199, rb=0.6100)
 BACK_CALF_AMP = (
-    0.90  # Rear legs: slightly higher than front for geometry, but not aggressive
+    0.75  # Rear legs: raised to match pmtg_calf_amp_max_rear for obstacle/bump clearance
 )
 FRONT_THIGH_OFFSET = 0.0  # Disabled for simulation. Hardware uses -0.15 to compensate for rear-heavy battery.
 
@@ -82,9 +82,9 @@ GAITS = [
         "color": "\033[92m",
         "type": "Dynamic",
         "description": "Diagonal pairs (LF+RB) ↔ (RF+LB) — Hopf CPG gait_id=1",
-        "period": 1.00,  # Fast dynamic trot cadence (1.00s) to eliminate 2-leg diagonal tilt.
-        "duty_factor": 0.75,  # 75% support, 25% swing (shorter swing window)
-        "back_calf_amp": 1.20,  # rear legs need more amp; stance_hold=1.20×0.454=0.545 rad ✅
+        "period": 1.25,  # Matches cpg.py & hardware trot_period_s=1.25 (500ms nominal swing window).
+        "duty_factor": 0.60,  # 60% support, 40% swing (matches RL/HW 50ms 4-leg support overlap)
+        "back_calf_amp": 0.75,  # Matches BACK_CALF_AMP / pmtg_calf_amp_max_rear (peak 0.75*0.691 -> capped at 0.50)
     },
     {
         "name": "Walk",
@@ -515,7 +515,7 @@ class GaitVisualizer:
                     stance_cmd = min(
                         calf_offset_leg,
                         CALF_STANCE_AMP_MAX * math.sin(math.pi * (duty_factor - 0.5)),
-                        0.28,  # preserve previous stance-flexion ceiling
+                        0.20,  # match PMTG_CALF_STANCE_CTRL_LIMIT
                     )
                     ctrl[i_calf] = cs * (-stance_cmd)
 

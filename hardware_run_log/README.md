@@ -488,3 +488,36 @@ Deploys the hybrid **Kinematic CPG Prior + Symmetry-Regularized Residual RL Arch
   - `yaw_trim = -0.08`: net $\omega_z = +0.0051\text{ rad/s}$ ($+0.29^\circ/\text{s}$ drift, $+6.5^\circ$ heading error over 22.2s).
   - **`yaw_trim = -0.10`:** net $\omega_z = \mathbf{-0.0089\text{ rad/s}}$ ($\mathbf{-0.51^\circ/\text{s}}$ drift, net heading error $-13.5^\circ$ over 26.5s). Visual tracking is laser-straight. Configured as production default in `pug_rl_hw.launch`.
 
+---
+
+## Stage 2B High-Level Navigation & Gait Tuning (v159–v182)
+
+- **v159–v161 (`v159_dynamic_keys_full/`, `v160_high_level_control/`, `v161_high_level_control/`):** Dynamic omnidirectional coverage (`v159`) and initial Stage 2B neural high-level LiDAR navigation controller trials (`pug_highlevel_controller.py` + `highlevel_nav_policy.onnx`).
+- **v171–v178:** Added clear-corridor command deadband filter (`neural_clear_dist=0.65`, `neural_clear_vy_deadband=0.06`, `neural_clear_yaw_deadband=0.25`) in `pug_highlevel_controller.py` and evaluated cadence/warp sweeps (0 recovery triggers).
+- **v179–v182 (`bdf9f6fe` policy):** Evaluated rear/front `calf_scale` (`0.65`–`1.5`), `trot_period_s` (`1.1` vs `1.25`), and `thigh_offset_trim` sweeps before retraining with asymmetric rear swing (`arm1_omni_rear_swing_seed_2026`).
+
+---
+
+## Asymmetric Rear-Swing Retrain, IMU Frame Fix & Yaw Stabilization (v183–v192)
+
+Validates the **Asymmetric Rear-Swing Omnidirectional Policy (`arm1_omni_rear_swing_seed_2026`, `model_2000.pt`, sha `cb35c235`)** at `20 Hz` (`cmd_vx = 0.20 m/s`, `trot_period_s = 1.25 s`, `enable_recovery_gate = false`, **0 recoveries** across all runs) and systematically resolves three hardware sim-to-real issues:
+
+| Version | Trial(s) | Key Change | Steps (Walk) | Roll (`mean ± std`) | Pitch (`mean ± std`) | Yaw End / Trend |
+|---|---|---|---|---|---|---|
+| **[v183](v183/README.md)** | `trial1` | Unmodified policy deploy (pre-IMU-fix, `margin=5.0`) | 389 (349) | `+12.56° ± 3.89°` | `-0.95° ± 7.25°` | `+4.77°` (false roll lean) |
+| **[v184](v184_imu_fix_pre_checks/README.md)** | `trial99`, `trial100` | `_raw_imu_xy_to_ros(-y, x)` IMU `+90° CCW` fix + `15 ms` move time + `margin=10.0` (stance / short checks) | 120 / 86 | `-5.61°` / `+1.77°` | `+8.00°` / `-7.24°` | `+1.78°` / `-2.76°` |
+| **[v185](v185_imu_90ccw_fix_baseline/README.md)** | `trial101` | 25.4s walk with fixed IMU frame & `15 ms` servo move time | 507 (467) | `-0.06° ± 8.07°` | `-13.52° ± 4.53°` | `-118.35°` CCW drift |
+| **[v186](v186_rear_calf_scale_0.72/README.md)** | `trial102` | `calf_scale_rear=0.72`, `calf_swing_limit_rear=0.34`, `thigh_offset_trim_front=-0.10` | 209 (169) | `+1.42° ± 4.73°` | `-7.42° ± 3.70°` | `+8.47°` |
+| **[v187](v187_duty_0.66_rear_swing_0.28/README.md)** | `trial103` | `trot_duty_factor=0.66`, `calf_swing_limit_rear=0.28` | 206 (166) | `+0.08° ± 2.80°` | `-4.92° ± 2.59°` | `+12.99°` |
+| **[v188](v188_thigh_trim_ablation_front_0.15/README.md)** | `trial104` | Ablation `front=-0.15, rear=-0.05` (rejected) | 102 (62) | `+0.21° ± 2.90°` | `-3.95° ± 3.11°` (`-5.87°` st) | `+11.65°` |
+| **[v189](v189_balanced_trims_margin12/README.md)** | `trial105` | Balanced `front=-0.10 / rear=-0.16`, `calf_stance_pwm_margin=12.0` (`536/464`) | 300 (260) | `+1.12° ± 2.76°` | `-4.42° ± 2.33°` | `+30.03°` CCW drift |
+| **[v190](v190_long_30s_pre_yaw_fix/README.md)** | `trial106` | 30.0s baseline with persisted pitch/roll/rear-swing defaults | 600 (560) | `+1.88° ± 2.77°` | `-2.59° ± 2.35°` | **`+52.35°`** CCW drift |
+| **[v191](v191_yaw_stab_trim_0.05/README.md)** | `trial107` | 15.0s with startup Z-gyro cal, stand-up yaw zero, `k_yaw_heading=0.80`, `k_yaw_rate=0.40`, `yaw_trim=-0.05` | 300 (260) | `-0.95° ± 2.73°` | `-3.91° ± 2.40°` | **`+3.86°`** |
+| **[v192](v192_verified_30s_yaw_trim_0.07/README.md)** | `trial108` | **Verified 30.0s Production Baseline** (`yaw_trim=-0.07`, `k_yaw_heading=0.80`, `k_yaw_rate=0.40`) | 600 (560) | **`-0.22° ± 2.75°`** | **`-3.01° ± 2.38°`** | **`+1.36°`** (`+1.66° ± 1.68°`, 0% sat) |
+
+### Key Root Causes & Verified Production Fixes (`v183–v192`)
+1. **IMU `+90° CCW` Frame Mismatch (`v183 -> v185`):** Raw `Board.get_imu()` XY axes were rotated 90° (`raw +X = Left +Y_ros`, `raw +Y = Backward -X_ros`). `_raw_imu_xy_to_ros(x, y) -> (-y, x)` plus rotated `IMU_GYRO_BIAS`/`IMU_ACCEL_BIAS` eliminated the phantom `+12.56°` static roll lean (hips recentered from `515.1/517.1/484.5/482.2` to `497.8/501.2/500.8/497.9`).
+2. **Servo Interpolation & Rear-Squat / Swing Balance (`v185 -> v189`):** Reducing `bus_servo_set_position` duration to `min(0.015, self._dt)` eliminated mid-step interpolation damping, while `trot_duty_factor=0.66`, `calf_scale_rear=0.72`, `calf_swing_limit_rear=0.28`, `calf_stance_pwm_margin=12.0` (`[464..536]`), `thigh_offset_trim_front=-0.10`, and `thigh_offset_trim_rear=-0.16` equalized front/rear ground clearance (`~520 / 480` mean calf PWM) and cut roll/pitch variance (`-0.22° ± 2.75°` roll, `-3.01° ± 2.38°` pitch).
+3. **Closed-Loop Yaw Stabilization (`v190 -> v192`):** Startup calibration removes residual stationary Z-gyro bias (`_imu_gyro_z_bias`), stand-up locks `_yaw_hold_target`, and `_compute_effective_yaw()` combines feedforward `yaw_trim=-0.07` with `k_yaw_rate=0.40` (`0.45 s` LPF gyro Z) and `k_yaw_heading=0.80` (keeping `obs[2] = cmd_yaw` clean). End heading error over 30s dropped from `+52.35°` to **`+1.36°`**, with `50.00 ms` mean loop dt and `0.00%` action saturation.
+
+
