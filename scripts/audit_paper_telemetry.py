@@ -257,9 +257,9 @@ def run_telemetry_audit():
 
 def make_system_architecture_figure():
     """Generate clean Fig 0 / Page-1 System Architecture & Signal-Path Diagram."""
-    fig, ax = plt.subplots(figsize=(8.6, 2.95))
+    fig, ax = plt.subplots(figsize=(10.6, 2.28))
     ax.set_xlim(0, 12.2)
-    ax.set_ylim(0, 3.8)
+    ax.set_ylim(0.12, 3.72)
     ax.axis("off")
 
     def box(x, y, w, h, title, body, fc="#f4f7fb", ec="#2b5c8f", title_color="#1b3a5c"):
@@ -268,68 +268,72 @@ def make_system_architecture_figure():
             facecolor=fc, edgecolor=ec, linewidth=1.15
         )
         ax.add_patch(rect)
-        ax.text(x + w / 2, y + h - 0.14, title, ha="center", va="top",
+        ax.text(x + w / 2, y + h - 0.13, title, ha="center", va="top",
                 fontsize=7.3, fontweight="bold", color=title_color)
-        ax.text(x + w / 2, y + h / 2 - 0.13, body, ha="center", va="center",
-                fontsize=6.3, color="#222222", linespacing=1.24)
+        ax.text(x + w / 2, y + h / 2 - 0.14, body, ha="center", va="center",
+                fontsize=6.2, color="#222222", linespacing=1.24)
 
-    box(0.15, 2.15, 2.45, 1.35,
+    box(0.15, 2.20, 2.45, 1.38,
         "Jetson Nano (20 Hz)",
-        "ONNX PPO + Hopf CPG\n(16-dim PMTG -> 12 cmds)\nFour-bar cubic LUTs\nPWM Clamps (57-86%)",
+        "ONNX PPO + Hopf CPG\n" + r"(16-dim PMTG $\rightarrow$ 12 cmds)" + "\nFour-bar cubic LUTs\nCalf clamps (57\u201386% pinned)",
         fc="#eef4fa", ec="#2b5c8f")
 
-    box(3.30, 2.15, 2.35, 1.35,
+    box(3.30, 2.20, 2.35, 1.38,
         "STM32 + Serial Bus",
-        "500 kbps Jetson UART\n115.2 kbps servo bus\nStep-0 base t0 = 58.95 ms\n(Readback off in walking)",
+        "500 kbps Jetson UART\n115.2 kbps servo bus\n" + r"Step-0 base $t_0 = 58.95\,$ms" + "\n(Readback off in walking)",
         fc="#fff5eb", ec="#d95f02", title_color="#9a3f00")
 
-    box(6.35, 2.15, 2.50, 1.35,
+    box(6.35, 2.20, 2.50, 1.38,
         "HTS-30HS Servo",
-        "Internal pot reg. q_hat(t)\n50-ms shift + ~39 ms lag\nBR outlier: 58.9 ms lag\nPoll RTT: 20.1 ms/servo",
+        r"Internal pot reg. $\hat{q}(t)$" + "\n50-ms shift + ~39 ms lag\nBR outlier: 58.9 ms lag\nPoll RTT: 20.1 ms/servo",
         fc="#fef0f0", ec="#c0392b", title_color="#8e2018")
 
-    box(9.55, 2.15, 2.50, 1.35,
+    box(9.55, 2.20, 2.50, 1.38,
         "4-Bar Calf Linkage",
-        "True link angle q(t)\n3-5 deg pushrod deadband\n(Test 13 clinometer)\nWalking q(t) unmeasured",
+        "True link angle $q(t)$\n" + r"$3^\circ$–$5^\circ$ sweep separation" + "\n(Test 13 clinometer)\nWalking $q(t)$ unmeasured",
         fc="#f3f0fa", ec="#6c4ba6", title_color="#482c7a")
 
-    box(3.30, 0.25, 4.35, 1.25,
+    box(3.15, 0.25, 4.65, 1.25,
         r"Software Observer ($\tilde{q}(t),\,\dot{\tilde{q}}(t)$)",
-        "Replaces slow 12-joint polling (241 ms > 50 ms)\n1st-order nominal (40 ms) vs H2 2nd-order\nDiscrete bilinear IIR -> obs[12:36] (60-dim state)",
+        r"Replaces slow 12-joint polling ($241\,\mathrm{ms} > 50\,\mathrm{ms}$)" + "\n" +
+        r"1st-order nominal ($40\,\mathrm{ms}$) vs. H2 calibrated 2nd-order" + "\n" +
+        r"Discrete bilinear IIR $\rightarrow$ obs[12:36] (60-dim state)",
         fc="#eef9f1", ec="#1b9e77", title_color="#11664d")
 
     box(8.35, 0.25, 3.70, 1.25,
         "Onboard IMU + Runway Eval",
-        "~200 Hz IMU thread (roll/pitch/gyro_z)\nLoop work: 6.17-6.30 ms @ 20 Hz\nNo external mocap / no ground v_x",
+        r"~200 Hz IMU thread (roll/pitch/$\omega_z$)" + "\n" +
+        "Loop work: 6.17\u20136.30 ms @ 20 Hz\n" +
+        r"No external mocap / no ground $v_x$",
         fc="#f5f5f5", ec="#555555", title_color="#222222")
 
     kw_arrow = dict(arrowstyle="-|>", mutation_scale=10, linewidth=1.2, color="#333333")
-    ax.annotate("", xy=(3.24, 2.82), xytext=(2.66, 2.82), arrowprops=kw_arrow)
-    ax.text(2.95, 2.94, "u(t)", ha="center", va="bottom", fontsize=7.0, fontweight="bold")
+    ax.annotate("", xy=(3.24, 2.89), xytext=(2.66, 2.89), arrowprops=kw_arrow)
+    ax.text(2.95, 3.01, "$u(t)$", ha="center", va="bottom", fontsize=7.0, fontweight="bold")
 
-    ax.annotate("", xy=(6.29, 2.82), xytext=(5.71, 2.82), arrowprops=kw_arrow)
-    ax.text(6.00, 2.94, "PWM", ha="center", va="bottom", fontsize=6.6)
+    ax.annotate("", xy=(6.29, 2.89), xytext=(5.71, 2.89), arrowprops=kw_arrow)
+    ax.text(6.00, 3.01, "PWM", ha="center", va="bottom", fontsize=6.6)
 
-    ax.annotate("", xy=(9.49, 2.82), xytext=(8.91, 2.82), arrowprops=kw_arrow)
-    ax.text(9.20, 2.96, r"$\hat{q}(t)$", ha="center", va="bottom", fontsize=6.8, fontweight="bold")
+    ax.annotate("", xy=(9.49, 2.89), xytext=(8.91, 2.89), arrowprops=kw_arrow)
+    ax.text(9.20, 3.01, r"$\hat{q}(t)$", ha="center", va="bottom", fontsize=7.0, fontweight="bold")
 
-    ax.annotate("", xy=(3.24, 1.05), xytext=(1.60, 2.09),
+    ax.annotate("", xy=(3.09, 1.05), xytext=(1.60, 2.14),
                 arrowprops=dict(arrowstyle="-|>", mutation_scale=10, linewidth=1.15,
                                 color="#1b9e77", connectionstyle="angle,angleA=-90,angleB=180,rad=6"))
-    ax.text(2.40, 1.15, "u[k] history", ha="center", va="bottom", fontsize=6.8, color="#11664d", fontweight="bold")
+    ax.text(2.35, 1.15, "$u[k]$ history", ha="center", va="bottom", fontsize=6.8, color="#11664d", fontweight="bold")
 
-    ax.annotate("", xy=(0.80, 2.09), xytext=(3.24, 0.62),
+    ax.annotate("", xy=(0.80, 2.14), xytext=(3.09, 0.62),
                 arrowprops=dict(arrowstyle="-|>", mutation_scale=10, linewidth=1.15,
                                 color="#1b9e77", connectionstyle="angle,angleA=180,angleB=90,rad=6"))
-    ax.text(1.90, 0.36, "obs[12:36] state est.", ha="center", va="bottom", fontsize=6.7, color="#11664d")
+    ax.text(1.94, 0.44, r"obs[12:36] state est.", ha="center", va="top", fontsize=6.6, color="#11664d")
 
-    ax.annotate("", xy=(7.60, 2.09), xytext=(6.60, 1.56),
+    ax.annotate("", xy=(7.55, 2.14), xytext=(6.60, 1.56),
                 arrowprops=dict(arrowstyle="<|-", mutation_scale=9, linewidth=1.0,
                                 linestyle="--", color="#c0392b"))
-    ax.text(7.85, 1.82, "Bench readback only\n(disabled in walking)", ha="left", va="center",
+    ax.text(7.52, 1.80, "Bench readback only\n(disabled in walking)", ha="left", va="center",
             fontsize=6.0, color="#8e2018")
 
-    ax.annotate("", xy=(7.71, 0.87), xytext=(8.29, 0.87),
+    ax.annotate("", xy=(7.86, 0.87), xytext=(8.29, 0.87),
                 arrowprops=dict(arrowstyle="-|>", mutation_scale=9, linewidth=1.05, color="#555555"))
 
     out_pdf = os.path.join(PAPER_FIG_DIR, "fig0_system_architecture.pdf")
@@ -342,7 +346,7 @@ def make_system_architecture_figure():
 
 def make_bottleneck_and_fk_figure(summary):
     """Generate Fig 5: Policy-vs-PWM Bottleneck & 2-Link Planar FK Foot Loops."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(7.4, 2.75), gridspec_kw={"width_ratios": [1.05, 1.15]})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.8, 1.94), gridspec_kw={"width_ratios": [1.05, 1.20], "wspace": 0.19})
 
     legs = ["FR", "FL", "BR", "BL"]
     clamp_arm4 = [summary["arms"]["arm4"]["calf_clamp_pct"][l] for l in legs]
@@ -356,18 +360,18 @@ def make_bottleneck_and_fk_figure(summary):
     ax1.bar(x + w, le1_arm4, width=w, color="#d95f02", label=r"$|\Delta\mathrm{PWM}| \leq 1$ (Arm 4)")
 
     for i in range(len(legs)):
-        ax1.text(x[i], clamp_arm4[i] + 1.5, f"{clamp_arm4[i]:.1f}%", ha="center", va="bottom", fontsize=6.4)
+        ax1.text(x[i], clamp_arm4[i] + 1.8, f"{clamp_arm4[i]:.1f}%", ha="center", va="bottom", fontsize=6.4)
     ax1.set_xticks(x)
-    ax1.set_xticklabels(["FR\n[340,505]", "FL\n[495,660]", "BR\n[470,505]", "BL\n[495,530]"])
-    ax1.set_ylim(0, 134)
+    ax1.set_xticklabels(["FR\n[340, 505]", "FL\n[495, 660]", "BR\n[470, 505]", "BL\n[495, 530]"])
+    ax1.set_ylim(0, 146)
     ax1.set_ylabel("Active Walking Steps (%)")
-    ax1.set_title("(a) Calf Clamp Pinning & PWM Deadband (36 Trials)")
+    ax1.set_title(r"(a) Calf Clamp Pinning & $|\Delta\mathrm{PWM}| \leq 1$ Plateaus (36 Trials)")
     ax1.grid(axis="y")
     ax1.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.95, fontsize=5.8)
     ax1.text(
-        0.50, 0.78,
-        r"Policy $\|\Delta a\|$: $-29.3\%$  vs  Servo $|\Delta\mathrm{PWM}|$: $-1.1\%$",
-        transform=ax1.transAxes, ha="center", va="center", fontsize=6.3,
+        0.50, 0.76,
+        r"Policy $\|\Delta a\|$: $-29.3\%$  vs.  Post-clamp $|\Delta\mathrm{PWM}|$: $-1.1\%$",
+        transform=ax1.transAxes, ha="center", va="center", fontsize=6.1,
         bbox=dict(boxstyle="round,pad=0.22", facecolor="#fff8e8", edgecolor="#c9933b", lw=0.8)
     )
 
@@ -382,12 +386,18 @@ def make_bottleneck_and_fk_figure(summary):
         ax2.plot(xp, zp, color=col, linestyle="--", linewidth=1.1, alpha=0.85, label=f"{label_prefix} pre-clamp cmd")
         ax2.plot(xo, zo, color=col, linestyle="-", linewidth=1.6, label=f"{label_prefix} post-clamp PWM")
 
-    ax2.set_xlabel("Sagittal Foot Position $x$ (cm)")
-    ax2.set_ylabel("Vertical Foot Position $z$ (cm)")
-    ax2.set_ylim(-13.4, -9.85)
-    ax2.set_title("(b) 2-Link FK Gait Loops: Pre- vs Post-Clamp (Arm 4)")
+    ax2.set_xlabel("Sagittal Foot Position $x$ [cm]")
+    ax2.set_ylabel("Vertical Foot Position $z$ [cm]")
+    ax2.set_ylim(-14.40, -9.60)
+    ax2.set_title("(b) Calibration-Based FK Loops: Pre- vs. Post-Clamp (Arm 4)")
     ax2.grid(True)
-    ax2.legend(loc="upper right", frameon=True, framealpha=0.95, fontsize=6.0)
+    ax2.legend(loc="upper right", frameon=True, framealpha=0.95, fontsize=5.9)
+    ax2.text(
+        0.03, 0.04,
+        "Static-branch FK BR $z$-exc.: loop $2.51\\rightarrow1.22\\,$cm (mean $2.54\\rightarrow1.28\\,$cm)",
+        transform=ax2.transAxes, ha="left", va="bottom", fontsize=5.6,
+        bbox=dict(boxstyle="round,pad=0.22", facecolor="white", edgecolor="#c0392b", alpha=0.94, lw=0.7)
+    )
 
     plt.tight_layout()
     out_pdf = os.path.join(PAPER_FIG_DIR, "fig5_actuator_bottleneck_fk.pdf")

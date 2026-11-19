@@ -26,7 +26,16 @@ for i in 1 2 3 4 5; do
 done
 sleep 0.5
 
-# 3. Source ROS Melodic environment
+# 3. Activate target policy ONNX pair
+POLICY_DIR="/home/hiwonder/pug/src/pug_bringup/scripts/exported/policies/${ARM_ID}_seed${SEED}"
+EXPORT_DIR="/home/hiwonder/pug/src/pug_bringup/scripts/exported"
+if [ ! -f "${POLICY_DIR}/policy.onnx" ]; then
+    echo "ERROR: Missing policy at ${POLICY_DIR}/policy.onnx"
+    exit 1
+fi
+cp -v "${POLICY_DIR}/policy.onnx"* "${EXPORT_DIR}/"
+
+# 4. Source ROS Melodic environment
 source /opt/ros/melodic/setup.bash
 source /home/hiwonder/pug/devel/setup.bash
 source /home/hiwonder/third_party/ros_ws/devel/setup.bash 2>/dev/null || true
@@ -48,4 +57,16 @@ exec roslaunch pug_bringup pug_rl_hw.launch \
     seed:="${SEED}" \
     trial:="${TRIAL}" \
     observer_type:="${OBS_TYPE}" \
-    run_duration_s:="${DURATION}"
+    run_duration_s:="${DURATION}" \
+    trot_duty_factor:=0.60 \
+    trot_period_s:=1.25 \
+    calf_scale_front:=1.00 \
+    calf_scale_rear:=1.00 \
+    calf_swing_limit_front:=0.38 \
+    calf_swing_limit_rear:=0.32 \
+    thigh_offset_trim_front:=0.0 \
+    thigh_offset_trim_rear:=0.0 \
+    yaw_trim:=0.0 \
+    k_yaw_heading:=0.0 \
+    k_yaw_rate:=0.0 \
+    k_roll:=0.35

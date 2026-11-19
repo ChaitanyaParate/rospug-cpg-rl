@@ -1,0 +1,20 @@
+{"_metadata": {"test": "step0_optical_duration_sweep", "joint": "BL_calf", "joint_type": "calf", "servo_id": 12, "duration_s": 0.05, "duration_ms": 50, "direction": "neg", "step_delta_pwm": 21, "initial_pwm": 501, "target_pwm": 479, "t_prep_mono": 146.409978494, "t_led_mono": 146.410070111, "t_write_start_mono": 146.410070736, "t_dispatch_mono": 146.420078252, "delta_led_to_dispatch_ms": 10.008140999985926, "num_samples": 19}}
+{"t_rel_ms": 9.917880000017476, "t_req_mono": 146.420081012, "t_resp_mono": 146.429996132, "read_pwm": 501, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 29.877494999993814, "t_req_mono": 146.430003423, "t_resp_mono": 146.449955747, "read_pwm": 501, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 49.87471500001561, "t_req_mono": 146.449962205, "t_resp_mono": 146.469952967, "read_pwm": 500, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 69.87313300001574, "t_req_mono": 146.469959842, "t_resp_mono": 146.489951385, "read_pwm": 498, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 89.93811499999538, "t_req_mono": 146.489958156, "t_resp_mono": 146.510016367, "read_pwm": 496, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 107.68873399999279, "t_req_mono": 146.510022877, "t_resp_mono": 146.527766986, "read_pwm": 495, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 129.87651299999925, "t_req_mono": 146.527772715, "t_resp_mono": 146.549954765, "read_pwm": 495, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 149.8646180000094, "t_req_mono": 146.549961067, "t_resp_mono": 146.56994287, "read_pwm": 494, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 169.86829699999362, "t_req_mono": 146.569949016, "t_resp_mono": 146.589946549, "read_pwm": 494, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 189.87317299999518, "t_req_mono": 146.589953215, "t_resp_mono": 146.609951425, "read_pwm": 493, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 209.89143500000296, "t_req_mono": 146.60995804, "t_resp_mono": 146.629969687, "read_pwm": 493, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 229.86662400001023, "t_req_mono": 146.629975833, "t_resp_mono": 146.649944876, "read_pwm": 494, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 249.86436500000764, "t_req_mono": 146.649951595, "t_resp_mono": 146.669942617, "read_pwm": 494, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 269.8636160000092, "t_req_mono": 146.66994918, "t_resp_mono": 146.689941868, "read_pwm": 494, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 289.93745200000376, "t_req_mono": 146.689948691, "t_resp_mono": 146.710015704, "read_pwm": 494, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 309.8828489999903, "t_req_mono": 146.710022736, "t_resp_mono": 146.729961101, "read_pwm": 494, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 329.8689750000108, "t_req_mono": 146.729967091, "t_resp_mono": 146.749947227, "read_pwm": 494, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 349.8583310000072, "t_req_mono": 146.749953998, "t_resp_mono": 146.769936583, "read_pwm": 494, "cmd_pwm": 479, "duration_ms": 50}
+{"t_rel_ms": 367.5191560000144, "t_req_mono": 146.769942364, "t_resp_mono": 146.787597408, "read_pwm": 494, "cmd_pwm": 479, "duration_ms": 50}

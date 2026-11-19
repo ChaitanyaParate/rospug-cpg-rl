@@ -35,7 +35,7 @@
   <arg name="cmd_vy"        default="0.0"/>
   <arg name="cmd_yaw"       default="0.0"/>
   <!-- yaw_trim: Feedforward trim (rad/s) added to CPG steering during forward motion to cancel natural chassis CCW drift -->
-  <arg name="yaw_trim"      default="-0.07"/>
+  <arg name="yaw_trim"      default="-0.0775"/>
   <!-- Closed-loop CPG yaw stabilization gains (keeps obs[2]=cmd_yaw untouched) -->
   <arg name="k_yaw_heading" default="0.80"/>
   <arg name="k_yaw_rate"    default="0.40"/>

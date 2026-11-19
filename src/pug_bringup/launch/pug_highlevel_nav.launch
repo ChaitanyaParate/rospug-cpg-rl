@@ -24,7 +24,7 @@
   <arg name="enable_recovery_gate" default="false"/>
   <arg name="trot_period_s"           default="1.25"/>
   <arg name="trot_duty_factor"        default="0.66"/>
-  <arg name="yaw_trim"                default="-0.07"/>
+  <arg name="yaw_trim"                default="-0.0775"/>
   <arg name="k_yaw_heading"           default="0.0"/>
   <arg name="k_yaw_rate"              default="0.30"/>
   <arg name="calf_scale_front"        default="1.00"/>

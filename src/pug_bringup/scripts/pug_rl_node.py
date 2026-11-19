@@ -860,6 +860,9 @@ class PugRLNode:
 
         self._observer_wn = float(rospy.get_param("~observer_wn", 22.492))
         self._observer_zeta = float(rospy.get_param("~observer_zeta", 0.889))
+        self._observer_use_post_clamp = bool(
+            rospy.get_param("~observer_use_post_clamp", True)
+        )
 
         # Precompute discrete bilinear / Tustin coefficients for Model C
         _denom = (
@@ -1254,15 +1257,9 @@ class PugRLNode:
             self.board.enable_reception()
             rospy.loginfo("[pug_rl] Board (STM32) connected ✔")
 
-            # Explicitly enable torque on all 12 bus servos before commanding.
-            for sid in range(1, 13):
-                try:
-                    self.board.bus_servo_enable_torque(sid, 1)
-                except Exception as e:
-                    rospy.logwarn(
-                        f"[pug_rl] Failed to enable torque on servo {sid}: {e}"
-                    )
-            rospy.loginfo("[pug_rl] Hardware mode — servo torques enabled")
+            # Engage and hold torque at neutral stand directly (avoid 0x0B unload).
+            self.board.bus_servo_set_position(1.0, self._neutral_stand_cmd_list())
+            rospy.loginfo("[pug_rl] Hardware mode — servo torques engaged at neutral")
 
             # Broadcast hardware-polled IMU to /pug/imu/data for high-level navigator & telemetry
             # (MUST be initialized before starting the IMU poll thread)
@@ -1461,6 +1458,7 @@ class PugRLNode:
             "observer_type": self._observer_type,
             "observer_wn": self._observer_wn,
             "observer_zeta": self._observer_zeta,
+            "observer_use_post_clamp": self._observer_use_post_clamp,
             "open_loop": self.open_loop,
             "open_loop_gait": self.open_loop_gait,
             "open_loop_omega_scale": self._cpg_omega_scale,
@@ -2590,6 +2588,33 @@ class PugRLNode:
 
         return clipped_pwm
 
+    def _pwm_to_ctrl_angles(self, pwm_arr: np.ndarray) -> np.ndarray:
+        """Invert _action_to_pwm from post-clamp PWM array to hardware ctrl angles."""
+        RAD_TO_PWM = 1000.0 / 4.1887902047863905
+        cn = {
+            "FL": calf_pwm_to_rad(CALF_NEUTRAL_LEFT_PWM, leg="FL"),
+            "FR": calf_pwm_to_rad(CALF_NEUTRAL_RIGHT_PWM, leg="FR"),
+            "BL": calf_pwm_to_rad(CALF_NEUTRAL_LEFT_PWM, leg="BL"),
+            "BR": calf_pwm_to_rad(CALF_NEUTRAL_RIGHT_PWM, leg="BR"),
+        }
+        hw_ctrl = np.zeros(12, dtype=np.float64)
+        # Hips: [0]=lf, [1]=lb, [2]=rf, [3]=rb
+        hw_ctrl[0] = (float(pwm_arr[9]) - HIP_NEUTRAL_PWM) / RAD_TO_PWM
+        hw_ctrl[1] = -(float(pwm_arr[11]) - HIP_NEUTRAL_PWM) / RAD_TO_PWM
+        hw_ctrl[2] = -(float(pwm_arr[8]) - HIP_NEUTRAL_PWM) / RAD_TO_PWM
+        hw_ctrl[3] = (float(pwm_arr[10]) - HIP_NEUTRAL_PWM) / RAD_TO_PWM
+        # Thighs: [4]=lf, [5]=lb, [6]=rf, [7]=rb
+        hw_ctrl[4] = -(float(pwm_arr[5]) - THIGH_NEUTRAL_LEFT_PWM) / RAD_TO_PWM
+        hw_ctrl[5] = -(float(pwm_arr[7]) - THIGH_NEUTRAL_LEFT_PWM) / RAD_TO_PWM
+        hw_ctrl[6] = (float(pwm_arr[4]) - THIGH_NEUTRAL_RIGHT_PWM) / RAD_TO_PWM
+        hw_ctrl[7] = (float(pwm_arr[6]) - THIGH_NEUTRAL_RIGHT_PWM) / RAD_TO_PWM
+        # Calves: [8]=lf, [9]=lb, [10]=rf, [11]=rb
+        hw_ctrl[8] = cn["FL"] - calf_pwm_to_rad(float(pwm_arr[1]), leg="FL")
+        hw_ctrl[9] = cn["BL"] - calf_pwm_to_rad(float(pwm_arr[3]), leg="BL")
+        hw_ctrl[10] = cn["FR"] - calf_pwm_to_rad(float(pwm_arr[0]), leg="FR")
+        hw_ctrl[11] = cn["BR"] - calf_pwm_to_rad(float(pwm_arr[2]), leg="BR")
+        return hw_ctrl - self._neutral_offsets.astype(np.float64)
+
     def _publish_joints(self, ctrl: np.ndarray):
         """Publish 12 joint position commands (sim or hardware via SDK).
 
@@ -2700,7 +2725,12 @@ class PugRLNode:
                 [1.0, 1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0, -1.0, -1.0, 1.0, 1.0],
                 dtype=ctrl.dtype,
             )
-            obs_ctrl = ctrl * isaac_obs_sign
+            obs_input_ctrl = (
+                self._pwm_to_ctrl_angles(pwm_arr).astype(ctrl.dtype)
+                if getattr(self, "_observer_use_post_clamp", False)
+                else ctrl
+            )
+            obs_ctrl = obs_input_ctrl * isaac_obs_sign
             if self._observer_type == "calibrated_2nd_order":
                 new_pos = (
                     self._obs_b0 * obs_ctrl

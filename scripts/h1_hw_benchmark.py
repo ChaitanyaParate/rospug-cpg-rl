@@ -66,12 +66,20 @@ def calf_pwm_to_rad(pwm: float, leg: str = "FL") -> float:
             + (3.029763e-01) * pwm
             + 118.9957
         )
-    elif leg in ("FR", "BR"):
+    elif leg == "FR":
         deg = (
             (-5.544683e-07) * pwm**3
             + (9.050995e-04) * pwm**2
             + (-2.057977e-01) * pwm
             + 26.58375
+        )
+    elif leg == "BR":
+        # Fitted from test13_fourbar_BR in hw_characterisation_angles.json (345..645 PWM)
+        deg = (
+            (-1.111111e-07) * pwm**3
+            + (7.857143e-06) * pwm**2
+            + (3.415552e-01) * pwm
+            + (-76.87577)
         )
     elif leg == "BL":
         deg = (
@@ -95,12 +103,20 @@ def rad_to_calf_pwm(angle_rad: float, leg: str = "FL") -> float:
             + (-6.740575e00) * deg
             + 874.9579
         )
-    elif leg in ("FR", "BR"):
+    elif leg == "FR":
         return (
             (1.072350e-04) * deg**3
             + (-3.004986e-02) * deg**2
             + (6.277253e00) * deg
             + 133.0520
+        )
+    elif leg == "BR":
+        # Fitted from test13_fourbar_BR in hw_characterisation_angles.json (345..645 PWM)
+        return (
+            (6.473938e-05) * deg**3
+            + (-6.973053e-03) * deg**2
+            + (3.584871e00) * deg
+            + 217.3452
         )
     elif leg == "BL":
         return (
@@ -199,34 +215,46 @@ def generate_profiles(joint_type: str = "calf"):
     return profiles
 
 
+def _read_battery_mv(board, attempts: int = 5):
+    """Best-effort STM32 battery voltage readback in millivolts."""
+    if board is None:
+        return None
+    for _ in range(attempts):
+        try:
+            val = board.get_battery()
+            if val is not None:
+                return int(val)
+        except Exception:
+            pass
+        time.sleep(0.05)
+    return None
+
+
 # ── Benchmark Runner ──────────────────────────────────────────────────────────
 def run_benchmark(leg: str = "FL", joint: str = "calf", load: str = "unloaded",
                   repeat: int = 1, mock: bool = False, profile_filter: str = None,
-                  out_dir: str = None):
+                  out_dir: str = None, board=None, profile_names=None):
     print("=" * 75)
     print(f"  ROSPug Hardware Actuator Benchmark (H1 & H2 Test Suite)")
     print(f"  Target: {leg}_{joint} | Load Condition: {load} | Repeat: {repeat}")
     print(f"  Execution Mode: {'MOCK (Simulated Telemetry)' if mock else 'PHYSICAL HARDWARE (Direct Serial)'}")
     print("=" * 75)
 
-    board = None
+    owns_board = False
     target_sid = SERVO_IDS[f"{leg}_{joint}"]
     clamp_min, clamp_max = CLAMPS_PWM[f"{leg}_{joint}"]
 
     if not mock:
-        if Board is None:
-            print("ERROR: ros_robot_controller_sdk not found. Run on robot or use --mock.")
-            sys.exit(1)
-        board = Board()
-        board.enable_reception()
-        print(f"  [1/3] Connected to STM32 Board. Enabling servo torques...")
-        for sid in range(1, 13):
-            try:
-                board.bus_servo_enable_torque(sid, 1)
-            except Exception:
-                pass
-        # Set all joints to neutral standing pose
-        neutral_cmd = [[sid, pwm] for sid, pwm in NEUTRAL_PWM.items()]
+        if board is None:
+            if Board is None:
+                print("ERROR: ros_robot_controller_sdk not found. Run on robot or use --mock.")
+                sys.exit(1)
+            board = Board()
+            board.enable_reception()
+            owns_board = True
+        print(f"  [1/3] Connected to STM32 Board. Commanding neutral standing posture...")
+        # Set all joints to neutral standing pose (engages and holds torque without 0x0B unload)
+        neutral_cmd = [[sid, pwm] for sid, pwm in sorted(NEUTRAL_PWM.items())]
         board.bus_servo_set_position(1.0, neutral_cmd)
         time.sleep(1.2)
         print("  [2/3] Robot held in neutral bench posture.")
@@ -234,7 +262,10 @@ def run_benchmark(leg: str = "FL", joint: str = "calf", load: str = "unloaded",
         print("  [1/3] Mock environment initialized.")
 
     profiles = generate_profiles(joint_type=joint)
-    if profile_filter:
+    if profile_names is not None:
+        wanted = set(profile_names)
+        profiles = [p for p in profiles if p["name"] in wanted]
+    elif profile_filter:
         profiles = [p for p in profiles if profile_filter in p["name"]]
 
     print(f"  [3/3] Running {len(profiles)} profiles at 20 Hz control rate (interleaved 40 Hz readback)...")
@@ -249,139 +280,169 @@ def run_benchmark(leg: str = "FL", joint: str = "calf", load: str = "unloaded",
 
     summary_records = []
 
-    for idx, p in enumerate(profiles, start=1):
-        p_name = p["name"]
-        p_dur = p["duration_s"]
-        p_fn = p["fn"]
-        print(f"\n  --> [{idx}/{len(profiles)}] Executing profile: {p_name} ({p_dur:.1f} s)...")
+    try:
+        for idx, p in enumerate(profiles, start=1):
+            p_name = p["name"]
+            p_dur = p["duration_s"]
+            p_fn = p["fn"]
+            print(f"\n  --> [{idx}/{len(profiles)}] Executing profile: {p_name} ({p_dur:.1f} s)...")
 
-        log_filename = f"h1_hw_{leg}_{joint}_{p_name}_{load}_rep{repeat}.jsonl"
-        log_path = os.path.join(out_dir, log_filename)
+            log_filename = f"h1_hw_{leg}_{joint}_{p_name}_{load}_rep{repeat}.jsonl"
+            log_path = os.path.join(out_dir, log_filename)
 
-        telemetry_rows = []
-        t0 = time.monotonic()
-        total_steps = int(p_dur * ctrl_hz)
+            telemetry_rows = []
+            battery_mv_start = _read_battery_mv(board) if not mock else None
+            t0 = time.monotonic()
+            total_steps = int(p_dur * ctrl_hz)
 
-        q_obs = 0.0  # Nominal observer state (rad)
-        mock_motor_pos = float(NEUTRAL_PWM[target_sid])
+            q_obs = 0.0  # Nominal observer state (rad)
+            mock_motor_pos = float(NEUTRAL_PWM[target_sid])
 
-        with open(log_path, "w") as f_out:
-            # Metadata header
-            header = {
-                "_type": "metadata",
-                "test": "h1_hw_benchmark",
-                "execution_mode": "physical_serial_readback" if (not mock and board is not None) else "mock_simulation",
-                "mock_enabled": bool(mock or board is None),
-                "profile_name": p_name,
-                "profile_type": p["type"],
-                "leg": leg,
-                "joint": joint,
-                "servo_id": target_sid,
-                "load": load,
-                "repeat": repeat,
-                "ctrl_hz": ctrl_hz,
-                "nominal_tau_s": 0.04,
-                "clamp_pwm_min": clamp_min,
-                "clamp_pwm_max": clamp_max,
-                "timestamp_start_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "timestamp_start_local": time.strftime("%Y-%m-%d %H:%M:%S"),
-                "t_monotonic_start_s": round(t0, 6),
-            }
-            f_out.write(json.dumps(header) + "\n")
-
-            t_prev_step = t0
-            for k in range(total_steps):
-                t_step_mono = time.monotonic()
-                t_k = t_step_mono - t0
-                dt_actual = t_step_mono - t_prev_step if k > 0 else dt_ctrl
-                t_prev_step = t_step_mono
-                target_delta_rad = p_fn(t_k)
-
-                # Convert target delta to PWM command
-                if joint == "calf":
-                    neutral_val = float(NEUTRAL_PWM[target_sid])
-                    cn_rad = calf_pwm_to_rad(neutral_val, leg=leg)
-                    # Policy/CPG convention: command is relative to neutral
-                    cmd_pwm = rad_to_calf_pwm(cn_rad - target_delta_rad, leg=leg)
-                else:
-                    neutral_val = float(NEUTRAL_PWM[target_sid])
-                    # Thigh: positive target is forward
-                    if leg in ("FL", "BL"):
-                        cmd_pwm = -(target_delta_rad) * RAD_TO_PWM + neutral_val
-                    else:
-                        cmd_pwm = +(target_delta_rad) * RAD_TO_PWM + neutral_val
-
-                # Enforce physical software safety clamps
-                cmd_pwm_clamped = int(np.clip(cmd_pwm, clamp_min, clamp_max))
-
-                # Update nominal observer: q_obs[k] = (1-a)*q_obs[k-1] + a*u[k]
-                q_obs = (1.0 - alpha_nom) * q_obs + alpha_nom * target_delta_rad
-
-                t_dispatch = time.monotonic()
-
-                # Dispatch and readback
-                if not mock and board is not None:
-                    # Dispatch to target servo only
-                    board.bus_servo_set_position(dt_ctrl, [[target_sid, cmd_pwm_clamped]])
-                    # Query position readback
-                    read_res = board.bus_servo_read_position(target_sid)
-                    read_pwm = int(read_res[0]) if (read_res is not None and len(read_res) > 0) else cmd_pwm_clamped
-                    # Interleaved 2nd readback after half-step (25 ms)
-                    time.sleep(0.015)
-                    read_res2 = board.bus_servo_read_position(target_sid)
-                    read_pwm2 = int(read_res2[0]) if (read_res2 is not None and len(read_res2) > 0) else read_pwm
-                else:
-                    # Simulate motor dynamics: 1st order lag (tau=0.038 s) + transport delay (0.012 s)
-                    tau_sim = 0.042 if load == "4.05N" else 0.036
-                    mock_motor_pos += (cmd_pwm_clamped - mock_motor_pos) * (dt_ctrl / (tau_sim + dt_ctrl))
-                    read_pwm = int(mock_motor_pos + np.random.normal(0, 0.6))
-                    read_pwm2 = read_pwm
-
-                # Convert readback PWM to true linkage angle (rad)
-                if joint == "calf":
-                    neutral_pwm = float(NEUTRAL_PWM.get(target_sid, 500.0))
-                    cn_rad = calf_pwm_to_rad(neutral_pwm, leg=leg)
-                    q_meas_rad = float(cn_rad - calf_pwm_to_rad(float(read_pwm), leg=leg))
-                else:
-                    q_meas_rad = float(-(read_pwm - 700.0) / RAD_TO_PWM)
-
-                # Telemetry record
-                record = {
-                    "k": k,
-                    "t_sec": round(t_k, 5),
-                    "t_monotonic_s": round(t_step_mono, 6),
-                    "dt_actual_ms": round(dt_actual * 1000.0, 3),
-                    "u_cmd_rad": round(target_delta_rad, 5),
-                    "cmd_pwm": cmd_pwm_clamped,
-                    "q_obs_nom_rad": round(q_obs, 5),
-                    "readback_pwm": read_pwm,
-                    "q_meas_rad": round(q_meas_rad, 5),
+            with open(log_path, "w") as f_out:
+                # Metadata header
+                header = {
+                    "_type": "metadata",
+                    "test": "h1_hw_benchmark",
+                    "execution_mode": "physical_serial_readback" if (not mock and board is not None) else "mock_simulation",
+                    "mock_enabled": bool(mock or board is None),
+                    "profile_name": p_name,
+                    "profile_type": p["type"],
+                    "leg": leg,
+                    "joint": joint,
+                    "servo_id": target_sid,
+                    "load": load,
+                    "repeat": repeat,
+                    "ctrl_hz": ctrl_hz,
+                    "nominal_tau_s": 0.04,
+                    "clamp_pwm_min": clamp_min,
+                    "clamp_pwm_max": clamp_max,
+                    "battery_mv_start": battery_mv_start,
+                    "timestamp_start_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "timestamp_start_local": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "t_monotonic_start_s": round(t0, 6),
                 }
-                f_out.write(json.dumps(record) + "\n")
-                telemetry_rows.append(record)
+                f_out.write(json.dumps(header) + "\n")
 
-                # Precise rate sleep
-                elapsed = time.monotonic() - (t0 + k * dt_ctrl)
-                if elapsed < dt_ctrl:
-                    time.sleep(dt_ctrl - elapsed)
+                t_prev_step = t0
+                for k in range(total_steps):
+                    t_step_mono = time.monotonic()
+                    t_k = t_step_mono - t0
+                    dt_actual = t_step_mono - t_prev_step if k > 0 else dt_ctrl
+                    t_prev_step = t_step_mono
+                    target_delta_rad = p_fn(t_k)
 
-            # Metadata footer
-            footer = {
-                "_type": "metadata_end",
-                "total_steps": len(telemetry_rows),
-                "timestamp_end": time.strftime("%Y-%m-%d %H:%M:%S"),
-            }
-            f_out.write(json.dumps(footer) + "\n")
+                    # Convert target delta to PWM command
+                    if joint == "calf":
+                        neutral_val = float(NEUTRAL_PWM[target_sid])
+                        cn_rad = calf_pwm_to_rad(neutral_val, leg=leg)
+                        # Policy/CPG convention: command is relative to neutral
+                        cmd_pwm = rad_to_calf_pwm(cn_rad - target_delta_rad, leg=leg)
+                    else:
+                        neutral_val = float(NEUTRAL_PWM[target_sid])
+                        # Thigh: positive target is forward
+                        if leg in ("FL", "BL"):
+                            cmd_pwm = -(target_delta_rad) * RAD_TO_PWM + neutral_val
+                        else:
+                            cmd_pwm = +(target_delta_rad) * RAD_TO_PWM + neutral_val
 
-        # Quick summary stats
-        u_arr = np.array([r["u_cmd_rad"] for r in telemetry_rows])
-        obs_arr = np.array([r["q_obs_nom_rad"] for r in telemetry_rows])
-        meas_arr = np.array([r["q_meas_rad"] for r in telemetry_rows])
+                    # Enforce physical software safety clamps
+                    cmd_pwm_clamped = int(np.clip(cmd_pwm, clamp_min, clamp_max))
 
-        obs_err = meas_arr - obs_arr
-        mae = float(np.mean(np.abs(obs_err)))
-        print(f"      Saved: {log_filename} | Steps: {len(telemetry_rows)} | Observer MAE: {math.degrees(mae):.3f}°")
-        summary_records.append({"profile": p_name, "mae_deg": math.degrees(mae), "log_file": log_path})
+                    # Update nominal observer: q_obs[k] = (1-a)*q_obs[k-1] + a*u[k]
+                    q_obs = (1.0 - alpha_nom) * q_obs + alpha_nom * target_delta_rad
+
+                    t_dispatch = time.monotonic()
+
+                    # Dispatch and readback
+                    if not mock and board is not None:
+                        # Actively lock all 11 support joints at neutral while commanding target servo
+                        full_cmd = [
+                            [sid, cmd_pwm_clamped if sid == target_sid else NEUTRAL_PWM[sid]]
+                            for sid in sorted(NEUTRAL_PWM.keys())
+                        ]
+                        board.bus_servo_set_position(dt_ctrl, full_cmd)
+                        # Query immediate position readback
+                        read_res = board.bus_servo_read_position(target_sid)
+                        t_read1_rel_ms = (time.monotonic() - t_dispatch) * 1000.0
+                        read_pwm = int(read_res[0]) if (read_res is not None and len(read_res) > 0) else cmd_pwm_clamped
+                        # Interleaved 2nd readback after half-step
+                        time.sleep(0.015)
+                        read_res2 = board.bus_servo_read_position(target_sid)
+                        t_read2_rel_ms = (time.monotonic() - t_dispatch) * 1000.0
+                        read_pwm2 = int(read_res2[0]) if (read_res2 is not None and len(read_res2) > 0) else read_pwm
+                    else:
+                        # Simulate motor dynamics: 1st order lag (tau=0.038 s) + transport delay (0.012 s)
+                        tau_sim = 0.042 if load in ("4.05N", "standing") else 0.036
+                        mock_motor_pos += (cmd_pwm_clamped - mock_motor_pos) * (dt_ctrl / (tau_sim + dt_ctrl))
+                        read_pwm = int(mock_motor_pos + np.random.normal(0, 0.6))
+                        read_pwm2 = read_pwm
+                        t_read1_rel_ms = 20.0
+                        t_read2_rel_ms = 40.0
+
+                    # Convert readback PWM to true linkage angle (rad)
+                    if joint == "calf":
+                        neutral_pwm = float(NEUTRAL_PWM.get(target_sid, 500.0))
+                        cn_rad = calf_pwm_to_rad(neutral_pwm, leg=leg)
+                        q_meas_rad = float(cn_rad - calf_pwm_to_rad(float(read_pwm), leg=leg))
+                        q_meas2_rad = float(cn_rad - calf_pwm_to_rad(float(read_pwm2), leg=leg))
+                    else:
+                        q_meas_rad = float(-(read_pwm - 700.0) / RAD_TO_PWM)
+                        q_meas2_rad = float(-(read_pwm2 - 700.0) / RAD_TO_PWM)
+
+                    # Telemetry record
+                    record = {
+                        "k": k,
+                        "t_sec": round(t_k, 5),
+                        "t_monotonic_s": round(t_step_mono, 6),
+                        "dt_actual_ms": round(dt_actual * 1000.0, 3),
+                        "u_cmd_rad": round(target_delta_rad, 5),
+                        "cmd_pwm": cmd_pwm_clamped,
+                        "q_obs_nom_rad": round(q_obs, 5),
+                        "readback_pwm": read_pwm,
+                        "q_meas_rad": round(q_meas_rad, 5),
+                        "readback_pwm2": read_pwm2,
+                        "q_meas2_rad": round(q_meas2_rad, 5),
+                        "t_read1_rel_ms": round(t_read1_rel_ms, 3),
+                        "t_read2_rel_ms": round(t_read2_rel_ms, 3),
+                    }
+                    f_out.write(json.dumps(record) + "\n")
+                    telemetry_rows.append(record)
+
+                    # Precise rate sleep
+                    elapsed = time.monotonic() - (t0 + k * dt_ctrl)
+                    if elapsed < dt_ctrl:
+                        time.sleep(dt_ctrl - elapsed)
+
+                battery_mv_end = _read_battery_mv(board) if not mock else None
+                # Metadata footer
+                footer = {
+                    "_type": "metadata_end",
+                    "total_steps": len(telemetry_rows),
+                    "battery_mv_end": battery_mv_end,
+                    "timestamp_end": time.strftime("%Y-%m-%d %H:%M:%S"),
+                }
+                f_out.write(json.dumps(footer) + "\n")
+
+            # Quick summary stats
+            u_arr = np.array([r["u_cmd_rad"] for r in telemetry_rows])
+            obs_arr = np.array([r["q_obs_nom_rad"] for r in telemetry_rows])
+            meas_arr = np.array([r["q_meas_rad"] for r in telemetry_rows])
+
+            obs_err = meas_arr - obs_arr
+            mae = float(np.mean(np.abs(obs_err)))
+            print(f"      Saved: {log_filename} | Steps: {len(telemetry_rows)} | Observer MAE: {math.degrees(mae):.3f}°")
+            summary_records.append({"profile": p_name, "mae_deg": math.degrees(mae), "log_file": log_path})
+
+        # Return test joint smoothly back to neutral before next run
+        if not mock and board is not None:
+            board.bus_servo_set_position(0.5, [[target_sid, NEUTRAL_PWM[target_sid]]])
+            time.sleep(0.5)
+    finally:
+        if owns_board and board is not None:
+            try:
+                board.close()
+            except Exception:
+                pass
 
     print("\n" + "=" * 75)
     print(f"  Benchmark Complete! Logged {len(summary_records)} profiles to {out_dir}/")
@@ -393,7 +454,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="ROSPug H1 Hardware Actuator Benchmark")
     parser.add_argument("--leg", type=str, default="FL", choices=["FL", "FR", "BL", "BR"], help="Leg to test")
     parser.add_argument("--joint", type=str, default="calf", choices=["calf", "thigh"], help="Joint to test")
-    parser.add_argument("--load", type=str, default="unloaded", choices=["unloaded", "4.05N"], help="Stance load")
+    parser.add_argument("--load", type=str, default="unloaded", choices=["unloaded", "standing", "4.05N"], help="Stance load")
     parser.add_argument("--repeat", type=int, default=1, help="Repetition index (1-3)")
     parser.add_argument("--profile", type=str, default=None, help="Filter to specific profile name substring")
     parser.add_argument("--out-dir", type=str, default=None, help="Output directory (defaults to script directory)")

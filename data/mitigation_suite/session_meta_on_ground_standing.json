@@ -1,0 +1,30 @@
+{
+  "mode": "on_ground_standing",
+  "load_label": "standing",
+  "mock": false,
+  "battery_mv_start": 12302,
+  "battery_mv_mid": 12174,
+  "battery_mv_end": 12051,
+  "step0_dir": "/home/hiwonder/pug/data/mitigation_suite/on_ground_standing/step0_d50",
+  "waves_dir": "/home/hiwonder/pug/data/mitigation_suite/on_ground_standing/waves",
+  "wave_profiles": [
+    "sine_f1.0_a0.12",
+    "sine_f1.5_a0.12",
+    "sine_f3.0_a0.12",
+    "gait_replay_v137",
+    "step_pos_0.10"
+  ],
+  "calves": [
+    "FL",
+    "FR",
+    "BL",
+    "BR"
+  ],
+  "timestamp_start_iso": "2023-03-02T12:59:37Z",
+  "timestamp_end_iso": "2023-03-02T13:06:49Z",
+  "elapsed_s": 210.78,
+  "status": "completed",
+  "part1_completed_iso": "2023-03-02T13:00:43Z",
+  "battery_mv_part2_start": 12022,
+  "part2_only_rerun": true
+}
