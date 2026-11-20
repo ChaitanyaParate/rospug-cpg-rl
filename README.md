@@ -1337,9 +1337,9 @@ The table above (`Hardware Run Log Analysis`) contains a high-level summary of t
     - *Dynamic Beam Pitch/Roll Tilt Filtering:* Rejects ground-plane floor strikes caused by dynamic quadruped body swaying.
   - **[x] Stage 2B: Learned End-to-End High-Level RL Navigator (Implemented & Hardware-Deployed):**
     Hierarchical learned policy trained in NVIDIA Isaac Lab and deployed via `highlevel_nav_policy.onnx` in [`src/pug_bringup/scripts/pug_highlevel_controller.py`](src/pug_bringup/scripts/pug_highlevel_controller.py) / [`pug_highlevel_nav.launch`](src/pug_bringup/launch/pug_highlevel_nav.launch):
-    - *Architecture:* High-level ONNX policy evaluates at **4 Hz** (`~neural_hz = 4.0`) with **10 Hz** (`~rate_hz = 10.0`) hard LiDAR safety reflexes (`clearance_dist = 0.65 m`, `stop_dist = 0.22 m`) and clear-corridor deadband suppression (`neural_clear_dist = 0.65`, `neural_clear_vy_deadband = 0.06`, `neural_clear_yaw_deadband = 0.25`), stepping the frozen Stage 1 low-level omnidirectional policy (`exported/policy.onnx`) at 20 Hz.
+    - *Architecture:* High-level ONNX policy evaluates at **4 Hz** (`~neural_hz = 4.0`) with **10 Hz** (`~rate_hz = 10.0`) hard LiDAR safety reflexes (`clearance_dist = 0.65 m`, `stop_dist = 0.22 m`) and clear-corridor deadband suppression (`neural_clear_dist = 0.65`, `neural_clear_vy_deadband = 0.08`, `neural_clear_yaw_deadband = 0.25`), stepping the frozen Stage 1 low-level omnidirectional policy (`exported/policy.onnx`) at 20 Hz.
     - *Observation Space (**48 dims**):* 36 min-pooled 2D LiDAR sectors across $[-100^\circ, +100^\circ]$ (`~lidar_max_dist = 3.5 m`) + goal/heading + IMU roll/pitch/yaw-rate + command history.
-    - *Action Space (3 dims):* $[v_x, v_y, \omega_z]$ velocity setpoints bounded in `pug_highlevel_nav.launch` to $[0.0, 0.22] \times [-0.06, 0.06] \times [-0.35, 0.35]$.
+    - *Action Space (3 dims):* $[v_x, v_y, \omega_z]$ velocity setpoints bounded in `pug_highlevel_nav.launch` to $[0.0, 0.22] \times [-0.08, 0.08] \times [-0.35, 0.35]$.
     - *Objective:* Autonomous navigation and obstacle avoidance without manual heuristics (`mode:=neural`).
 
 - **Hardware Deployment Comparative Evaluation: Commanded Velocity Proxy vs. Learned Neural VE:**

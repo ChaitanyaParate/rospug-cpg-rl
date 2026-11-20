@@ -74,7 +74,7 @@ class PugHighLevelController:
 
         # Velocity envelopes (100% parity with Stage 2B RospugNavEnvCfg)
         self.max_vx = float(rospy.get_param("~max_vx", 0.22))
-        self.max_vy = float(rospy.get_param("~max_vy", 0.06))
+        self.max_vy = float(rospy.get_param("~max_vy", 0.08))
         self.max_yaw_rate = float(rospy.get_param("~max_yaw_rate", 0.35))
         self.cmd_ema_alpha = float(rospy.get_param("~cmd_ema_alpha", 0.65))
 
@@ -111,7 +111,7 @@ class PugHighLevelController:
         self.heading_kp = float(rospy.get_param("~heading_kp", 1.5))
         self.heading_kd = float(rospy.get_param("~heading_kd", 0.15))
         self.enable_heading_lock = bool(rospy.get_param("~enable_heading_lock", True))
-        self.sidestep_vy = float(rospy.get_param("~sidestep_vy", 0.06))
+        self.sidestep_vy = float(rospy.get_param("~sidestep_vy", 0.08))
 
         # Topic names
         lidar_topic = rospy.get_param("~lidar_topic", "/scan")
