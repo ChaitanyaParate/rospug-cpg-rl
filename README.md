@@ -1,6 +1,6 @@
 # ROSPug RL
 
-Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot.
+Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF quadruped robot. The base ROS Melodic catkin workspace in [`src/`](src/) is cloned from the official **[Hiwonder/ROSpug](https://github.com/Hiwonder/ROSpug)** repository, with new files added (primarily in `src/pug_bringup/` and `src/pug_description/`) and upstream configuration, URDF, and driver/bringup files edited for CPG-RL locomotion and LiDAR navigation.
 
 > **Current code baseline (2026-11-19 — Stage 1 Asymmetric Rear-Swing Omni CPG-RL + Stage 2B Neural Navigation):**
 > 1. **Active Stage 1 Policy (`arm1_omni_rear_swing_seed_2026`, `model_2000.pt`, sha `cb35c235`):** 16-dim PMTG absolute-amplitude + dynamic-offset PPO policy (`obs[1, 60] -> actions[1, 16]`) paired with the **Analytical Kinematic CPG Differential Steering & Lateral Crabbing Prior** (`CPG_K_YAW_THIGH = 0.20`, `CPG_K_YAW_HIP = 0.14`, `CPG_K_CRAB_HIP = 1.50`, $v_{x,\text{nom}} = 0.20\text{ m/s}$), **nominal 1st-order actuator observer** (`observer_type = nominal_1st_order`, $\tau = 40\text{ ms}$), and an **asymmetric calf envelope** (`PMTG_CALF_AMP_MIN = 0.38`, `PMTG_CALF_AMP_MAX_FRONT = 0.46`, `PMTG_CALF_AMP_MAX_REAR = 0.75`, `CPG_SWING_PHASE_WARP = 0.0`, `CPG_CALF_EXTRA_LEAD_DEG = 0.0`).
@@ -575,7 +575,7 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 │   ├── train_lstm.py                   # Legacy RecurrentPPO LSTM (sb3-contrib) — ARCHIVED
 │   ├── eval_policy.py                  # Legacy policy evaluator — ARCHIVED
 │   └── runs/                           # Legacy SB3 checkpoints (.zip + vecnormalize.pkl)
-└── src/                                # ROS Melodic catkin workspace
+└── src/                                # ROS Melodic catkin workspace (base packages cloned from Hiwonder/ROSpug)
     ├── pug_bringup/
     │   ├── launch/
     │   │   ├── pug_rl_hw.launch        # ← PRIMARY LAUNCH FILE for hardware RL runs
@@ -587,11 +587,14 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
     │       ├── pug_highlevel_controller.py # ← Stage 2B / 2A high-level LiDAR navigator (4 Hz neural / 10 Hz reflex)
     │       ├── exported/               # Deployed model artefacts (`policy.onnx`, `highlevel_nav_policy.onnx`, `ve_best_scripted.onnx`)
     │       └── exported_high_level_control/ # Standalone Stage 2B high-level ONNX artifacts
-    ├── pug_description/                # URDF + meshes
+    ├── pug_description/                # URDF + meshes (upstream Hiwonder/ROSpug)
     └── pug_driver/
-        └── ros_robot_controller/       # Hiwonder hardware SDK + ROS bridge
+        └── ros_robot_controller/       # Hiwonder hardware SDK + ROS bridge (upstream Hiwonder/ROSpug)
 ```
 
+> **Upstream ROS packages ([`src/`](src/)):** Cloned from [Hiwonder/ROSpug](https://github.com/Hiwonder/ROSpug) (`pug_description`, `pug_driver`, `pug_peripherals`, `pug_navigation`, `pug_slam`, `pug_app`, `pug_example`, `pug_tutorial`, `lab_config`, and base `pug_bringup`), with custom modifications tracked on top:
+> - **Added in `src/`:** `pug_bringup/launch/{pug_rl_hw.launch,pug_highlevel_nav.launch}`, `pug_bringup/scripts/{pug_rl_node.py,visualize_gaits.py,pug_highlevel_controller.py,exported/,exported_high_level_control/}`, and `pug_description/{launch/gazebo_rl.launch,launch/gazebo_tune.launch,worlds/zero_gravity.world}`.
+> - **Edited in `src/`:** `pug_bringup/{CMakeLists.txt,package.xml}`, `pug_description/{urdf/pug.urdf.xacro,urdf/pug.gazebo.xacro,config/gazebo_control.yaml}`, `pug_driver/pug_control/scripts/pug_node.py`, and `pug_tutorial/scripts/base_control_course/demo01_trot_gait.py` (with `pug_peripherals/launch/oled_display.launch` removed).
 > **Active training repo:** `~/rospug` (Isaac Lab extension, separate from this repo).  
 > See the [Quick Start — Training](#quick-start--training-isaac-lab--rospug) section above for the current workflow.
 
