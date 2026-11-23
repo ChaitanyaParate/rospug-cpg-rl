@@ -2,7 +2,7 @@
 
 > **Target Venue:** Robotics: Science and Systems (RSS 2027)  
 > **Target Paper:** [`diagnosing_and_mitigating_sim_to_real_failures_in_low_cost_servo_actuated_quadruped_locomotion.tex`](file:///home/chaitanya/paper/diagnosing_and_mitigating_sim_to_real_failures_in_low_cost_servo_actuated_quadruped_locomotion.tex)  
-> **Master Protocol:** [`H1_H3_IMPLEMENTATION_PLAN.md`](file:///home/chaitanya/.gemini/antigravity-ide/brain/34c3c705-c524-4213-bbb4-d57d8c2c0cfb/H1_H3_IMPLEMENTATION_PLAN.md)  
+> **Master Protocol:** [`H1_H3_IMPLEMENTATION_PLAN.md`](benchmarks/H1_H3_IMPLEMENTATION_PLAN.md)  
 > **Hardware Target:** Hiwonder ROSpug (NVIDIA Jetson Nano Developer Kit, 12-DOF Bus-Servo Quadruped)
 
 ---
@@ -66,36 +66,45 @@ ssh hiwonder@192.168.149.1 "sudo systemctl stop pug_bringup.service; sudo killal
 
 | Script | Purpose | Execution Mode | Output Artifacts |
 |---|---|---|---|
-| [`validate_optical_vs_readback.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/validate_optical_vs_readback.py) | 1-time 20s live webcam validation of 3rd-order linkage polynomial vs ArUco markers. | Host PC (Live USB Camera) | `results/optical/` |
-| [`h1_hw_benchmark.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h1_hw_benchmark.py) | Executes matched 11 profiles on robot at 20 Hz with 40 Hz single-servo serial readbacks. | Robot / SSH (`/dev/rrc`) | `h1_benchmark/*.jsonl` |
-| [`h1_sim_benchmark.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h1_sim_benchmark.py) | Executes matched 11 profiles in Isaac Lab simulation (120 Hz PhysX, 25-50ms latency ring buffer). | Dev PC (Isaac Lab / Mock) | `h1_sim_*.jsonl` |
-| [`h1_compare_and_test.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h1_compare_and_test.py) | 120 Hz continuous cross-correlation with parabolic peak fit; TOST equivalence test ($\pm 15\text{ ms}$). | Dev PC (Python / SciPy) | `results/h1/` |
-| [`h2_calibrate_observer.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h2_calibrate_observer.py) | 5-fold cross-validation across Models A–D on calibration set; selects & freezes winning Model C. | Dev PC (Python / SciPy) | `results/h2/` |
-| [`h2_evaluate_held_out.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h2_evaluate_held_out.py) | Single-pass evaluation of frozen observer on held-out test data vs nominal & randomized baselines. | Dev PC (Python / SciPy) | `results/h2/` |
-| [`h2_evaluate_fair_baselines.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h2_evaluate_fair_baselines.py) | 4-way multi-baseline comparison (Nominal 40ms, Tuned 1st, Tuned Delay, 2nd-Order LTI) across all 4 legs. | Dev PC (Python / SciPy) | `results/h2/h2_fair_baselines_evaluation_results.json` |
-| [`analyze_h2_timing_and_shifts.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/analyze_h2_timing_and_shifts.py) | Monotonic sample-period jitter & discrete sample shift sensitivity diagnostic ($\{-2, -1, 0, +1, +2\}$). | Dev PC (Python / SciPy) | `results/h2/h2_timing_and_shifts_analysis.json` |
-| [`h3_trial_manager.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h3_trial_manager.py) | Interactive headless trial manager for 12 walking trials (3 min walking / 9 min total session time). | Host / Robot over SSH | `results/h3/h3_locomotion_trials.jsonl` |
-| [`h3_statistical_analysis.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h3_statistical_analysis.py) | Full $2 \times 2$ factorial ANCOVA partialing out battery voltage decay as a continuous covariate. | Dev PC (Python / SciPy) | `results/h3/` |
+| [`validate_optical_vs_readback.py`](benchmarks/validate_optical_vs_readback.py) | 1-time 20s live webcam validation of 3rd-order linkage polynomial vs ArUco markers. | Host PC (Live USB Camera) | `results/optical/` |
+| [`h1_hw_benchmark.py`](benchmarks/h1_hw_benchmark.py) | Executes matched 11 profiles on robot at 20 Hz with 40 Hz single-servo serial readbacks. | Robot / SSH (`/dev/rrc`) | `h1_benchmark/*.jsonl` |
+| [`h1_sim_benchmark.py`](benchmarks/h1_sim_benchmark.py) | Executes matched 11 profiles in Isaac Lab simulation (120 Hz PhysX, 25-50ms latency ring buffer). | Dev PC (Isaac Lab / Mock) | `h1_sim_benchmarks/*.jsonl` |
+| [`h1_compare_and_test.py`](benchmarks/h1_compare_and_test.py) | 120 Hz continuous cross-correlation with parabolic peak fit; TOST equivalence test ($\pm 15\text{ ms}$). | Dev PC (Python / SciPy) | `results/h1/` |
+| [`h2_calibrate_observer.py`](benchmarks/h2_calibrate_observer.py) | 5-fold cross-validation across Models A–D on calibration set; selects & freezes winning Model C. | Dev PC (Python / SciPy) | `results/h2/` |
+| [`h2_evaluate_held_out.py`](benchmarks/h2_evaluate_held_out.py) | Single-pass evaluation of frozen observer on held-out test data vs nominal & randomized baselines. | Dev PC (Python / SciPy) | `results/h2/` |
+| [`h2_evaluate_fair_baselines.py`](benchmarks/h2_evaluate_fair_baselines.py) | 4-way multi-baseline comparison (Nominal 40ms, Tuned 1st, Tuned Delay, 2nd-Order LTI) across all 4 legs. | Dev PC (Python / SciPy) | `results/h2/h2_fair_baselines_evaluation_results.json` |
+| [`analyze_h2_timing_and_shifts.py`](benchmarks/analyze_h2_timing_and_shifts.py) | Monotonic sample-period jitter & discrete sample shift sensitivity diagnostic ($\{-2, -1, 0, +1, +2\}$). | Dev PC (Python / SciPy) | `results/h2/h2_timing_and_shifts_analysis.json` |
+| [`h3_trial_manager.py`](benchmarks/h3_trial_manager.py) | Interactive headless trial manager for 12 walking trials (3 min walking / 9 min total session time). | Host / Robot over SSH | `results/h3/h3_locomotion_trials.jsonl` |
+| [`h3_statistical_analysis.py`](benchmarks/h3_statistical_analysis.py) | Full $2 \times 2$ factorial ANCOVA partialing out battery voltage decay as a continuous covariate. | Dev PC (Python / SciPy) | `results/h3/` |
 
 ### 3.1 Directory Layout & Artifact Storage
 
 ```
 scripts/
 ├── README.md                           # Toolchain instructions and protocol
-├── H1_H3_IMPLEMENTATION_PLAN.md        # Mathematical protocol & hypotheses
-├── validate_optical_vs_readback.py     # Pre-flight ArUco optical gate
-├── h1_hw_benchmark.py                  # Bench sweep executor (robot)
-├── h1_sim_benchmark.py                 # Sim sweep executor (Isaac Lab)
-├── h1_compare_and_test.py              # Continuous 120 Hz cross-correlation & TOST
-├── h2_calibrate_observer.py            # 5-fold CV & model selection
-├── h2_evaluate_held_out.py             # Held-out evaluation & Wilcoxon testing
-├── h2_evaluate_fair_baselines.py       # 4-way baseline evaluation across 4 legs
-├── analyze_h2_timing_and_shifts.py     # Monotonic timing & shift sensitivity diagnostic
-├── h3_trial_manager.py                 # Factorial floor trial manager
-├── h3_statistical_analysis.py          # ANCOVA with battery voltage covariate
-├── calibrated_observer_params.json -> results/h2/calibrated_observer_params.json
-├── h1_benchmark/                       # Pristine hardware benchmark JSONL runs (44 profiles: FL, FR, BL, BR)
-├── h1_hw_benchmarks -> h1_benchmark    # Symlink for backward compatibility
+├── benchmarks/                         # H1, H2, H3 validation & optical benchmark suite
+│   ├── H1_H3_IMPLEMENTATION_PLAN.md    # Mathematical protocol & hypotheses
+│   ├── validate_optical_vs_readback.py # Pre-flight ArUco optical gate
+│   ├── h1_hw_benchmark.py              # Bench sweep executor (robot)
+│   ├── h1_sim_benchmark.py             # Sim sweep executor (Isaac Lab)
+│   ├── h1_compare_and_test.py          # Continuous 120 Hz cross-correlation & TOST
+│   ├── h1_optical_delay_test.py        # Step-0 duration sweep collector
+│   ├── h2_calibrate_observer.py        # 5-fold CV & model selection
+│   ├── h2_evaluate_held_out.py         # Held-out evaluation & Wilcoxon testing
+│   ├── h2_evaluate_fair_baselines.py   # 4-way baseline evaluation across 4 legs
+│   ├── h2_reconcile_observer.py        # Option A vs. B observer reconciliation
+│   ├── h2_shifted_second_order_ablation.py
+│   ├── h2_shifted_second_order_stability.py
+│   ├── analyze_h2_timing_and_shifts.py # Monotonic timing & shift sensitivity diagnostic
+│   ├── h3_trial_manager.py             # Factorial floor trial manager
+│   └── h3_statistical_analysis.py      # ANCOVA with battery voltage covariate
+├── calibration/                        # Hardware bench & servo calibration tools + JSON snapshots
+├── mitigation/                         # Matched-voltage load suite, 3-cycle backlash, ABBA runway scripts
+├── paper/                              # Telemetry audit, figure generation, & data organizers
+├── isaac_phase2/                       # Isaac Lab Phase 2 queue & replay runners
+├── deploy/                             # SSH sync & trial dispatchers (`sync_to_robot.sh`, `deploy_and_run_trial.sh`)
+├── h1_benchmark/                       # Frozen hardware benchmark JSONL runs (44 profiles: FL, FR, BL, BR)
+├── h1_sim_benchmarks/                  # Matched simulation benchmark JSONL runs
 └── results/                            # Structured experimental result directories
     ├── optical/                        # Optical validation JSON and plots
     ├── h1/                             # H1 TOST equivalence statistics & Bode plots
@@ -139,7 +148,7 @@ flowchart TD
 
     subgraph PHASE3 ["Stage 3: H2 Observer Identification (Offline CV)"]
         TOST --> CV["h2_calibrate_observer.py<br>5-Fold Cross Validation across Models A-D on Calibration Set"]
-        CV --> FREEZE["Freeze Calibrated Parameters<br>(calibrated_observer_params.json)"]
+        CV --> FREEZE["Freeze Calibrated Parameters<br>(results/h2/calibrated_observer_params.json)"]
         FREEZE --> HELDOUT["h2_evaluate_held_out.py<br>Single-Pass Test on Held-Out Data (Wilcoxon p < 0.05)"]
     end
 
@@ -160,9 +169,9 @@ flowchart TD
 * **Goal:** Prove to RSS reviewers that the 3rd-order linkage polynomial accurately matches physical shank angle so that all subsequent 132 sweeps can run via pure serial readback without cameras.
 * **Command:**
   ```bash
-  python3 scripts/validate_optical_vs_readback.py --leg FL
+  python3 scripts/benchmarks/validate_optical_vs_readback.py --leg FL
   ```
-* **Execution details:** Grabs frames live into RAM via OpenCV (`cv2.VideoCapture`). No video files are saved to disk. Verifies all 3 validation gates and exports `optical_vs_readback_validation.json` and `.png` directly in the script directory.
+* **Execution details:** Grabs frames live into RAM via OpenCV (`cv2.VideoCapture`). No video files are saved to disk. Verifies all 3 validation gates and exports `optical_vs_readback_validation.json` and `.png` in `scripts/results/optical/`.
 
 ---
 
@@ -171,13 +180,13 @@ flowchart TD
 * **Commands:**
   ```bash
   # 1. Unloaded baseline suite (11 profiles, ~3.5 minutes):
-  python3 scripts/h1_hw_benchmark.py --leg FL --joint calf --load unloaded
+  python3 scripts/benchmarks/h1_hw_benchmark.py --leg FL --joint calf --load unloaded
 
   # 2. Stance-loaded suite (hang 413 g / 4.05 N weight on FL foot):
-  python3 scripts/h1_hw_benchmark.py --leg FL --joint calf --load 4.05N
+  python3 scripts/benchmarks/h1_hw_benchmark.py --leg FL --joint calf --load 4.05N
 
   # 3. Front-right symmetry check (optional, 4 profiles):
-  python3 scripts/h1_hw_benchmark.py --leg FR --joint calf --load unloaded
+  python3 scripts/benchmarks/h1_hw_benchmark.py --leg FR --joint calf --load unloaded
   ```
 * **Safety clamps:** The script automatically clamps commands within deployment safety limits (FL Calf: `[480, 550]` PWM, FL Thigh: `[632, 710]` PWM). All other 10 servos are held locked at neutral.
 
@@ -188,12 +197,12 @@ flowchart TD
 * **Commands:**
   ```bash
   # 1. Run simulation benchmark matching profiles:
-  python3 scripts/h1_sim_benchmark.py --leg FL --joint calf
+  python3 scripts/benchmarks/h1_sim_benchmark.py --leg FL --joint calf
 
   # 2. Run continuous cross-correlation and TOST statistical test:
-  python3 scripts/h1_compare_and_test.py --leg FL --joint calf --margin 15.0
+  python3 scripts/benchmarks/h1_compare_and_test.py --leg FL --joint calf --margin 15.0
   ```
-* **Outputs (saved in script directory):** 
+* **Outputs (saved in `scripts/results/h1/`):** 
   * `h1_tost_statistical_results.json`: Contains TOST $p$-values ($p_1, p_2, p_\text{overall}$), Cohen's $d$, and 95% confidence intervals.
   * `h1_sim_vs_hw_comparison.png`: Publication comparative bar chart and equivalence margin interval.
 
@@ -204,10 +213,10 @@ flowchart TD
 * **Commands:**
   ```bash
   # 1. 5-Fold Cross-Validation (Model Selection on 0.5 Hz, 1.5 Hz + Steps):
-  python3 scripts/h2_calibrate_observer.py --leg FL --joint calf
+  python3 scripts/benchmarks/h2_calibrate_observer.py --leg FL --joint calf
 
   # 2. Single-pass evaluation on Held-Out Test Set (1.0 Hz, 3.0 Hz + Gait Replay):
-  python3 scripts/h2_evaluate_held_out.py --leg FL --joint calf
+  python3 scripts/benchmarks/h2_evaluate_held_out.py --leg FL --joint calf
   ```
 * **Statistical Criterion & Verification Status:** Evaluates frozen calibrated observer against nominal (40 ms) and domain-randomized baselines via paired Wilcoxon signed-rank tests ($p < 0.05$). **Status: VERIFIED & SUPPORTED ACROSS ALL 4 LEGS ($p = 0.03125$ for all legs)**.
 
@@ -239,16 +248,16 @@ The calibrated 2nd-order observer was deployed directly to the physical robot in
 * **Commands:**
   ```bash
   # 1. Run the interactive trial manager (guides placement and prompts for tape readings):
-  python3 scripts/h3_trial_manager.py
+  python3 scripts/benchmarks/h3_trial_manager.py
 
   # 2. Run the 2x2 Factorial ANCOVA partialing out battery voltage decay:
-  python3 scripts/h3_statistical_analysis.py
+  python3 scripts/benchmarks/h3_statistical_analysis.py
   ```
 * **Measurements Entered:**
   * $d_x$: Forward travel distance in meters (from 0.0 m line to front toe).
   * $d_y$: Lateral drift in meters (+ = right, - = left).
   * $\psi$: Heading deviation in degrees (measured with mechanical protractor).
-* **Outputs (saved in script directory):**
+* **Outputs (saved in `scripts/results/h3/`):**
   * `h3_locomotion_trials.jsonl`: Full trial manifest with per-step start/end battery voltages.
   * `h3_ancova_statistical_report.json`: Regression coefficients ($\beta_1, \beta_2, \beta_3, \gamma$), $t$-statistics, $p$-values, and partial $\eta^2$ effect sizes.
   * `h3_locomotion_factorial_results.png`: Publication $2 \times 2$ interaction bar chart and voltage regression line.

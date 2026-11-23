@@ -70,4 +70,4 @@ Under the calibrated 2nd-order model, the synthetic joint observation faithfully
 
 ## 4. Conclusion & Next Steps
 1. **Hypothesis H2 Physical Validation:** The calibrated 2nd-order observer delivers direct real-world improvements in heading tracking and impact shock mitigation during physical locomotion.
-2. **Ready for Factorial H3 Trials:** The robot is fully prepared for the formal $2 \times 2$ factorial evaluation on the 4.5 m tape track using [`scripts/h3_trial_manager.py`](file:///home/chaitanya/rospug-cpg-rl/scripts/h3_trial_manager.py).
+2. **Ready for Factorial H3 Trials:** The robot is fully prepared for the formal $2 \times 2$ factorial evaluation on the 4.5 m tape track using [`scripts/benchmarks/h3_trial_manager.py`](../../scripts/benchmarks/h3_trial_manager.py).

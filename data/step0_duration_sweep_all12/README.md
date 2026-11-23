@@ -5,9 +5,9 @@
 > **Hardware:** Hiwonder ROSpug Quadruped Robot (Jetson Nano + STM32 Core Board via `/dev/rrc`)  
 > **Battery Voltage:** 12,405 mV (Start) $\to$ 12,110 mV (End)  
 > **Total Trials:** **480 physical step-response trials** across ALL 12 servos  
-> **Collector Script:** [`scripts/h1_optical_delay_test.py`](../../scripts/h1_optical_delay_test.py)  
-> **Analysis Script:** [`scripts/analyze_step0_duration_sweep.py`](../../scripts/analyze_step0_duration_sweep.py)  
-> **Organizer Script:** [`scripts/organize_step0_dataset.py`](../../scripts/organize_step0_dataset.py)  
+> **Collector Script:** [`scripts/benchmarks/h1_optical_delay_test.py`](../../scripts/benchmarks/h1_optical_delay_test.py)  
+> **Analysis Script:** [`scripts/paper/analyze_step0_duration_sweep.py`](../../scripts/paper/analyze_step0_duration_sweep.py)  
+> **Organizer Script:** [`scripts/paper/organize_step0_dataset.py`](../../scripts/paper/organize_step0_dataset.py)  
 
 ---
 

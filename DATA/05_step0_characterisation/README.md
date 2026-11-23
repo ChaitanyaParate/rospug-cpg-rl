@@ -2,8 +2,8 @@
 
 > **Hardware:** Hiwonder ROSpug (Jetson Nano + STM32, 12-DOF bus-servo quadruped)  
 > **Collected via SSH:** `hiwonder@192.168.149.1` → rsync'd to PC  
-> **Collector script:** [`scripts/h1_optical_delay_test.py`](../../scripts/h1_optical_delay_test.py)  
-> **Analysis script:** [`scripts/analyze_step0_duration_sweep.py`](../../scripts/analyze_step0_duration_sweep.py)
+> **Collector script:** [`scripts/benchmarks/h1_optical_delay_test.py`](../../scripts/benchmarks/h1_optical_delay_test.py)  
+> **Analysis script:** [`scripts/paper/analyze_step0_duration_sweep.py`](../../scripts/paper/analyze_step0_duration_sweep.py)
 
 ---
 
@@ -90,5 +90,5 @@ Each JSONL contains:
 Robot: hiwonder@192.168.149.1 (Jetson Nano, /dev/rrc UART)
 Collection: python3 /home/hiwonder/pug/scripts/h1_optical_delay_test.py --joint ALL
 Transfer:   rsync hiwonder@192.168.149.1:/home/hiwonder/pug/data/ data/from_robot_raw/
-Organized:  python3 scripts/organize_robot_data.py
+Organized:  python3 scripts/paper/organize_robot_data.py
 ```

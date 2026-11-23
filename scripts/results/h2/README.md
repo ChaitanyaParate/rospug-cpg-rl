@@ -44,7 +44,7 @@ These are the unshifted Model C fits. They lie within the stated optimization bo
 
 ## 4. Delayed Model D Bound Sensitivity
 
-[`scripts/h2_shifted_second_order_stability.py`](../../h2_shifted_second_order_stability.py) refits the one-sample-delayed Model D on the six calibration profiles per calf using SciPy 1.17.0 differential evolution (`best1bin`, `popsize=15`, `maxiter=1000`, `tol=0.01`, mutation range 0.5--1.0, recombination 0.7, Latin-hypercube initialization, polishing enabled). It uses optimizer random seeds `1, 7, 21, 42, 100`, frequency bounds `[5, 50]` and `[5, 100]` rad/s, and damping bounds `[0.2, 2.5]`. Each fit is evaluated on the same five held-out profiles only after optimization; those scores do not select parameters or seeds.
+[`scripts/benchmarks/h2_shifted_second_order_stability.py`](../../benchmarks/h2_shifted_second_order_stability.py) refits the one-sample-delayed Model D on the six calibration profiles per calf using SciPy 1.17.0 differential evolution (`best1bin`, `popsize=15`, `maxiter=1000`, `tol=0.01`, mutation range 0.5--1.0, recombination 0.7, Latin-hypercube initialization, polishing enabled). It uses optimizer random seeds `1, 7, 21, 42, 100`, frequency bounds `[5, 50]` and `[5, 100]` rad/s, and damping bounds `[0.2, 2.5]`. Each fit is evaluated on the same five held-out profiles only after optimization; those scores do not select parameters or seeds.
 
 With the 100-rad/s bound, the mean fitted frequencies (mean $\pm$ SD across optimizer initializations) remain near the upper bound for FL ($99.0 \pm 0.9$), FR ($99.1 \pm 0.9$), and BL ($99.6 \pm 0.4$) rad/s. BR remains near $26.8 \pm 0.4$ rad/s. Held-out MAE is stable across optimizer initializations, while FL, FR, and BL frequencies track the search bound. These MAE SDs measure optimizer-initialization variability, not uncertainty across physical robots. The calibration data therefore do not establish finite Model D natural frequencies for those three calves.
 
@@ -62,12 +62,12 @@ Timing telemetry across all 8,756 hardware execution transitions in `scripts/h1_
 
 ## 6. Artifact Directory Structure
 
-- **Fair Baselines Evaluation JSON**: [`h2_fair_baselines_evaluation_results.json`](file:///home/chaitanya/rospug-cpg-rl/scripts/results/h2/h2_fair_baselines_evaluation_results.json)
+- **Fair Baselines Evaluation JSON**: [`h2_fair_baselines_evaluation_results.json`](h2_fair_baselines_evaluation_results.json)
 - **Model D Bound-Sensitivity Fits and Held-Out Scores**: [`h2_shifted_second_order_stability.json`](h2_shifted_second_order_stability.json)
-- **Model D Stability Analysis Script**: [`h2_shifted_second_order_stability.py`](../../h2_shifted_second_order_stability.py)
-- **Calibrated Observer Parameters (Frozen)**: [`calibrated_observer_params.json`](file:///home/chaitanya/rospug-cpg-rl/scripts/results/h2/calibrated_observer_params.json)
+- **Model D Stability Analysis Script**: [`scripts/benchmarks/h2_shifted_second_order_stability.py`](../../benchmarks/h2_shifted_second_order_stability.py)
+- **Calibrated Observer Parameters (Frozen)**: [`calibrated_observer_params.json`](calibrated_observer_params.json)
 - **Per-Leg Results**:
-  * Front-Left: [`scripts/results/h2/per_leg/FL/`](file:///home/chaitanya/rospug-cpg-rl/scripts/results/h2/per_leg/FL/)
-  * Front-Right: [`scripts/results/h2/per_leg/FR/`](file:///home/chaitanya/rospug-cpg-rl/scripts/results/h2/per_leg/FR/)
-  * Back-Left: [`scripts/results/h2/per_leg/BL/`](file:///home/chaitanya/rospug-cpg-rl/scripts/results/h2/per_leg/BL/)
-  * Back-Right: [`scripts/results/h2/per_leg/BR/`](file:///home/chaitanya/rospug-cpg-rl/scripts/results/h2/per_leg/BR/)
+  * Front-Left: [`per_leg/FL/`](per_leg/FL/)
+  * Front-Right: [`per_leg/FR/`](per_leg/FR/)
+  * Back-Left: [`per_leg/BL/`](per_leg/BL/)
+  * Back-Right: [`per_leg/BR/`](per_leg/BR/)

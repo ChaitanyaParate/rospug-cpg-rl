@@ -330,13 +330,9 @@ except ImportError as _e:
     print(f"[pug_rl]   sys.path   : {sys.path[:5]}")
     Board = None
 
-# Add pug_rl to sys.path so we can import CPGController
-# Script location: src/pug_bringup/scripts/pug_rl_node.py
-# 3 levels up   : src/pug_bringup/  ->  src/  ->  pug_ws/
-_WS = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "pug_rl"
-)
-sys.path.insert(0, os.path.abspath(_WS))
+# Import sibling visualize_gaits module (lives alongside pug_rl_node.py)
+if _SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, _SCRIPT_DIR)
 
 from visualize_gaits import (
     CPGController,

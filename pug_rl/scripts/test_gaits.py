@@ -1,10 +1,12 @@
-import mujoco, numpy as np, math, ast
+import mujoco, numpy as np, math, ast, os
 
-src = open('/root/pug_ws/pug_rl/visualize_gaits.py').read()
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+_VIZ_PATH = os.path.join(_REPO_ROOT, 'src', 'pug_bringup', 'scripts', 'visualize_gaits.py')
+src = open(_VIZ_PATH).read()
 ast.parse(src)
 exec(src.split('# -- Main')[0] if '# -- Main' in src else src.split('# \u2500\u2500 Main')[0])
 
-model = mujoco.MjModel.from_xml_path('/root/pug_ws/pug_rl/models/pug_scene.xml')
+model = mujoco.MjModel.from_xml_path(os.path.join(_REPO_ROOT, 'pug_rl', 'models', 'pug_scene.xml'))
 data  = mujoco.MjData(model)
 model.actuator_gainprm[:, 0] = 25.0
 model.actuator_biasprm[:, 1] = -25.0

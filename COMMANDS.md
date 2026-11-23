@@ -125,16 +125,16 @@ docker compose run --rm -w /root/pug_ws rospug_train \
 ```bash
 # Headless (no display required) — trot gait
 docker compose run --rm -w /root/pug_ws rospug_train \
-    python3 pug_rl/visualize_gaits.py --gait trot
+    python3 src/pug_bringup/scripts/visualize_gaits.py --gait trot
 
 # With turning
 docker compose run --rm -w /root/pug_ws rospug_train \
-    python3 pug_rl/visualize_gaits.py \
+    python3 src/pug_bringup/scripts/visualize_gaits.py \
     --gait trot --turn-strategy tank --turn-rate 1.0
 
 # All gaits
 docker compose run --rm -w /root/pug_ws rospug_train \
-    python3 pug_rl/visualize_gaits.py --gait all
+    python3 src/pug_bringup/scripts/visualize_gaits.py --gait all
 ```
 
 Available `--gait`: `trot`, `amble`, `walk`, `all`  
@@ -173,7 +173,7 @@ rm rospug_kaggle.zip
 zip -r rospug_kaggle.zip pug_rl/
 
 # After modifying pug_env.py or train_lstm.py, sync to kaggle dir first:
-cp pug_rl/pug_env.py pug_rl/train_lstm.py pug_rl/visualize_gaits.py \
+cp pug_rl/pug_env.py pug_rl/train_lstm.py src/pug_bringup/scripts/visualize_gaits.py \
    kaggle_training_setup/pug_rl/
 ```
 
@@ -270,7 +270,7 @@ HW_CALF_OFFSET_BACK   =  0.00
 git status
 
 # Stage all project files (src/ is gitignored — edit on Jetson directly)
-git add README.md pug_rl/README.md pug_rl/visualize_gaits.py \
+git add README.md pug_rl/README.md src/pug_bringup/scripts/visualize_gaits.py \
         pug_rl/pug_env.py pug_rl/train_lstm.py pug_rl/train_ppo.py \
         hardware_run_log/
 

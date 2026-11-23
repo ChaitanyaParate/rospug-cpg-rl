@@ -96,7 +96,7 @@ The primary physical hardware locomotion dataset resides in [`data/from_robot_ra
 
 ## §01 — Actuator Characterisation
 
-**Source:** src/pug_bringup/scripts/hw_characterisation.json
+**Source:** `scripts/calibration/hw_characterisation.json`
 
 | File | Description |
 |---|---|
@@ -205,7 +205,7 @@ error.
 
 ## §02 — Four-Bar Linkage
 
-**Source:** src/pug_bringup/scripts/hw_characterisation_angles.json
+**Source:** `scripts/calibration/hw_characterisation_angles.json`
 
 | File | Description |
 |---|---|
@@ -462,7 +462,7 @@ and the final confirmation that Run 43's 8-dim policy was unrecoverable (v57–v
 
 **Status:** Pilot static readings complete; held-out/dynamic validation remains outstanding.
 
-**Script:** `src/pug_bringup/scripts/m1_open_loop_tracking.py`
+**Script:** `scripts/calibration/m1_open_loop_tracking.py`
 
 | File | Description |
 |---|---|
@@ -610,8 +610,8 @@ Perf/collection_time, Perf/learning_time (+ /time variants)
 |---|---|---|
 | `data/step0_duration_sweep_all12/` | 480 physical step-response JSONL records across all 12 servos (calves, thighs, hips) sweeping move duration $D \in \{10, 25, 50, 100\}\text{ ms}$. | **VERIFIED (29 Oct 2026)** |
 | `data/step0_duration_sweep_all12/step0_clustered_uncertainty.json` | Clustered sandwich SE and grouped bootstrap ($B=10{,}000$) uncertainty analysis. | Complete |
-| `scripts/analyze_step0_duration_sweep.py` | Standalone analysis tool computing $t_\text{onset}$, $t_{50\%}$, $t_{90\%}$ and linear regressions. | Executable |
-| `scripts/compute_step0_clustered_uncertainty.py` | Clustered uncertainty calculation script across 12 servo clusters. | Executable |
+| `scripts/paper/analyze_step0_duration_sweep.py` | Standalone analysis tool computing $t_\text{onset}$, $t_{50\%}$, $t_{90\%}$ and linear regressions. | Executable |
+| `scripts/paper/compute_step0_clustered_uncertainty.py` | Clustered uncertainty calculation script across 12 servo clusters. | Executable |
 
 ### Whole-Body Dataset Characteristics (ALL 12 SERVOS, N=480)
 - **Joints tested**: All 12 bus servos (4 calves, 4 thighs, 4 hips).

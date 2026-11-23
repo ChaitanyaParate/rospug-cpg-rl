@@ -59,15 +59,15 @@ The policy uses a **16-dim action space** — 4× thigh amplitude, 4× signed hi
 
 | Document | Description |
 |---|---|
-| [actuator\_data/final\_dataset/README.md](actuator_data/final_dataset/README.md) | Final actuator characterisation dataset used for sim-to-real calibration |
-| [actuator\_data/pre\_final\_dataset/README.md](actuator_data/pre_final_dataset/README.md) | Pre-final dataset (legacy, superseded) |
+| [data/actuator\_calibration/final\_dataset/README.md](data/actuator_calibration/final_dataset/README.md) | Final actuator characterisation dataset used for sim-to-real calibration |
+| [data/actuator\_calibration/pre\_final\_dataset/README.md](data/actuator_calibration/pre_final_dataset/README.md) | Pre-final dataset (legacy, superseded) |
 
 ### Legacy (Archived — preserved for research paper)
 
 | Document | Description |
 |---|---|
-| [docs/LEGACY\_TRAINING.md](docs/LEGACY_TRAINING.md) | SB3/MuJoCo training history, MLP and LSTM training phases (Phases 1–8) |
-| [docs/LEGACY\_DEPLOYMENT.md](docs/LEGACY_DEPLOYMENT.md) | Old direct-Python ROS deployment flow (SB3 `.zip` models) |
+| [docs/legacy/LEGACY\_TRAINING.md](docs/legacy/LEGACY_TRAINING.md) | SB3/MuJoCo training history, MLP and LSTM training phases (Phases 1–8) |
+| [docs/legacy/LEGACY\_DEPLOYMENT.md](docs/legacy/LEGACY_DEPLOYMENT.md) | Old direct-Python ROS deployment flow (SB3 `.zip` models) |
 | [pug\_rl/README.md](pug_rl/README.md) | Legacy MuJoCo/SB3 RL stack documentation |
 
 ---
@@ -83,7 +83,7 @@ Two separate environments keep the RL training stack and the ROS deployment stac
 | **Isaac Lab training** | `~/rospug` (Isaac Lab extension) | Ubuntu 24.04, Python 3.10, CUDA | RSL-RL PPO training, Isaac Sim physics, TensorBoard |
 | **ROS deployment** | `~/rospug-cpg-rl` (this repo) | Ubuntu 18.04 + ROS Melodic (Jetson Nano) | Hardware inference, servo control, IMU, telemetry |
 
-> **Docker containers** (`Dockerfile` / `Dockerfile.train`) exist and are kept for reference, but active development uses the native Isaac Lab venv (`~/isaacsim-env`) for training and the Jetson's native ROS Melodic for deployment.
+> **Docker containers** (`docs/legacy/docker/Dockerfile` / `docs/legacy/docker/Dockerfile.train`) exist and are kept for reference, but active development uses the native Isaac Lab venv (`~/isaacsim-env`) for training and the Jetson's native ROS Melodic for deployment.
 
 ### Software Actuator Observer: The Missing Encoder Solution
 
@@ -158,7 +158,7 @@ To evaluate whether incorporating the identified plant delay and calibrated obse
 - **Disclosed Confound (Fixed Treatment Ordering):** Because the execution order within each interleaved block was fixed ($\text{Arm 1} \to \text{Arm 3} \to \text{Arm 4}$), Arm~4 systematically executed third in every block, facing minor progressive pack voltage reduction ($12.20 \to 12.16 \to 12.12$~V) and potential motor thermal accumulation; full trial randomization across arms remains an open experimental confound.
 
 #### 2. Reconciled Benchmark Results (Table V)
-*Values are sample mean $\pm$ sample standard deviation across all $N=12$ physical executions per arm ($ddof=1$, divisor $N-1=11$). Audited from the raw `.jsonl` logs in [`data/from_robot_raw/`](data/from_robot_raw/) (see also [`scripts/audit_paper_telemetry.py`](scripts/audit_paper_telemetry.py) and [`scripts/results/paper_telemetry_audit.json`](scripts/results/paper_telemetry_audit.json)).*
+*Values are sample mean $\pm$ sample standard deviation across all $N=12$ physical executions per arm ($ddof=1$, divisor $N-1=11$). Audited from the raw `.jsonl` logs in [`data/from_robot_raw/`](data/from_robot_raw/) (see also [`scripts/paper/audit_paper_telemetry.py`](scripts/paper/audit_paper_telemetry.py) and [`scripts/results/paper_telemetry_audit.json`](scripts/results/paper_telemetry_audit.json)).*
 
 | Metric | Arm 1 Baseline | Arm 3 Fixed 50-ms Delay | Arm 4 Treatment (50-ms + 2nd-Ord) |
 |:---|:---:|:---:|:---:|
@@ -234,17 +234,17 @@ holds with **zero error up to floating-point precision ($< 10^{-15}$)** across e
 
 ### 🔧 Post-Audit Mitigation Suite: Clamp-Bottleneck Audit, Standing-Load Dynamics & Counterbalanced ABBA Runway (Nov 2026)
 
-1. **36-Trial Clamp-Bottleneck & 2-Link Planar FK Audit ([`scripts/audit_paper_telemetry.py`](scripts/audit_paper_telemetry.py) $\to$ [`scripts/results/paper_telemetry_audit.json`](scripts/results/paper_telemetry_audit.json)):**
+1. **36-Trial Clamp-Bottleneck & 2-Link Planar FK Audit ([`scripts/paper/audit_paper_telemetry.py`](scripts/paper/audit_paper_telemetry.py) $\to$ [`scripts/results/paper_telemetry_audit.json`](scripts/results/paper_telemetry_audit.json)):**
    - Legacy rear calf clamps (`BR [470, 505]`, `BL [495, 530]`) pinned rear calves on **83.6%–85.8%** of active walking steps (front `FR [340, 505]`, `FL [495, 660]`: **56.8%–58.4%**), producing `|ΔPWM| ≤ 1` plateaus on **76.7%–78.4%** of rear steps (**55.2%–56.8%** front).
    - Because of clamp saturation, Arm 4's **-29.3%** raw policy action-rate reduction relative to Arm 3 (`0.689 -> 0.487`) attenuated to **-1.1%** in all-12 servo `|ΔPWM|` (`4.939 -> 4.884` PWM/step; calves `4.162 -> 4.165`).
    - Feeding pre-clamp commands to the observer yielded **3.43°–4.06°** (Arms 1/3) and **4.71°–4.79°** (Arm 4) MAE relative to post-clamp calf commands, while legacy rear clamps compressed 2-link planar FK vertical foot excursion from **2.51–2.54 cm** (pre-clamp) to **1.20–1.30 cm** (post-clamp).
 
-2. **Matched-Voltage Unloaded (`in_air`) vs. Standing-Load (`on_ground_standing`) Suite ([`scripts/run_matched_voltage_suite.py`](scripts/run_matched_voltage_suite.py), [`scripts/analyze_mitigation_suite.py`](scripts/analyze_mitigation_suite.py) $\to$ [`data/mitigation_suite/matched_voltage_summary.json`](data/mitigation_suite/matched_voltage_summary.json)):**
+2. **Matched-Voltage Unloaded (`in_air`) vs. Standing-Load (`on_ground_standing`) Suite ([`scripts/mitigation/run_matched_voltage_suite.py`](scripts/mitigation/run_matched_voltage_suite.py), [`scripts/mitigation/analyze_mitigation_suite.py`](scripts/mitigation/analyze_mitigation_suite.py) $\to$ [`data/mitigation_suite/matched_voltage_summary.json`](data/mitigation_suite/matched_voltage_summary.json)):**
    - Executed at matched pack voltage (`12.14–12.19 V` unloaded vs. `12.02–12.30 V` standing), spanning 40 Step-0 trials ($D=50\text{ ms}$, $\pm 21\text{ PWM}$) and 20 interleaved 20/40-Hz dynamic wave and gait-replay files per condition across all 4 calves.
    - **Step-0 $D=50\text{ ms}$:** Motion onset $t_\text{first}$ is load-invariant (`45.29 ± 17.76 ms` in-air vs. `44.66 ± 23.26 ms` standing, $\Delta = -0.63\text{ ms}$, Welch $p = 0.892$), whereas 50% rise time $t_{50\%}$ increases under standing load (`77.42 ± 9.01 ms`, $n=40$ $\to$ `105.07 ± 59.22 ms`, $n=31$ reaching 50%, $\Delta = +27.65\text{ ms}$, Welch $p = 0.015$).
    - **Interleaved 40-Hz Wave Lag:** Periodic lag across 16 matched calf-profile pairs increases by **`+36.81 ± 21.32 ms`** under standing load (`101.75 ms -> 138.56 ms` pooled; per-leg `FL: 101.25 -> 125.25 ms`, `FR: 98.50 -> 122.75 ms`, `BL: 98.75 -> 133.25 ms`, `BR: 108.50 -> 173.00 ms`). Unloaded 1-sample (`50 ms`) shift reduces nominal `q1` MAE by >50% across all four calves (`FL: 1.815° -> 0.846°`, `FR: 1.704° -> 0.672°`, `BL: 1.697° -> 0.752°`, `BR: 2.056° -> 0.947°`), whereas standing-load MAE rises substantially under load (`FR: 3.88°`, `BR: 3.94°` nominal `q1`).
 
-3. **Counterbalanced 8-Trial ABBA Runway Validation ([`data/mitigation_suite/runway_abba/`](data/mitigation_suite/runway_abba/), [`scripts/run_trial_on_robot.sh`](scripts/run_trial_on_robot.sh), [`scripts/analyze_runway_abba.py`](scripts/analyze_runway_abba.py) $\to$ [`data/mitigation_suite/runway_abba_summary.json`](data/mitigation_suite/runway_abba_summary.json)):**
+3. **Counterbalanced 8-Trial ABBA Runway Validation ([`data/mitigation_suite/runway_abba/`](data/mitigation_suite/runway_abba/), [`scripts/mitigation/run_trial_on_robot.sh`](scripts/mitigation/run_trial_on_robot.sh), [`scripts/mitigation/analyze_runway_abba.py`](scripts/mitigation/analyze_runway_abba.py) $\to$ [`data/mitigation_suite/runway_abba_summary.json`](data/mitigation_suite/runway_abba_summary.json)):**
    - Counterbalanced **Arm 3 vs. Arm 4** across all 4 seeds (`42, 101, 2026, 31415`; 20.0 s / 400 steps, steady-state steps 61–400) using `observer_use_post_clamp=True`, unclipped rear swing bounds (`BR [345, 536]`, `BL [464, 620]`), `trot_duty_factor=0.60`, and zeroed yaw trims/gains (`yaw_trim=0.0`, `k_yaw_heading=0.0`, `k_yaw_rate=0.0`).
    - Start voltages were balanced (`12.137 ± 0.065 V` Arm 3 vs. `12.097 ± 0.077 V` Arm 4, paired $p = 0.566$). Rear calf pinning dropped from **83.7%–85.8%** to **55.96%–56.62%** (matching front **53.89%–55.51%**), rear post-clamp FK $z$-excursion recovered to **2.55–2.63 cm**, and observer-vs.-post-clamp MAE dropped to **1.14°–1.24°** (Arm 3) and **2.35°–2.52°** (Arm 4).
 
@@ -302,7 +302,7 @@ To prevent diagonal swing tipping and servo interpolation lag at 20 Hz, `pug_rl_
 > **Active Training Dependency:** Training environments, PPO configurations, and simulation tasks live in the companion Isaac Lab repository:
 > - **Repository:** [`https://github.com/ChaitanyaParate/rospug_isaac_lab.git`](https://github.com/ChaitanyaParate/rospug_isaac_lab.git) (Upstream: `https://github.com/kumar2026/ROSPug_RL.git`)
 > - **Branch:** `isaac-lab-setup` | **Tested Commit:** `a7bdd6e`
-> - **Local Path:** `~/rospug` (automatically resolved by `scripts/run_phase2_queue.py` and `scripts/play_phase2.py`, or override via `--rospug_root`)
+> - **Local Path:** `~/rospug` (automatically resolved by `scripts/isaac_phase2/run_phase2_queue.py` and `scripts/isaac_phase2/play_phase2.py`, or override via `--rospug_root`)
 > 
 > Legacy MuJoCo scripts (`pug_rl/train_ppo.py`, `pug_rl/train_lstm.py`) are kept in `pug_rl/` for archival reference only.
 
@@ -338,7 +338,7 @@ cp logs/rsl_rl/rospug_cpg_rl/2026-09-08_10-50-53/exported/policy.pt \
 
 # Export VE to ONNX (one-time, already done for v70 — re-run if VE is retrained):
 # Requires: source ~/isaacsim-env/bin/activate
-# python3 export_ve_onnx.py
+# python3 ve_data_training/export_ve_onnx.py
 # This generates ve_best_scripted.onnx from ve_best_scripted.pt.
 # Copy to Jetson:
 # scp src/pug_bringup/scripts/exported/ve_best_scripted.onnx \
@@ -529,28 +529,27 @@ All hardware CPG shaping, attitude stabilization, and yaw calibration parameters
 
 ```
 rospug-cpg-rl/                           # ← This repo (ROS deployment)
-├── Dockerfile                           # Legacy deployment image (ROS Melodic, Ubuntu 18.04)
-├── Dockerfile.train                     # Legacy training image (CUDA 12.6, Ubuntu 24.04)
-├── docker-compose.yml                   # Legacy: rospug_train + rospug_deploy services
 ├── README.md                            # This file
 ├── MATHEMATICS.md                       # Complete mathematical spec (CPG, PMTG, 4-bar LUTs, observers)
 ├── PRE_RUN_CHECKLIST.md                 # Pre-flight readiness & observer reconciliation audit
 ├── COMMANDS.md                          # Quick reference command cheatsheet
-├── actuator_data/                       # Servo characterisation dataset
-│   └── final_dataset/actuator_dataset.json  # Neutral PWM offsets for all 12 joints
-├── data/                                # Structured RSS 2027 hardware benchmark datasets
+├── data/                                # Structured RSS 2027 hardware benchmark & calibration datasets
 │   ├── from_robot_raw/                  # 36-trial multi-seed factorial runway logs (Arms 1, 3, 4)
+│   ├── step0_duration_sweep/            # Initial 4-calf Step-0 duration sweep (160 files)
 │   ├── step0_duration_sweep_all12/      # 480 Step-0 physical step-response trials (all 12 servos)
-│   └── mitigation_suite/                # Matched-voltage in_air/standing suite + 8-trial ABBA runway
-├── scripts/                             # Hardware benchmark, observer ID, audit, and figure scripts
-│   ├── h1_* / h2_* / h3_*               # H1–H3 automated validation & statistical suites
-│   ├── run_matched_voltage_suite.py     # Matched-voltage unloaded vs. standing-load acquisition
-│   ├── analyze_mitigation_suite.py      # Step-0 & 40-Hz wave lag analysis -> matched_voltage_summary.json
-│   ├── run_trial_on_robot.sh            # Counterbalanced robot trial launcher
-│   ├── analyze_runway_abba.py           # 8-trial ABBA FK / observer / paired analysis -> runway_abba_summary.json
-│   ├── run_backlash_3cycle.py           # 3-cycle pushrod linkage backlash & pot deadband script
-│   ├── audit_paper_telemetry.py         # 36-trial clamp-bottleneck & 2-link FK audit -> paper_telemetry_audit.json
-│   ├── generate_paper_figures.py        # Publication PDF/PNG figure generator
+│   ├── mitigation_suite/                # Matched-voltage in_air/standing suite + 8-trial ABBA runway
+│   ├── archive_pilots/                  # Early Step-0 pilot traces (`step0_test/`, `test_step0/`)
+│   └── actuator_calibration/            # Servo characterisation dataset + `final_dataset/actuator_dataset_merged.json`
+├── DATA/                                # Curated paper dataset index (`01_..08_`, `MISSING_DATA.md`)
+├── scripts/                             # Hardware benchmark, observer ID, mitigation, paper, & deploy scripts
+│   ├── benchmarks/                      # H1–H3 automated validation, optical test, & statistical suites
+│   ├── mitigation/                      # Matched-voltage load suite, 3-cycle backlash, & ABBA runner/analyzer
+│   ├── calibration/                     # Bench characterisation & servo calibration tools + JSON snapshots
+│   ├── paper/                           # Telemetry audit, publication figures, Step-0 & data organizers
+│   ├── isaac_phase2/                    # Isaac Lab Phase 2 training queue & replay helpers
+│   ├── deploy/                          # Robot SSH sync & trial deployment helpers (`sync_to_robot.sh`, `deploy_and_run_trial.sh`)
+│   ├── h1_benchmark/                    # Frozen 44-run hardware calf benchmark JSONLs
+│   ├── h1_sim_benchmarks/               # Matched 44-run Isaac Lab simulation benchmark JSONLs
 │   └── results/                         # Frozen JSON/plot outputs (`h1/`, `h2/`, `h3/`, `optical/`, `paper_telemetry_audit.json`)
 ├── isaac_sim_assets/                    # Isaac Sim-ready URDF + meshes
 │   └── pug.urdf
@@ -563,12 +562,14 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 │   ├── v154_arm2_seed_101_arm1/ .. v158_dynamic_key/   # Phase 2 H3 pilots + Stage 1 omni yaw trim
 │   ├── v159_dynamic_keys_full/ .. v182/                # Stage 2B high-level nav & cadence/calf sweeps
 │   └── v183/ .. v192_verified_30s_yaw_trim_0.07/       # Rear-swing retrain, IMU fix & 30s yaw-stabilized runs
-├── docs/                                # Archived documentation preserved for research paper
-│   ├── LEGACY_TRAINING.md              # SB3/MuJoCo training history and MLP/LSTM runs
-│   └── LEGACY_DEPLOYMENT.md            # Old ROS deployment flow (SB3 .zip models)
+├── docs/                                # Active contracts, assets & archived documentation
+│   ├── ARTIFACT_CONTRACT.md             # ONNX input/output contract
+│   ├── assets/                          # Architecture & limit diagrams (`pug_archetecture.png`, `*_limit.png`)
+│   └── legacy/                          # Archived `LEGACY_TRAINING.md`, `LEGACY_DEPLOYMENT.md`, `.docx`, & `docker/`
+├── papers/                              # Deduplicated local reference PDFs
+├── ve_data_training/                    # Velocity estimator training & ONNX export (`export_ve_onnx.py`)
 ├── pug_rl/                              # ⚠️ LEGACY MuJoCo/SB3 RL stack — ARCHIVED, not active
 │   ├── models/pug_scene.xml            # MuJoCo scene (legacy)
-│   ├── visualize_gaits.py              # Hopf CPG visualiser (shared with deployment node)
 │   ├── pug_env.py                      # Legacy Gymnasium env (9-dim action, MuJoCo)
 │   ├── train_ppo.py                    # Legacy MLP-PPO (Stable-Baselines3) — ARCHIVED
 │   ├── train_lstm.py                   # Legacy RecurrentPPO LSTM (sb3-contrib) — ARCHIVED
@@ -582,6 +583,7 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
     │   │   └── driver.launch           # Hardware driver (servos + IMU only)
     │   └── scripts/
     │       ├── pug_rl_node.py          # ← MAIN DEPLOYMENT NODE (Isaac Lab ONNX policy, 20 Hz)
+    │       ├── visualize_gaits.py      # Sibling Hopf CPG generator & gait visualiser
     │       ├── pug_highlevel_controller.py # ← Stage 2B / 2A high-level LiDAR navigator (4 Hz neural / 10 Hz reflex)
     │       ├── exported/               # Deployed model artefacts (`policy.onnx`, `highlevel_nav_policy.onnx`, `ve_best_scripted.onnx`)
     │       └── exported_high_level_control/ # Standalone Stage 2B high-level ONNX artifacts
@@ -654,7 +656,7 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 ### Joint Configuration — Validated Hardware Reference
 
 > ✅ All values below are validated on physical hardware (`actuator_dataset_merged_corrected_v6.json`, 2026-08-14).  
-> Full reference: `actuator_data/actuator_data_collection.md` Section 1.
+> Full reference: `data/actuator_calibration/actuator_data_collection.md` Section 1.
 
 #### Servo ID Mapping & URDF Joint Limits
 
@@ -1057,7 +1059,7 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | Re-run Actuator Data Collection with fixed kinematics mapping | ✅ Done |
 | **`collect_actuator_data.py` kinematics fixed** — cubic polynomials match `_action_to_pwm` exactly | ✅ Done |
 | **`collect_actuator_data.py --convert-jsonl`** — converts hardware JSONL logs to ActuatorNet dataset | ✅ Done |
-| **Actuator dataset collected** — 9,042 steps (7,200 active sweeps + 979 trot + 863 walk) in `actuator_data/final_dataset/actuator_dataset_merged.json` | ✅ Done |
+| **Actuator dataset collected** — 9,042 steps (7,200 active sweeps + 979 trot + 863 walk) in `data/actuator_calibration/final_dataset/actuator_dataset_merged.json` | ✅ Done |
 | Retrain Actuator-Net on final dataset (all 3 combined files) | ✅ Done |
 | Retrain RL Policy (Stage 2) in Isaac Lab with corrected CALF_AMP=0.90 + ActuatorNet | ✅ Done |
 | **Sim-to-Real Bug Fix: GPO Beta Math Fix** — robust RL iteration calculation to prevent beta schedule collapse | ✅ Done |
@@ -1099,7 +1101,7 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **36-Trial Clamp-Bottleneck & 2-Link FK Audit** — Audited rear clamp pinning (`83.6%–85.8%`), $\|\Delta\mathrm{PWM}\|$ plateau (`−1.1%`), pre-clamp observer error (`3.43°–4.79°`), and rear FK compression (`2.51–2.54 cm -> 1.20–1.30 cm`) | ✅ Done |
 | **Matched-Voltage Standing-Load & 8-Trial Counterbalanced ABBA Suite** — Quantified `in_air` vs. `on_ground_standing` Step-0 (`+27.65 ms` $t_{50\%}$) & 40-Hz lag (`+36.81 ± 21.32 ms`), plus unclipped Arm 3 vs. Arm 4 ABBA runway validation | ✅ Done |
 | **M6 (Ablation study)** — Full hardware study (backlash, bandwidth, latency) to justify degradation hierarchy | 🔲 Next |
-| **3-Cycle Four-Bar Linkage Backlash Bench Protocol (`scripts/run_backlash_3cycle.py`)** — Multi-cycle hysteresis & pot deadband script | 🔄 Script ready / pending bench run |
+| **3-Cycle Four-Bar Linkage Backlash Bench Protocol (`scripts/mitigation/run_backlash_3cycle.py`)** — Multi-cycle hysteresis & pot deadband script | 🔄 Script ready / pending bench run |
 | **M10 (Continuous tracking)** — Dense hysteresis loop plotting for four-bar linkages | 🔲 Next |
 ---
 
@@ -1224,21 +1226,21 @@ To support empirical evaluation for the RSS 2027 paper without investigator bias
 
 | Script | Purpose | Execution Mode | Output Artifacts |
 |---|---|---|---|
-| [`validate_optical_vs_readback.py`](scripts/validate_optical_vs_readback.py) | 1-time 20s live webcam validation of 3rd-order linkage polynomial vs external ArUco markers. | Host PC (Live USB Camera) | `optical_vs_readback_validation.json`<br>`optical_vs_readback_validation.png` |
-| [`h1_hw_benchmark.py`](scripts/h1_hw_benchmark.py) | Executes matched profiles at 20 Hz with 40 Hz single-servo serial readbacks, dedicated BR cubic polynomial fit, and STM32 battery voltage readback. | Robot / SSH (`/dev/rrc`) | `h1_hw_*.jsonl` |
-| [`h1_sim_benchmark.py`](scripts/h1_sim_benchmark.py) | Executes matched 11 profiles in Isaac Lab simulation (120 Hz PhysX, 25-50ms latency ring buffer). | Dev PC (Isaac Lab / Mock) | `h1_sim_*.jsonl` |
-| [`h1_compare_and_test.py`](scripts/h1_compare_and_test.py) | 120 Hz continuous cross-correlation with parabolic peak fit; TOST equivalence test ($\pm 15\text{ ms}$). | Dev PC (Python / SciPy) | `h1_tost_statistical_results.json`<br>`h1_sim_vs_hw_comparison.png` |
-| [`h2_calibrate_observer.py`](scripts/h2_calibrate_observer.py) | 5-fold cross-validation across Models A–C on calibration set; selects & freezes winning Model C ($\omega_n=22.492$, $\zeta=0.889$). | Dev PC (Python / SciPy) | [`scripts/results/h2/calibrated_observer_params.json`](scripts/results/h2/calibrated_observer_params.json)<br>[`h2_cross_validation_selection.png`](scripts/results/h2/h2_cross_validation_selection.png) |
-| [`h2_evaluate_held_out.py`](scripts/h2_evaluate_held_out.py) | Single-pass evaluation of frozen observer on held-out test data vs nominal & randomized baselines (**H2 Verified, $p=0.03125$**). | Dev PC (Python / SciPy) | [`scripts/results/h2/h2_held_out_evaluation_results.json`](scripts/results/h2/h2_held_out_evaluation_results.json)<br>[`h2_held_out_evaluation.png`](scripts/results/h2/h2_held_out_evaluation.png) |
-| [`h3_trial_manager.py`](scripts/h3_trial_manager.py) | Interactive headless trial manager for 12 walking trials (3 min walking / 9 min total session time). | Host / Robot over SSH | `h3_locomotion_trials.jsonl` |
-| [`h3_statistical_analysis.py`](scripts/h3_statistical_analysis.py) | Full $2 \times 2$ factorial ANCOVA partialing out battery voltage decay as a continuous covariate. | Dev PC (Python / SciPy) | `h3_ancova_statistical_report.json`<br>`h3_locomotion_factorial_results.png` |
-| [`audit_paper_telemetry.py`](scripts/audit_paper_telemetry.py) | Re-audits the 36-trial dataset for calf clamp pinning, $\|\Delta\mathrm{PWM}\|$ plateaus, observer-vs.-post-clamp MAE, and 2-link planar FK foot loops, and renders Figs. 0 & 5. | Dev PC (Python / NumPy) | [`scripts/results/paper_telemetry_audit.json`](scripts/results/paper_telemetry_audit.json)<br>`../paper/figures/fig0_*.pdf`, `fig5_*.pdf` |
-| [`generate_paper_figures.py`](scripts/generate_paper_figures.py) | Generates publication vector PDFs and 300-DPI PNGs for Step 0, H1 cross-domain lag, observer decomposition, and the 36-trial benchmark. | Dev PC (Python / Matplotlib) | `../paper/figures/` |
-| [`run_matched_voltage_suite.py`](scripts/run_matched_voltage_suite.py) | Acquires matched-voltage `in_air` (unloaded) and `on_ground_standing` Step-0 ($D=50\text{ ms}$) + 20/40-Hz wave telemetry across all 4 calves. | Robot / SSH (`/dev/rrc`) | `data/mitigation_suite/{in_air,on_ground_standing}/` |
-| [`analyze_mitigation_suite.py`](scripts/analyze_mitigation_suite.py) | Compares unloaded vs. standing-load $t_\text{first}$, $t_{50\%}$, periodic 40-Hz lag shift, and nominal/shifted observer MAE. | Dev PC (Python / SciPy) | [`data/mitigation_suite/matched_voltage_summary.json`](data/mitigation_suite/matched_voltage_summary.json) |
-| [`run_trial_on_robot.sh`](scripts/run_trial_on_robot.sh) | Launches standardized hardware runway trials (`arm`, `seed`, `trial`, `observer_type`, `duration`) with explicit ONNX pair activation and unclipped ABBA overrides. | Robot / SSH (ROS Melodic) | `~/pug_rl_logs/*.jsonl` $\to$ `data/mitigation_suite/runway_abba/` |
-| [`analyze_runway_abba.py`](scripts/analyze_runway_abba.py) | Evaluates counterbalanced 8-trial Arm 3 vs. Arm 4 ABBA runway telemetry (steps 61–400 FK, post-clamp MAE, paired $t$-tests). | Dev PC (Python / SciPy) | [`data/mitigation_suite/runway_abba_summary.json`](data/mitigation_suite/runway_abba_summary.json) |
-| [`run_backlash_3cycle.py`](scripts/run_backlash_3cycle.py) | Measures 3-cycle pushrod linkage hysteresis and internal servo potentiometer deadband across 5 PWM setpoints per calf. | Robot / SSH + Operator | Backlash repeatability log (JSONL, pending bench run) |
+| [`validate_optical_vs_readback.py`](scripts/benchmarks/validate_optical_vs_readback.py) | 1-time 20s live webcam validation of 3rd-order linkage polynomial vs external ArUco markers. | Host PC (Live USB Camera) | `optical_vs_readback_validation.json`<br>`optical_vs_readback_validation.png` |
+| [`h1_hw_benchmark.py`](scripts/benchmarks/h1_hw_benchmark.py) | Executes matched profiles at 20 Hz with 40 Hz single-servo serial readbacks, dedicated BR cubic polynomial fit, and STM32 battery voltage readback. | Robot / SSH (`/dev/rrc`) | `h1_hw_*.jsonl` |
+| [`h1_sim_benchmark.py`](scripts/benchmarks/h1_sim_benchmark.py) | Executes matched 11 profiles in Isaac Lab simulation (120 Hz PhysX, 25-50ms latency ring buffer). | Dev PC (Isaac Lab / Mock) | `h1_sim_*.jsonl` |
+| [`h1_compare_and_test.py`](scripts/benchmarks/h1_compare_and_test.py) | 120 Hz continuous cross-correlation with parabolic peak fit; TOST equivalence test ($\pm 15\text{ ms}$). | Dev PC (Python / SciPy) | `h1_tost_statistical_results.json`<br>`h1_sim_vs_hw_comparison.png` |
+| [`h2_calibrate_observer.py`](scripts/benchmarks/h2_calibrate_observer.py) | 5-fold cross-validation across Models A–C on calibration set; selects & freezes winning Model C ($\omega_n=22.492$, $\zeta=0.889$). | Dev PC (Python / SciPy) | [`scripts/results/h2/calibrated_observer_params.json`](scripts/results/h2/calibrated_observer_params.json)<br>[`h2_cross_validation_selection.png`](scripts/results/h2/h2_cross_validation_selection.png) |
+| [`h2_evaluate_held_out.py`](scripts/benchmarks/h2_evaluate_held_out.py) | Single-pass evaluation of frozen observer on held-out test data vs nominal & randomized baselines (**H2 Verified, $p=0.03125$**). | Dev PC (Python / SciPy) | [`scripts/results/h2/h2_held_out_evaluation_results.json`](scripts/results/h2/h2_held_out_evaluation_results.json)<br>[`h2_held_out_evaluation.png`](scripts/results/h2/h2_held_out_evaluation.png) |
+| [`h3_trial_manager.py`](scripts/benchmarks/h3_trial_manager.py) | Interactive headless trial manager for 12 walking trials (3 min walking / 9 min total session time). | Host / Robot over SSH | `h3_locomotion_trials.jsonl` |
+| [`h3_statistical_analysis.py`](scripts/benchmarks/h3_statistical_analysis.py) | Full $2 \times 2$ factorial ANCOVA partialing out battery voltage decay as a continuous covariate. | Dev PC (Python / SciPy) | `h3_ancova_statistical_report.json`<br>`h3_locomotion_factorial_results.png` |
+| [`audit_paper_telemetry.py`](scripts/paper/audit_paper_telemetry.py) | Re-audits the 36-trial dataset for calf clamp pinning, $\|\Delta\mathrm{PWM}\|$ plateaus, observer-vs.-post-clamp MAE, and 2-link planar FK foot loops, and renders Figs. 0 & 5. | Dev PC (Python / NumPy) | [`scripts/results/paper_telemetry_audit.json`](scripts/results/paper_telemetry_audit.json)<br>`../paper/figures/fig0_*.pdf`, `fig5_*.pdf` |
+| [`generate_paper_figures.py`](scripts/paper/generate_paper_figures.py) | Generates publication vector PDFs and 300-DPI PNGs for Step 0, H1 cross-domain lag, observer decomposition, and the 36-trial benchmark. | Dev PC (Python / Matplotlib) | `../paper/figures/` |
+| [`run_matched_voltage_suite.py`](scripts/mitigation/run_matched_voltage_suite.py) | Acquires matched-voltage `in_air` (unloaded) and `on_ground_standing` Step-0 ($D=50\text{ ms}$) + 20/40-Hz wave telemetry across all 4 calves. | Robot / SSH (`/dev/rrc`) | `data/mitigation_suite/{in_air,on_ground_standing}/` |
+| [`analyze_mitigation_suite.py`](scripts/mitigation/analyze_mitigation_suite.py) | Compares unloaded vs. standing-load $t_\text{first}$, $t_{50\%}$, periodic 40-Hz lag shift, and nominal/shifted observer MAE. | Dev PC (Python / SciPy) | [`data/mitigation_suite/matched_voltage_summary.json`](data/mitigation_suite/matched_voltage_summary.json) |
+| [`run_trial_on_robot.sh`](scripts/mitigation/run_trial_on_robot.sh) | Launches standardized hardware runway trials (`arm`, `seed`, `trial`, `observer_type`, `duration`) with explicit ONNX pair activation and unclipped ABBA overrides. | Robot / SSH (ROS Melodic) | `~/pug_rl_logs/*.jsonl` $\to$ `data/mitigation_suite/runway_abba/` |
+| [`analyze_runway_abba.py`](scripts/mitigation/analyze_runway_abba.py) | Evaluates counterbalanced 8-trial Arm 3 vs. Arm 4 ABBA runway telemetry (steps 61–400 FK, post-clamp MAE, paired $t$-tests). | Dev PC (Python / SciPy) | [`data/mitigation_suite/runway_abba_summary.json`](data/mitigation_suite/runway_abba_summary.json) |
+| [`run_backlash_3cycle.py`](scripts/mitigation/run_backlash_3cycle.py) | Measures 3-cycle pushrod linkage hysteresis and internal servo potentiometer deadband across 5 PWM setpoints per calf. | Robot / SSH + Operator | Backlash repeatability log (JSONL, pending bench run) |
 
 For complete pre-flight instructions, dependency checks, and command lines, see [`scripts/README.md`](scripts/README.md).
 
@@ -1360,15 +1362,15 @@ The table above (`Hardware Run Log Analysis`) contains a high-level summary of t
   Cross-check and explicitly document the methodology for the 3–5° of measured deadband on the calf output links for the research paper:
   - *Measurement Procedure:* During hardware characterization (Test 13), a digital clinometer was physically mounted to all four calf output links (the foot/knee segment). The servos were swept across their full operational range in increments of 50 PWM. The true physical angle was recorded while sweeping in the "forward" direction (e.g., 300 → 700 PWM), and then recorded again while sweeping in the "reverse" direction (700 → 300 PWM).
   - *Result:* Arriving at the exact same PWM command from opposite directions resulted in physical angles that differed by **3 to 5 degrees (0.052 to 0.087 rad)**. This proved that the hysteretic deadband was entirely isolated to the physical four-bar linkage mechanism (pivot pins, plastic mounts, and the 9cm pushrod) and not the internal servo gears (which have $<0.1^\circ$ of internal slop).
-  - *Automated Multi-Cycle Repeatability Protocol ([`scripts/run_backlash_3cycle.py`](scripts/run_backlash_3cycle.py)):* Holds all 12 servos in neutral posture on the bench and steps each target calf through 5 PWM setpoints across 3 full ascending/descending cycles, logging internal servo potentiometer readback (`read_pwm`) alongside external clinometer angles (`output_deg`) to quantify mean ± SD hysteresis and pot deadband (pending bench execution).
+  - *Automated Multi-Cycle Repeatability Protocol ([`scripts/mitigation/run_backlash_3cycle.py`](scripts/mitigation/run_backlash_3cycle.py)):* Holds all 12 servos in neutral posture on the bench and steps each target calf through 5 PWM setpoints across 3 full ascending/descending cycles, logging internal servo potentiometer readback (`read_pwm`) alongside external clinometer angles (`output_deg`) to quantify mean ± SD hysteresis and pot deadband (pending bench execution).
 
-- **[x] Hardware Locomotion Diagnostic & Telemetry Improvements (Adapted from [`2312.06365v4.pdf`](2312.06365v4.pdf) — Implemented):**
+- **[x] Hardware Locomotion Diagnostic & Telemetry Improvements (Adapted from [`2312.06365v4.pdf`](papers/2312.06365v4.pdf) — Implemented):**
   1. **2-Link Planar FK Foot-Trajectory Reconstruction (`Sec 2.1 FK` + `Sec 3.2`):**
-     - Implemented in [`scripts/audit_paper_telemetry.py`](scripts/audit_paper_telemetry.py) and [`scripts/analyze_runway_abba.py`](scripts/analyze_runway_abba.py) using calibrated geometry (`0.0830 m` thigh link offset in [`src/pug_description/urdf/pug.urdf.xacro`](src/pug_description/urdf/pug.urdf.xacro), `0.0945 m` calf/foot tip length, and per-leg cubic LUTs), exposing pre- vs. post-clamp vertical foot excursion (`2.51–2.54 cm -> 1.20–1.30 cm` under legacy rear clamps; recovered to `2.55–2.63 cm` in ABBA).
+     - Implemented in [`scripts/paper/audit_paper_telemetry.py`](scripts/paper/audit_paper_telemetry.py) and [`scripts/mitigation/analyze_runway_abba.py`](scripts/mitigation/analyze_runway_abba.py) using calibrated geometry (`0.0830 m` thigh link offset in [`src/pug_description/urdf/pug.urdf.xacro`](src/pug_description/urdf/pug.urdf.xacro), `0.0945 m` calf/foot tip length, and per-leg cubic LUTs), exposing pre- vs. post-clamp vertical foot excursion (`2.51–2.54 cm -> 1.20–1.30 cm` under legacy rear clamps; recovered to `2.55–2.63 cm` in ABBA).
   2. **Explicit Reachability & Four-Bar Saturation Margin Audit (`Sec 2.4` `math_error_handler` / `angle_range_limiter`):**
-     - Implemented in [`scripts/audit_paper_telemetry.py`](scripts/audit_paper_telemetry.py) and [`scripts/analyze_runway_abba.py`](scripts/analyze_runway_abba.py), quantifying clamp pinning percentages (`83.6%–85.8%` legacy rear -> `55.96%–56.62%` ABBA) and observer-vs.-post-clamp MAE (`3.43°–4.79°` pre-fix vs. `1.14°–2.52°` with `~observer_use_post_clamp = True`).
+     - Implemented in [`scripts/paper/audit_paper_telemetry.py`](scripts/paper/audit_paper_telemetry.py) and [`scripts/mitigation/analyze_runway_abba.py`](scripts/mitigation/analyze_runway_abba.py), quantifying clamp pinning percentages (`83.6%–85.8%` legacy rear -> `55.96%–56.62%` ABBA) and observer-vs.-post-clamp MAE (`3.43°–4.79°` pre-fix vs. `1.14°–2.52°` with `~observer_use_post_clamp = True`).
   3. **Microstep Granularity & Interpolation Audit (`Sec 3.3`: `0.1°` vs `1.0°`):**
-     - Audited per-tick `|ΔPWM|` plateaus (`76.7%–78.4%` rear `|ΔPWM| <= 1`) in [`scripts/audit_paper_telemetry.py`](scripts/audit_paper_telemetry.py) / [`scripts/analyze_runway_abba.py`](scripts/analyze_runway_abba.py), and reduced servo move ramp in [`src/pug_bringup/scripts/pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py) to `bus_servo_set_position(min(0.015, self._dt), cmd_list)` (`15 ms`).
+     - Audited per-tick `|ΔPWM|` plateaus (`76.7%–78.4%` rear `|ΔPWM| <= 1`) in [`scripts/paper/audit_paper_telemetry.py`](scripts/paper/audit_paper_telemetry.py) / [`scripts/mitigation/analyze_runway_abba.py`](scripts/mitigation/analyze_runway_abba.py), and reduced servo move ramp in [`src/pug_bringup/scripts/pug_rl_node.py`](src/pug_bringup/scripts/pug_rl_node.py) to `bus_servo_set_position(min(0.015, self._dt), cmd_list)` (`15 ms`).
 
 ---
 
@@ -1400,10 +1402,10 @@ In alignment with the [RSS 2027 Hardware-Data Audit](../paper/RSS_2027_HARDWARE_
    - Disclosed open confound in the 36-trial campaign: fixed treatment ordering ($\text{Arm 1} \to \text{Arm 3} \to \text{Arm 4}$) with minor battery start voltage sag ($12.20 \to 12.16 \to 12.12$~V) and motor warming; this ordering confound, rear-swing clipping, and pre-clamp observer mismatch were explicitly addressed in the follow-up matched-voltage and counterbalanced ABBA mitigation suites (`data/mitigation_suite/`).
 
 6. **Statistical Verification Protocols (H1–H3 Automated Suites, 36-Trial Benchmark & Post-Audit Mitigation Suite):**
-   - **36-Trial Hardware Factorial Replication & Bottleneck Audit (Completed):** 3 configurations (Arm 1 baseline, Arm 3 fixed 50-ms delay, Arm 4 treatment) $\times$ 4 training seeds $\times$ 3 repeated executions (36 trials total, 400 steps each). Table V (12-trial summary) and Table VI (seed-level breakdown) mathematically reconcile to $< 10^{-15}$ under sample standard deviation ($ddof=1$). Arm 4 achieves 29.3% lower raw policy action rate vs Arm 3 ($0.487$ vs $0.689$), accompanied by 39.9% higher heading drift ($3.05^\circ$/s vs $2.18^\circ$/s) and 8.6% higher Roll RMS ($3.15^\circ$ vs $2.90^\circ$). Re-auditing via [`scripts/audit_paper_telemetry.py`](scripts/audit_paper_telemetry.py) (`scripts/results/paper_telemetry_audit.json`, figures rendered by [`scripts/generate_paper_figures.py`](scripts/generate_paper_figures.py)) revealed legacy rear calf clamp pinning on **83.6%–85.8%** of walking steps and **-1.1%** net change in servo $|\Delta\mathrm{PWM}|$.
+   - **36-Trial Hardware Factorial Replication & Bottleneck Audit (Completed):** 3 configurations (Arm 1 baseline, Arm 3 fixed 50-ms delay, Arm 4 treatment) $\times$ 4 training seeds $\times$ 3 repeated executions (36 trials total, 400 steps each). Table V (12-trial summary) and Table VI (seed-level breakdown) mathematically reconcile to $< 10^{-15}$ under sample standard deviation ($ddof=1$). Arm 4 achieves 29.3% lower raw policy action rate vs Arm 3 ($0.487$ vs $0.689$), accompanied by 39.9% higher heading drift ($3.05^\circ$/s vs $2.18^\circ$/s) and 8.6% higher Roll RMS ($3.15^\circ$ vs $2.90^\circ$). Re-auditing via [`scripts/paper/audit_paper_telemetry.py`](scripts/paper/audit_paper_telemetry.py) (`scripts/results/paper_telemetry_audit.json`, figures rendered by [`scripts/paper/generate_paper_figures.py`](scripts/paper/generate_paper_figures.py)) revealed legacy rear calf clamp pinning on **83.6%–85.8%** of walking steps and **-1.1%** net change in servo $|\Delta\mathrm{PWM}|$.
    - **Matched-Voltage Standing-Load Characterization (Completed):** Pairwise `in_air` vs. `on_ground_standing` testing at matched pack voltage ([`data/mitigation_suite/matched_voltage_summary.json`](data/mitigation_suite/matched_voltage_summary.json)) shows Step-0 motion onset $t_\text{first}$ is load-invariant ($p=0.892$), whereas 50% rise time $t_{50\%}$ increases by $+27.65\text{ ms}$ (Welch $p=0.015$) and interleaved 40-Hz periodic wave lag increases by $+36.81 \pm 21.32\text{ ms}$ under standing load.
    - **Counterbalanced 8-Trial ABBA Runway Validation (Completed):** Re-evaluates Arm 3 vs. Arm 4 across all 4 seeds with counterbalanced ordering (matched start voltage $p=0.566$), unclipped rear swing bounds (`55.96%–56.62%` rear pinning, `2.55–2.63 cm` rear FK $z$-excursion), and post-clamp observer feedback (`~observer_use_post_clamp = True`, MAE `1.14°–1.24°` Arm 3 / `2.35°–2.52°` Arm 4), finding no statistically significant Arm 4 vs. Arm 3 difference across all metrics ($p \ge 0.44$, [`data/mitigation_suite/runway_abba_summary.json`](data/mitigation_suite/runway_abba_summary.json)).
-   - **H1 (Cross-Domain Actuator Lag):** Continuous 120 Hz cross-correlation with parabolic sub-sample peak interpolation, evaluating Two One-Sided Tests (TOST) against the pre-registered equivalence margin $\delta = \pm 15.0\text{ ms}$ ([`h1_compare_and_test.py`](scripts/h1_compare_and_test.py)).
+   - **H1 (Cross-Domain Actuator Lag):** Continuous 120 Hz cross-correlation with parabolic sub-sample peak interpolation, evaluating Two One-Sided Tests (TOST) against the pre-registered equivalence margin $\delta = \pm 15.0\text{ ms}$ ([`h1_compare_and_test.py`](scripts/benchmarks/h1_compare_and_test.py)).
    - **H2 (Observer Identification & Held-Out Generalization — VERIFIED & SUPPORTED):** 5-fold cross-validation selected 2nd-order LTI Model C ($\omega_n = 22.492\text{ rad/s}$, $\zeta = 0.889$). Single-pass paired Wilcoxon signed-rank test on held-out profiles achieved **$p = 0.03125$ ($n=5$ held-out profiles per calf)** vs the nominal 40-ms baseline, reducing error by 50.6% (FL), 62.1% (FR), 52.1% (BL), 51.1% (BR). The discrete 50-ms sample shift accounts for 48.1%–61.4% of baseline error reduction, making it the dominant factor. See [`scripts/results/h2/README.md`](scripts/results/h2/README.md) and [`scripts/results/h2/observer_reconciliation_summary.json`](scripts/results/h2/observer_reconciliation_summary.json).
-   - **H3 (Locomotion Consequence & Factorial Verification):** $2 \times 2$ factorial ANCOVA ($\text{Train} \times \text{Deploy}$) over 12 randomized 15-second walking trials, partialing out battery voltage decay as a continuous covariate to prevent confounding ([`h3_statistical_analysis.py`](scripts/h3_statistical_analysis.py)).
+   - **H3 (Locomotion Consequence & Factorial Verification):** $2 \times 2$ factorial ANCOVA ($\text{Train} \times \text{Deploy}$) over 12 randomized 15-second walking trials, partialing out battery voltage decay as a continuous covariate to prevent confounding ([`h3_statistical_analysis.py`](scripts/benchmarks/h3_statistical_analysis.py)).
 

@@ -17,7 +17,7 @@
 
 ### P2 — Observer parameter reconciliation 🟢 *COMPLETED (Option B Evaluated & Validated)*
 
-**Result:** Audited via `scripts/h2_reconcile_observer.py` -> `scripts/results/h2/observer_reconciliation_summary.json`.
+**Result:** Audited via `scripts/benchmarks/h2_reconcile_observer.py` -> `scripts/results/h2/observer_reconciliation_summary.json`.
 - Provenance: Shared parameters ($\omega_n=22.492$~rad/s, $\zeta=0.889$) originate from FL Model C 5-fold cross-validation fit (commit `4026b01`).
 - Option B held-out evaluation:
   - FL: $1.851^\circ \to 0.915^\circ$ (50.6% reduction, $p=0.0312$)
@@ -41,7 +41,7 @@ Roll/pitch RMS are exploratory secondary metrics only.
 - Check: is Arm 4 within 15% of command? (0.17–0.23 m/s)
 
 **Better option (1h setup, ArUco):**
-- Use `scripts/validate_optical_vs_readback.py` camera setup (already calibrated)
+- Use `scripts/benchmarks/validate_optical_vs_readback.py` camera setup (already calibrated)
 - Mount ArUco marker on robot body, track position frame-by-frame
 - Gives ±2% velocity accuracy, also records heading trajectory
 
@@ -95,9 +95,9 @@ P2 must be resolved before P4 to ensure what is deployed matches what is claimed
 
 | Item | Path |
 |------|------|
-| Step 0 data collection | `scripts/h1_optical_delay_test.py` |
-| Step 0 analysis | `scripts/analyze_step0_duration_sweep.py` |
-| Observer re-evaluation | `scripts/h2_evaluate_held_out.py` |
+| Step 0 data collection | `scripts/benchmarks/h1_optical_delay_test.py` |
+| Step 0 analysis | `scripts/paper/analyze_step0_duration_sweep.py` |
+| Observer re-evaluation | `scripts/benchmarks/h2_evaluate_held_out.py` |
 | Per-calf calibrated params | `scripts/results/h2/per_leg/{FL,FR,BL,BR}/calibrated_observer_params.json` |
 | Arm 4 ONNX all seeds | `../rospug/logs/rsl_rl/rospug_phase2/arm4_seed*/exported/policy.onnx` |
 | Hardware node | `src/pug_bringup/scripts/pug_rl_node.py` |

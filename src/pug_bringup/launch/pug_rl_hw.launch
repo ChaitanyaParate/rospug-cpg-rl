@@ -26,7 +26,7 @@
   <arg name="use_learned_ve" default="false"/>
   <!-- offsets_path: intentionally unused on HW (calibration baked into _action_to_pwm).
        Kept as a parameter for traceability and potential future soft-correction. -->
-  <arg name="offsets_path"  default="$(find pug_bringup)/../../actuator_data/final_dataset/actuator_dataset_merged.json"/>
+  <arg name="offsets_path"  default="$(find pug_bringup)/../../data/actuator_calibration/final_dataset/actuator_dataset_merged.json"/>
   <!-- ctrl_hz: Target control loop Hz.
        Isaac Lab trains at 20 Hz (decimation=6 @ 120Hz physics, dt=50ms).
        Setting to 20 Hz explicitly matches the training loop rate. -->

@@ -1,6 +1,6 @@
 # ROSpug Hardware Characterisation — RL Parameter Reference
 
-> **Source:** `src/pug_bringup/scripts/hw_characterisation.json`  
+> **Source:** `scripts/calibration/hw_characterisation.json`  
 > **Measured:** 2023-03-02 (~21:04–21:12 local, Jetson clock unset — actual date July 2026)  
 > **Robot:** Hiwonder ROSpug quadruped — 12× HTS-30HS bus servos, 11.1V 3S LiPo  
 > **Purpose:** Ground-truth hardware parameters for MuJoCo domain randomisation and RL policy training

@@ -21,6 +21,7 @@ include_directories(
 catkin_install_python(PROGRAMS
   scripts/pug_rl_node.py
   scripts/pug_highlevel_controller.py
+  scripts/visualize_gaits.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
