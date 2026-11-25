@@ -1,0 +1,18 @@
+# Dedicated 12.0 m LiDAR filter chain for pug_hw_wifi_offload.launch (2D SLAM & AMCL)
+# Keeps the rear chassis blind-sector mask [2.0, 4.28] rad identical to pug_peripherals,
+# while allowing full 12.0 m wall returns over Wi-Fi (Stage 2B RL still clamps to 3.5 m).
+scan_filter_chain:
+- name: angle1
+  type: laser_filters/LaserScanAngularBoundsFilterInPlace
+  params:
+    lower_angle: 2.0
+    upper_angle: 4.28
+- name: box_filter
+  type: laser_filters/LaserScanRangeFilter
+  params:
+    use_message_range_limits: false
+    lower_threshold: 0.2
+    upper_threshold: 12.0
+    lower_replacement_value: 0
+    upper_replacement_value: 0
+

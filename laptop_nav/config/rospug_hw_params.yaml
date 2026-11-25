@@ -1,0 +1,43 @@
+# Hardware ROS 2 parameters for offloaded ROSpug navigation & ray viewer.
+# Used by laptop_nav/launch/hw_offload.launch.py with unmodified rospug_sim nodes.
+
+rospug_navigation_node:
+  ros__parameters:
+    use_sim_time: false
+    mode: "teleop"                   # "teleop" | "classical" | "neural"
+    policy_dir: ""                   # Empty uses rospug_sim installed stage2b_nav ONNX/PT policy
+    backend: "auto"                  # "auto" | "torch" | "onnx"
+    rate_hz: 10.0
+    neural_hz: 4.0
+    lidar_yaw_offset_deg: 0.0
+    front_stop_dist: 0.28            # Safer indoor-room clearance stop on real hardware
+    max_avoid_turn_deg: 95.0
+    allow_crab: true                 # Hardware pug_rl_node accepts lateral vy in [-0.08, 0.08]
+    max_cmd_vy: 0.08
+    goal_tolerance_m: 0.35
+    goal_yaw_kp: 0.90
+    wait_for_goal: true              # Stand still until /goal_pose (RViz 2D Goal Pose) or waypoints arrive
+    waypoints_file: ""
+    patrol_loop: false
+    use_global_planner: true         # 2D A* global planner on /map + dynamic LiDAR obstacle replanning
+    planner_robot_radius_m: 0.24
+    planner_cost_radius_m: 0.60
+    planner_lookahead_m: 0.75
+    dynamic_obstacle_ttl_s: 20.0
+    replan_period_s: 1.0
+    teleop_safety: false
+    enable_log: false
+    log_dir: ""
+    quiet: false
+
+lidar_200_ray_viewer:
+  ros__parameters:
+    use_sim_time: false
+    raw_scan_topic: "/scan_rplidar"
+    filtered_scan_topic: "/scan_200"
+    ray_marker_topic: "/scan_200/rays"
+    ray_stride: 10
+    line_width: 0.002
+    ray_lifetime: 0.25
+    standalone: false
+

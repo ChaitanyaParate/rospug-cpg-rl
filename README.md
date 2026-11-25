@@ -11,7 +11,8 @@ Reinforcement learning locomotion pipeline for the **Hiwonder ROSpug** 12-DOF qu
 >    - **Post-clamp observer feedback (`~observer_use_post_clamp = True`):** `_pwm_to_ctrl_angles(pwm_arr)` inverts post-clamp PWM commands back to hardware `ctrl` angles before updating the software joint observer (`obs[12:36]`).
 >    - **Direct neutral-stand torque engagement:** Startup engages torque directly at `stand.d6a` neutral via `bus_servo_set_position(1.0, self._neutral_stand_cmd_list())`, avoiding per-servo `bus_servo_enable_torque()` (`0x0B` unload).
 > 3. **Stage 2B High-Level Autonomous Navigation (`pug_highlevel_nav.launch`):** Runs `pug_highlevel_controller.py` (`highlevel_nav_policy.onnx` at 4 Hz, 48-dim obs with 36 LiDAR sectors over `[-100°, +100°]` and `~lidar_max_dist = 3.5 m` parity, plus 10 Hz LiDAR safety reflexes and clear-corridor deadband filter) publishing `/cmd_vel` to `pug_rl_node.py` (`use_dynamic_cmd_vel:=true`, `k_yaw_heading = 0.0`, `k_yaw_rate = 0.30`, `yaw_trim = -0.0775`).
-> 4. **RSS 2027 Characterization & Benchmarks (Preserved):** Complete empirical hardware characterization including the **Calibrated 2nd-Order Observer ($O_\text{cal}$)** ablation ($\omega_n = 22.492\text{ rad/s}, \zeta = 0.889$; Wilcoxon $p = 0.03125$; see [`scripts/results/h2/README.md`](scripts/results/h2/README.md)), **Whole-Body Timing Sweep (Step 0)** ($t_{50\%}(D) = 58.95 + 0.350 D\text{ ms}$; see [`data/step0_duration_sweep_all12/`](data/step0_duration_sweep_all12/README.md)), **36-Trial Multi-Seed Factorial Benchmark** ([`data/from_robot_raw/`](data/from_robot_raw/)), **36-Trial Bottleneck & FK Audit** ([`scripts/results/paper_telemetry_audit.json`](scripts/results/paper_telemetry_audit.json)), **Matched-Voltage Unloaded vs. Standing-Load Suite** ([`data/mitigation_suite/matched_voltage_summary.json`](data/mitigation_suite/matched_voltage_summary.json)), and **Counterbalanced 8-Trial ABBA Runway Validation** ([`data/mitigation_suite/runway_abba_summary.json`](data/mitigation_suite/runway_abba_summary.json)).
+> 4. **Wi-Fi Offloaded 2D SLAM & Navigation ([`laptop_nav/`](laptop_nav/README.md) + `pug_hw_wifi_offload.launch`):** Offloads `slam_toolbox`, `nav2_amcl`, `map_server`, global A* planning, and `rospug_sim` navigation onto the laptop (ROS 2 Jazzy) over a lightweight binary UDP bridge (`PIMU`/`PSCN` $\to$ `:55001`, `PCMD` $\leftarrow$ `:55002`) with a dedicated `12.0 m` MS200 filter (`laser_filter_slam.yaml`), hold-to-move deadman teleop (`teleop_hold.py`), and on-board Stage 2B RL obstacle-avoidance fallback on the Jetson (`pug_wifi_bridge_robot.py`).
+> 5. **RSS 2027 Characterization & Benchmarks (Preserved):** Complete empirical hardware characterization including the **Calibrated 2nd-Order Observer ($O_\text{cal}$)** ablation ($\omega_n = 22.492\text{ rad/s}, \zeta = 0.889$; Wilcoxon $p = 0.03125$; see [`scripts/results/h2/README.md`](scripts/results/h2/README.md)), **Whole-Body Timing Sweep (Step 0)** ($t_{50\%}(D) = 58.95 + 0.350 D\text{ ms}$; see [`data/step0_duration_sweep_all12/`](data/step0_duration_sweep_all12/README.md)), **36-Trial Multi-Seed Factorial Benchmark** ([`data/from_robot_raw/`](data/from_robot_raw/)), **36-Trial Bottleneck & FK Audit** ([`scripts/results/paper_telemetry_audit.json`](scripts/results/paper_telemetry_audit.json)), **Matched-Voltage Unloaded vs. Standing-Load Suite** ([`data/mitigation_suite/matched_voltage_summary.json`](data/mitigation_suite/matched_voltage_summary.json)), and **Counterbalanced 8-Trial ABBA Runway Validation** ([`data/mitigation_suite/runway_abba_summary.json`](data/mitigation_suite/runway_abba_summary.json)).
 >
 > **VE (Velocity Estimator):** The SYNLOCO-VE MLP estimator is trained and integrated at `src/pug_bringup/scripts/exported/ve_best_scripted.onnx`. Standard baseline deployment keeps `use_learned_ve:=false` (commanded-proxy mode `lin_vel = [cmd_vx, 0, 0]`) for strict training distribution alignment (`use_learned_ve:=true` activates the 50-step / 2.5 s neural estimator). See [`docs/ARTIFACT_CONTRACT.md`](docs/ARTIFACT_CONTRACT.md).
 >
@@ -33,6 +34,7 @@ The policy uses a **16-dim action space** — 4× thigh amplitude, 4× signed hi
 | **[PRE_RUN_CHECKLIST.md](PRE_RUN_CHECKLIST.md)** | Pre-flight readiness audit, P1 Step 0 status, and P2 observer reconciliation |
 | **[docs/ARTIFACT_CONTRACT.md](docs/ARTIFACT_CONTRACT.md)** | **Artifact Contract**: Strict dimensional specifications, observation/action mappings, and startup assertions |
 | **[MATHEMATICS.md](MATHEMATICS.md)** | Unified mathematical specification of CPG, PMTG, four-bar kinematics, observers, and control loops |
+| **[laptop_nav/README.md](laptop_nav/README.md)** | **Wi-Fi Offloaded 2D SLAM & Navigation**: Binary UDP Jetson $\leftrightarrow$ Laptop ROS 2 Jazzy (`slam_toolbox`, AMCL, A*, hold-to-move teleop, Stage 2B RL fallback) |
 | [scripts/README.md](scripts/README.md) | Experimental protocol suite (H1 Actuator Benchmarks, H2 Observer Identification, H3 Factorial Locomotion, and Pre-flight Optical Validation) |
 | [scripts/results/h2/README.md](scripts/results/h2/README.md) | **H2 Results Report**: 5-fold CV, held-out evaluation ($p=0.03125$), physical actuator lag analysis, and 2nd-order observer deployment |
 | [scripts/results/h2/observer_reconciliation_summary.json](scripts/results/h2/observer_reconciliation_summary.json) | Shared observer (Option B) vs per-calf (Option A) provenance and statistical audit |
@@ -82,6 +84,7 @@ Two separate environments keep the RL training stack and the ROS deployment stac
 |---|---|---|---|
 | **Isaac Lab training** | `~/rospug` (Isaac Lab extension) | Ubuntu 24.04, Python 3.10, CUDA | RSL-RL PPO training, Isaac Sim physics, TensorBoard |
 | **ROS deployment** | `~/rospug-cpg-rl` (this repo) | Ubuntu 18.04 + ROS Melodic (Jetson Nano) | Hardware inference, servo control, IMU, telemetry |
+| **Wi-Fi SLAM & Nav offload** | `~/rospug-cpg-rl/laptop_nav/` | Ubuntu 24.04 + ROS 2 Jazzy (Laptop) | Offloaded `slam_toolbox` mapping, AMCL localization, A* global planning, deadman teleop |
 
 > **Docker containers** (`docs/legacy/docker/Dockerfile` / `docs/legacy/docker/Dockerfile.train`) exist and are kept for reference, but active development uses the native Isaac Lab venv (`~/isaacsim-env`) for training and the Jetson's native ROS Melodic for deployment.
 
@@ -447,6 +450,21 @@ roslaunch pug_bringup pug_highlevel_nav.launch mode:=neural
 # Classical reactive avoidance + PID heading lock:
 roslaunch pug_bringup pug_highlevel_nav.launch mode:=classical
 
+# ── Wi-Fi Offloaded 2D SLAM & Navigation (Jetson <-> Laptop ROS 2 Jazzy) ──
+# 1. On Jetson Nano (12 m LiDAR + Stage 1 CPG-RL + UDP bridge w/ Stage 2B RL fallback):
+roslaunch pug_bringup pug_hw_wifi_offload.launch laptop_ip:=192.168.149.98
+
+# 2. On Laptop: launch live SLAM + RViz2 (defaults to mode:=teleop enable_slam:=true):
+bash /home/chaitanya/rospug-cpg-rl/laptop_nav/run_hw_offload.sh
+
+# 3. On Laptop (2nd terminal): hold-to-move deadman keyboard teleop, then save map:
+bash /home/chaitanya/rospug-cpg-rl/laptop_nav/run_teleop.sh
+ros2 run nav2_map_server map_saver_cli -f /home/chaitanya/rospug-cpg-rl/laptop_nav/maps/room_map
+
+# 4. On Laptop: autonomous navigation on saved map (AMCL + Global A*, mode:=classical|neural):
+bash /home/chaitanya/rospug-cpg-rl/laptop_nav/run_hw_offload.sh enable_slam:=false enable_localization:=true mode:=classical
+# (Full checklist & overrides in laptop_nav/README.md)
+
 # ── Dynamic Omnidirectional Keyboard Teleoperation (Stage 1) ───
 # Launch dynamic mode on the Jetson Nano (subscribes to /cmd_vel with watchdog):
 roslaunch pug_bringup pug_rl_hw.launch use_dynamic_cmd_vel:=true
@@ -568,6 +586,15 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 │   └── legacy/                          # Archived `LEGACY_TRAINING.md`, `LEGACY_DEPLOYMENT.md`, `.docx`, & `docker/`
 ├── papers/                              # Deduplicated local reference PDFs
 ├── ve_data_training/                    # Velocity estimator training & ONNX export (`export_ve_onnx.py`)
+├── laptop_nav/                          # Offloaded Laptop ROS 2 Jazzy 2D SLAM & Navigation suite
+│   ├── README.md                        # Wi-Fi offload setup & 4-stage hardware bringup checklist
+│   ├── wifi_bridge_laptop.py            # Binary UDP <-> ROS 2 bridge, scan unwrap, ZUPT odom & TF
+│   ├── teleop_hold.py                   # Hold-to-move deadman keyboard teleop (Tk + terminal fallback)
+│   ├── run_hw_offload.sh                # One-command ROS 2 Jazzy offload launcher
+│   ├── run_teleop.sh                    # One-command deadman teleop launcher
+│   ├── launch/hw_offload.launch.py      # Launches bridge, laser_filters, slam_toolbox/AMCL, nav, RViz2
+│   ├── config/                          # `slam_toolbox_hw.yaml`, `amcl_hw.yaml`, `rospug_hw_params.yaml`
+│   └── maps/                            # Saved occupancy maps (`map_saver_cli` output)
 ├── pug_rl/                              # ⚠️ LEGACY MuJoCo/SB3 RL stack — ARCHIVED, not active
 │   ├── models/pug_scene.xml            # MuJoCo scene (legacy)
 │   ├── pug_env.py                      # Legacy Gymnasium env (9-dim action, MuJoCo)
@@ -577,15 +604,19 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 │   └── runs/                           # Legacy SB3 checkpoints (.zip + vecnormalize.pkl)
 └── src/                                # ROS Melodic catkin workspace (base packages cloned from Hiwonder/ROSpug)
     ├── pug_bringup/
+    │   ├── config/
+    │   │   └── laser_filter_slam.yaml   # 12.0 m SLAM LiDAR filter (rear chassis mask + full room range)
     │   ├── launch/
-    │   │   ├── pug_rl_hw.launch        # ← PRIMARY LAUNCH FILE for hardware RL runs
+    │   │   ├── pug_rl_hw.launch         # ← PRIMARY LAUNCH FILE for hardware RL runs
     │   │   ├── pug_highlevel_nav.launch # ← Stage 2B LiDAR autonomous navigation launch
-    │   │   └── driver.launch           # Hardware driver (servos + IMU only)
+    │   │   ├── pug_hw_wifi_offload.launch # ← Wi-Fi offloaded SLAM/Nav Jetson-side launch
+    │   │   └── driver.launch            # Hardware driver (servos + IMU only)
     │   └── scripts/
-    │       ├── pug_rl_node.py          # ← MAIN DEPLOYMENT NODE (Isaac Lab ONNX policy, 20 Hz)
-    │       ├── visualize_gaits.py      # Sibling Hopf CPG generator & gait visualiser
+    │       ├── pug_rl_node.py           # ← MAIN DEPLOYMENT NODE (Isaac Lab ONNX policy, 20 Hz)
+    │       ├── visualize_gaits.py       # Sibling Hopf CPG generator & gait visualiser
     │       ├── pug_highlevel_controller.py # ← Stage 2B / 2A high-level LiDAR navigator (4 Hz neural / 10 Hz reflex)
-    │       ├── exported/               # Deployed model artefacts (`policy.onnx`, `highlevel_nav_policy.onnx`, `ve_best_scripted.onnx`)
+    │       ├── pug_wifi_bridge_robot.py # Thin binary UDP bridge + Stage 2B RL disconnect/avoidance fallback
+    │       ├── exported/                # Deployed model artefacts (`policy.onnx`, `highlevel_nav_policy.onnx`, `ve_best_scripted.onnx`)
     │       └── exported_high_level_control/ # Standalone Stage 2B high-level ONNX artifacts
     ├── pug_description/                # URDF + meshes (upstream Hiwonder/ROSpug)
     └── pug_driver/
@@ -593,7 +624,7 @@ rospug-cpg-rl/                           # ← This repo (ROS deployment)
 ```
 
 > **Upstream ROS packages ([`src/`](src/)):** Cloned from [Hiwonder/ROSpug](https://github.com/Hiwonder/ROSpug) (`pug_description`, `pug_driver`, `pug_peripherals`, `pug_navigation`, `pug_slam`, `pug_app`, `pug_example`, `pug_tutorial`, `lab_config`, and base `pug_bringup`), with custom modifications tracked on top:
-> - **Added in `src/`:** `pug_bringup/launch/{pug_rl_hw.launch,pug_highlevel_nav.launch}`, `pug_bringup/scripts/{pug_rl_node.py,visualize_gaits.py,pug_highlevel_controller.py,exported/,exported_high_level_control/}`, and `pug_description/{launch/gazebo_rl.launch,launch/gazebo_tune.launch,worlds/zero_gravity.world}`.
+> - **Added in `src/`:** `pug_bringup/config/laser_filter_slam.yaml`, `pug_bringup/launch/{pug_rl_hw.launch,pug_highlevel_nav.launch,pug_hw_wifi_offload.launch}`, `pug_bringup/scripts/{pug_rl_node.py,visualize_gaits.py,pug_highlevel_controller.py,pug_wifi_bridge_robot.py,exported/,exported_high_level_control/}`, and `pug_description/{launch/gazebo_rl.launch,launch/gazebo_tune.launch,worlds/zero_gravity.world}`.
 > - **Edited in `src/`:** `pug_bringup/{CMakeLists.txt,package.xml}`, `pug_description/{urdf/pug.urdf.xacro,urdf/pug.gazebo.xacro,config/gazebo_control.yaml}`, `pug_driver/pug_control/scripts/pug_node.py`, and `pug_tutorial/scripts/base_control_course/demo01_trot_gait.py` (with `pug_peripherals/launch/oled_display.launch` removed).
 > **Active training repo:** `~/rospug` (Isaac Lab extension, separate from this repo).  
 > See the [Quick Start — Training](#quick-start--training-isaac-lab--rospug) section above for the current workflow.
@@ -1099,6 +1130,7 @@ In `pug_rl_node.py`, left legs subtracted `K_ROLL * roll` (`-=`), whereas `rospu
 | **Multi-Seed Hardware Factorial Replication (36 Trials)** — Full factorial benchmark (3 arms $\times$ 4 seeds $\times$ 3 repeats) completed under standardized 20.0-s runway protocol; Table V & VI mathematically reconciled ($ddof=1$) | ✅ Done |
 | **Stage 1 Omnidirectional Teleop & Stance Gate (`v157–v158`)** — Analytical CPG steering prior, bilateral observer mirroring, stationary stance gate, async JSONL logging ($<5\,\mu\text{s}$), and feedforward yaw trim | ✅ Done |
 | **Stage 2A/2B High-Level LiDAR Navigation** — `pug_highlevel_controller.py` + `highlevel_nav_policy.onnx` (4 Hz neural, 48-dim obs, 3.5 m Oradar MS200 + 10 Hz safety reflexes & clear-corridor deadband) | ✅ Done |
+| **Wi-Fi Offloaded 2D SLAM & Navigation ([`laptop_nav/`](laptop_nav/README.md) + `pug_wifi_bridge_robot.py`)** — Binary UDP sensor/cmd bridge, `12 m` hardware MS200 SLAM mapping (`slam_toolbox`), AMCL + A* navigation, hold-to-move deadman teleop, & Stage 2B RL disconnect/avoidance fallback | ✅ Done |
 | **Asymmetric Rear-Swing + IMU `+90° CCW` + Yaw Stabilization (`v183–v192`)** — Deployed `arm1_omni_rear_swing_seed_2026` (`cb35c235`), fixed `_raw_imu_xy_to_ros(-y, x)`, `15 ms` ramp, closed-loop yaw control (`+1.36°` end yaw over 30s, 0 recoveries) | ✅ Done |
 | **Post-Clamp Observer Feedback & Direct Neutral Engagement** — Added `_pwm_to_ctrl_angles()` (`~observer_use_post_clamp = True`), direct `stand.d6a` startup torque hold, and `yaw_trim = -0.0775` launch default | ✅ Done |
 | **36-Trial Clamp-Bottleneck & 2-Link FK Audit** — Audited rear clamp pinning (`83.6%–85.8%`), $\|\Delta\mathrm{PWM}\|$ plateau (`−1.1%`), pre-clamp observer error (`3.43°–4.79°`), and rear FK compression (`2.51–2.54 cm -> 1.20–1.30 cm`) | ✅ Done |

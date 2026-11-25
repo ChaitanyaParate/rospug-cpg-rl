@@ -21,12 +21,13 @@ include_directories(
 catkin_install_python(PROGRAMS
   scripts/pug_rl_node.py
   scripts/pug_highlevel_controller.py
+  scripts/pug_wifi_bridge_robot.py
   scripts/visualize_gaits.py
   DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
 )
 
-## Install launch directories
-install(DIRECTORY launch
+## Install config and launch directories
+install(DIRECTORY config launch
   DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
 )
 

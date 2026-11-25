@@ -52,22 +52,29 @@ else
         "mkdir -p ${REMOTE_BASE}/scripts \
                   ${REMOTE_BASE}/src/pug_bringup/scripts/exported \
                   ${REMOTE_BASE}/src/pug_bringup/scripts/exported_high_level_control \
+                  ${REMOTE_BASE}/src/pug_bringup/config \
                   ${REMOTE_BASE}/src/pug_bringup/launch"
 
     echo "-> Syncing h1_optical_delay_test.py ..."
     scp scripts/benchmarks/h1_optical_delay_test.py \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/scripts/"
 
-    echo "-> Syncing pug_rl_node.py, visualize_gaits.py, pug_highlevel_controller.py & launch files ..."
+    echo "-> Syncing pug_rl_node.py, visualize_gaits.py, pug_highlevel_controller.py, pug_wifi_bridge_robot.py & launch files ..."
     scp src/pug_bringup/scripts/pug_rl_node.py \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/scripts/"
     scp src/pug_bringup/scripts/visualize_gaits.py \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/scripts/"
     scp src/pug_bringup/scripts/pug_highlevel_controller.py \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/scripts/"
+    scp src/pug_bringup/scripts/pug_wifi_bridge_robot.py \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/scripts/"
+    scp src/pug_bringup/config/laser_filter_slam.yaml \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/config/"
     scp src/pug_bringup/launch/pug_rl_hw.launch \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/launch/"
     scp src/pug_bringup/launch/pug_highlevel_nav.launch \
+        "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/launch/"
+    scp src/pug_bringup/launch/pug_hw_wifi_offload.launch \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/launch/"
     scp src/pug_bringup/CMakeLists.txt \
         "${ROBOT_USER}@${ROBOT_IP}:${REMOTE_BASE}/src/pug_bringup/"
@@ -76,7 +83,8 @@ else
     ssh "${ROBOT_USER}@${ROBOT_IP}" \
         "chmod +x ${REMOTE_BASE}/src/pug_bringup/scripts/pug_rl_node.py \
                   ${REMOTE_BASE}/src/pug_bringup/scripts/visualize_gaits.py \
-                  ${REMOTE_BASE}/src/pug_bringup/scripts/pug_highlevel_controller.py"
+                  ${REMOTE_BASE}/src/pug_bringup/scripts/pug_highlevel_controller.py \
+                  ${REMOTE_BASE}/src/pug_bringup/scripts/pug_wifi_bridge_robot.py"
 
     echo "-> Syncing exported low-level policies (Stage 1 CPG-RL) ..."
     rsync -avz src/pug_bringup/scripts/exported/ \
@@ -91,5 +99,7 @@ else
     echo "  To launch hierarchical autonomous navigation on robot:"
     echo "    ssh ${ROBOT_USER}@${ROBOT_IP}"
     echo "    roslaunch pug_bringup pug_highlevel_nav.launch mode:=neural"
+    echo "  Or launch Wi-Fi offloaded SLAM/Navigation:"
+    echo "    roslaunch pug_bringup pug_hw_wifi_offload.launch laptop_ip:=<LAPTOP_IP>"
     echo "================================================================="
 fi

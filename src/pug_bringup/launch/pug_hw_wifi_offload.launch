@@ -1,0 +1,114 @@
+<?xml version="1.0"?>
+<launch>
+  <!--
+    pug_hw_wifi_offload.launch: Wi-Fi Offloaded 2D SLAM & Navigation (Robot Side)
+    ============================================================================
+    Runs ONLY real-time hardware drivers on Jetson Nano:
+      1. Oradar MS200 LiDAR (/scan_raw -> 12 m SLAM-ready /scan @ 10 Hz, bypassing
+         pug_peripherals' 2.5 m Stage 2B range cap without editing pug_peripherals)
+      2. Stage 1 CPG-RL Locomotion + onboard IMU (/pug/imu/data, dynamic /cmd_vel)
+         (Set sensors_only:=true to skip locomotion motors; note IMU comes from pug_rl_node)
+      3. Thin Binary UDP Wi-Fi Bridge + Stage 2B RL Obstacle-Avoidance Fallback (CPU cores 2,3)
+  -->
+
+  <!-- Laptop Network & Ports -->
+  <arg name="laptop_ip"                default="192.168.149.98"/>
+  <arg name="tx_port"                  default="55001"/>
+  <arg name="rx_port"                  default="55002"/>
+  <arg name="sensors_only"             default="false"/>
+  <arg name="lidar_range_max"          default="12.0"/>
+
+  <!-- Local Safety & Stage 2B RL Fallback -->
+  <arg name="fallback_mode"            default="rl_avoid"/>
+  <arg name="fallback_max_duration_s"  default="5.0"/>
+  <arg name="local_avoid_trigger_dist" default="0.30"/>
+  <arg name="local_estop_dist"         default="0.20"/>
+  <arg name="stop_dist"                default="0.22"/>
+  <arg name="nav_model_path"           default="$(find pug_bringup)/scripts/exported_high_level_control/highlevel_nav_policy.onnx"/>
+  <arg name="loco_model_path"          default="$(find pug_bringup)/scripts/exported/policy.onnx"/>
+
+  <!-- Verified v192 Hardware Locomotion Trims -->
+  <arg name="enable_recovery_gate"     default="false"/>
+  <arg name="trot_period_s"            default="1.25"/>
+  <arg name="trot_duty_factor"         default="0.66"/>
+  <arg name="yaw_trim"                 default="-0.0775"/>
+  <arg name="k_yaw_heading"            default="0.0"/>
+  <arg name="k_yaw_rate"               default="0.30"/>
+  <arg name="calf_scale_front"         default="1.00"/>
+  <arg name="calf_scale_rear"          default="0.72"/>
+  <arg name="calf_swing_limit_front"   default="0.30"/>
+  <arg name="calf_swing_limit_rear"    default="0.28"/>
+  <arg name="calf_stance_limit_front"  default="0.20"/>
+  <arg name="calf_stance_limit_rear"   default="0.20"/>
+  <arg name="calf_stance_pwm_margin"   default="12.0"/>
+  <arg name="cpg_swing_phase_warp"     default="0.0"/>
+  <arg name="calf_extra_lead_deg"      default="0.0"/>
+  <arg name="thigh_offset_trim_front"  default="-0.10"/>
+  <arg name="thigh_offset_trim_rear"   default="-0.16"/>
+
+  <!-- 1. Oradar MS200 LiDAR Driver + 12 m SLAM Filter (independent of pug_peripherals 2.5 m cap) -->
+  <node pkg="oradar_lidar" type="oradar_scan" name="oradar_scan" output="screen">
+    <param name="device_model" type="string" value="MS200"/>
+    <param name="frame_id"     type="string" value="lidar_link"/>
+    <param name="scan_topic"   type="string" value="/scan_raw"/>
+    <param name="port_name"    type="string" value="/dev/lidar"/>
+    <param name="baudrate"     type="int"    value="230400"/>
+    <param name="angle_min"    type="double" value="0.0"/>
+    <param name="angle_max"    type="double" value="360.0"/>
+    <param name="range_min"    type="double" value="0.05"/>
+    <param name="range_max"    type="double" value="$(arg lidar_range_max)"/>
+    <param name="clockwise"    type="bool"   value="false"/>
+    <param name="motor_speed"  type="int"    value="10"/>
+  </node>
+  <node pkg="laser_filters" type="scan_to_scan_filter_chain" output="screen" name="front_laser">
+    <rosparam command="load" file="$(find pug_bringup)/config/laser_filter_slam.yaml"/>
+    <remap from="/scan"          to="/scan_raw"/>
+    <remap from="/scan_filtered" to="/scan"/>
+  </node>
+
+  <!-- 2. Low-Level Stage 1 CPG-RL Locomotion + Calibrated IMU (CPU cores 0,1 inside pug_rl_hw) -->
+  <include file="$(find pug_bringup)/launch/pug_rl_hw.launch" unless="$(arg sensors_only)">
+    <arg name="model_path"              value="$(arg loco_model_path)"/>
+    <arg name="use_dynamic_cmd_vel"     value="true"/>
+    <arg name="cmd_vel_timeout"         value="0.5"/>
+    <arg name="cmd_vx"                  value="0.0"/>
+    <arg name="cmd_vy"                  value="0.0"/>
+    <arg name="yaw_trim"                value="$(arg yaw_trim)"/>
+    <arg name="k_yaw_heading"           value="$(arg k_yaw_heading)"/>
+    <arg name="k_yaw_rate"              value="$(arg k_yaw_rate)"/>
+    <arg name="enable_recovery_gate"    value="$(arg enable_recovery_gate)"/>
+    <arg name="trot_period_s"           value="$(arg trot_period_s)"/>
+    <arg name="trot_duty_factor"        value="$(arg trot_duty_factor)"/>
+    <arg name="calf_scale_front"        value="$(arg calf_scale_front)"/>
+    <arg name="calf_scale_rear"         value="$(arg calf_scale_rear)"/>
+    <arg name="calf_swing_limit_front"  value="$(arg calf_swing_limit_front)"/>
+    <arg name="calf_swing_limit_rear"   value="$(arg calf_swing_limit_rear)"/>
+    <arg name="calf_stance_limit_front" value="$(arg calf_stance_limit_front)"/>
+    <arg name="calf_stance_limit_rear"  value="$(arg calf_stance_limit_rear)"/>
+    <arg name="calf_stance_pwm_margin"  value="$(arg calf_stance_pwm_margin)"/>
+    <arg name="cpg_swing_phase_warp"    value="$(arg cpg_swing_phase_warp)"/>
+    <arg name="calf_extra_lead_deg"     value="$(arg calf_extra_lead_deg)"/>
+    <arg name="thigh_offset_trim_front" value="$(arg thigh_offset_trim_front)"/>
+    <arg name="thigh_offset_trim_rear"  value="$(arg thigh_offset_trim_rear)"/>
+  </include>
+
+  <!-- 3. Binary UDP Wi-Fi Bridge + Stage 2B RL Fallback (CPU cores 2,3 in rl_venv) -->
+  <node name="pug_wifi_bridge_robot" pkg="pug_bringup" type="pug_wifi_bridge_robot.py"
+        output="screen" respawn="true"
+        launch-prefix="taskset -c 2,3 nice -n 5 $(env HOME)/rl_venv/bin/python">
+    <param name="laptop_ip"                value="$(arg laptop_ip)"/>
+    <param name="tx_port"                  value="$(arg tx_port)"/>
+    <param name="rx_port"                  value="$(arg rx_port)"/>
+    <param name="auto_lock_laptop_ip"      value="true"/>
+    <param name="cmd_timeout_s"            value="0.4"/>
+    <param name="imu_max_hz"               value="50.0"/>
+    <param name="rate_hz"                  value="20.0"/>
+    <param name="fallback_mode"            value="$(arg fallback_mode)"/>
+    <param name="fallback_max_duration_s"  value="$(arg fallback_max_duration_s)"/>
+    <param name="local_avoid_trigger_dist" value="$(arg local_avoid_trigger_dist)"/>
+    <param name="local_estop_dist"         value="$(arg local_estop_dist)"/>
+    <param name="stop_dist"                value="$(arg stop_dist)"/>
+    <param name="nav_model_path"           value="$(arg nav_model_path)"/>
+    <param name="publish_cmd_vel"          value="$(eval not arg('sensors_only'))"/>
+  </node>
+</launch>
