@@ -3,12 +3,12 @@
 """
 scripts/generate_paper_figures.py
 =================================
-Generates all publication-quality vector (PDF) and raster (PNG) figures
+Generates all publication-quality vector (PDF) figures
 for the RSS 2027 quadruped locomotion manuscript:
-  - Figure 1 (fig1_step0_duration_sweep): Step 0 Whole-Body Duration Sweep (480 physical step trials, all 12 servos)
-  - Figure 2 (fig3_h1_cross_domain_lag): H1 Cross-Domain Actuator Lag (9 dynamic profiles per calf)
-  - Figure 3 (fig2_observer_decomposition): Observer tracking with command delay and per-calf second-order model
-  - Figure 5 (fig4_hardware_multiseed): 36-Trial Multi-Seed Hardware Locomotion Benchmark
+  - Figure 2 (fig2_step0_duration_sweep): Step 0 Whole-Body Duration Sweep (480 physical step trials, all 12 servos)
+  - Figure 3 (fig3_h1_cross_domain_lag): H1 Cross-Domain Actuator Lag (9 dynamic profiles per calf)
+  - Figure 4 (fig4_observer_decomposition): Observer tracking with command delay and per-calf second-order model
+  - Figure 5 (fig5_hardware_multiseed): 36-Trial Multi-Seed Hardware Locomotion Benchmark
 """
 
 import os
@@ -139,24 +139,25 @@ def generate_figure1():
     slope_pool, t0_pool = p_pool[0], p_pool[1]
     res_pool = t50_vals - (slope_pool * d_vals + t0_pool)
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(6.4, 2.12), gridspec_kw={"width_ratios": [1.35, 1.05], "wspace": 0.28})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(6.8, 2.65), gridspec_kw={"width_ratios": [1.45, 1.0], "wspace": 0.28})
 
     np.random.seed(42)
     group_info = [
-        ("calf", "Calves (4-bar)", C_CALF, "o"),
-        ("thigh", "Thighs (direct)", C_THIGH, "s"),
-        ("hip", "Hips (direct)", C_HIP, "^"),
+        ("calf", "Calves (4-bar)", C_CALF, "o", -3.0),
+        ("thigh", "Thighs (direct)", C_THIGH, "s", 0.0),
+        ("hip", "Hips (direct)", C_HIP, "^", 3.0),
     ]
 
-    for jtype, label, color, marker in group_info:
+    for jtype, label, color, marker, dx in group_info:
         mask = [t == jtype for t in types]
         d_sub = d_vals[mask]
         t50_sub = t50_vals[mask]
-        jitter = np.random.uniform(-1.8, 1.8, size=len(d_sub))
-        ax1.scatter(d_sub + jitter, t50_sub, color=color, alpha=0.35, s=16, marker=marker, edgecolors="none")
+        jitter = np.random.uniform(-0.75, 0.75, size=len(d_sub))
+        ax1.scatter(d_sub + dx + jitter, t50_sub, color=color, alpha=0.38, s=9, marker=marker, edgecolors="none")
         p_grp = np.polyfit(d_sub, t50_sub, 1)
         d_line = np.linspace(8, 105, 50)
-        ax1.plot(d_line, p_grp[0]*d_line + p_grp[1], color=color, linestyle="--", linewidth=1.2,
+        ax1.plot(d_line, p_grp[0]*d_line + p_grp[1], color=color, linestyle="--", linewidth=1.2)
+        ax1.plot([], [], color=color, linestyle="--", linewidth=1.2, marker=marker, markersize=4.5,
                  label=f"{label}: $t_0={p_grp[1]:.1f}\\,$ms, $\\alpha={p_grp[0]:.3f}$")
 
     d_line = np.linspace(5, 105, 100)
@@ -170,8 +171,9 @@ def generate_figure1():
     ax1.set_xlabel("Commanded Move Duration $D$ [ms]")
     ax1.set_ylabel("50% Rise Time $t_{50\\%}$ [ms]")
     ax1.set_title("(a) Step 0 Sweep (12 Servos)", fontsize=8.5)
-    ax1.set_xlim(0, 110)
-    ax1.set_ylim(40, 148)
+    ax1.set_xticks([10, 25, 50, 100])
+    ax1.set_xlim(0, 112)
+    ax1.set_ylim(38, 168)
     ax1.legend(loc="upper left", frameon=True, framealpha=0.92, fontsize=5.6)
     ax1.grid(True)
 
@@ -197,21 +199,19 @@ def generate_figure1():
     ax2.set_xticks(x)
     ax2.set_xticklabels(labels, fontsize=7.0)
     ax2.set_xlim(-0.55, 3.55)
-    ax2.set_ylim(45, 75.5)
-    ax2.legend(loc="lower right", frameon=True, framealpha=0.92, fontsize=6.2)
+    ax2.set_ylim(45, 79.0)
+    ax2.legend(loc="upper center", frameon=True, framealpha=0.92, fontsize=6.2)
     ax2.grid(True, axis="y")
 
     plt.tight_layout()
-    pdf_path = os.path.join(PAPER_FIGURES_DIR, "fig1_step0_duration_sweep.pdf")
-    png_path = os.path.join(PAPER_FIGURES_DIR, "fig1_step0_duration_sweep.png")
+    pdf_path = os.path.join(PAPER_FIGURES_DIR, "fig2_step0_duration_sweep.pdf")
     plt.savefig(pdf_path)
-    plt.savefig(png_path)
     plt.close()
     print(f"  [SAVED] {pdf_path}")
 
 
 # ==============================================================================
-# FIGURE 2 (fig2_observer_decomposition): Single-Column Observer Decomposition
+# FIGURE 4 (fig4_observer_decomposition): Single-Column Observer Decomposition
 # ==============================================================================
 def generate_figure2():
     print("[FIG 2] Generating Single-Column Observer Tracking Decomposition figure...")
@@ -251,7 +251,7 @@ def generate_figure2():
     for k in range(2, len(u_deg)):
         y_cal[k] = b0 * u_deg[k] + b1 * u_deg[k-1] + b2 * u_deg[k-2] - a1 * y_cal[k-1] - a2 * y_cal[k-2]
 
-    w_mask = (t >= 2.0) & (t <= 4.5)
+    w_mask = (t >= 2.0) & (t <= 3.5)
     t_win = t[w_mask] - 2.0
     u_win = u_deg[w_mask]
     y_meas_win = y_meas_deg[w_mask]
@@ -264,18 +264,18 @@ def generate_figure2():
     mae_cal_win = float(np.mean(np.abs(y_meas_deg - y_cal)))
 
     fig, (ax_trace, ax_err) = plt.subplots(
-        2, 1, figsize=(4.6, 2.20), sharex=True, gridspec_kw={"height_ratios": [1.22, 0.98], "hspace": 0.30}
+        2, 1, figsize=(4.6, 3.05), sharex=True, gridspec_kw={"height_ratios": [1.26, 0.96], "hspace": 0.45}
     )
 
-    ax_trace.plot(t_win, u_win, color="gray", linestyle="--", linewidth=1.1, label="Command $u(t)$")
-    ax_trace.plot(t_win, y_meas_win, color="black", linewidth=1.7, label="Servo register $\\hat{q}(t)$")
-    ax_trace.plot(t_win, y_nom_win, color=C_NOM, linestyle=":", linewidth=1.3, label="Nominal (40 ms)")
-    ax_trace.plot(t_win, y_shift_win, color=C_SHIFT, linestyle="-.", linewidth=1.3, label="Delayed nom. (+50 ms)")
-    ax_trace.plot(t_win, y_cal_win, color=C_CAL, linestyle="-", linewidth=1.3, label="Per-calf 2nd-order")
+    ax_trace.plot(t_win, u_win, color="gray", linestyle="--", linewidth=1.0, label="Command $u(t)$")
+    ax_trace.plot(t_win, y_meas_win, color="black", linewidth=1.6, label="Servo register $\\hat{q}(t)$")
+    ax_trace.plot(t_win, y_nom_win, color=C_NOM, linestyle=":", linewidth=1.25, label="Nominal (40 ms)")
+    ax_trace.plot(t_win, y_shift_win, color=C_SHIFT, linestyle="-.", linewidth=1.25, label="Delayed nom. (+50 ms)")
+    ax_trace.plot(t_win, y_cal_win, color=C_CAL, linestyle="-", linewidth=1.25, label="Per-calf 2nd-order")
 
     ax_trace.set_ylabel("Angle [$^\\circ$]")
     ax_trace.set_title("(a) Observer Tracking (FL Calf, 1.5 Hz)")
-    ax_trace.set_ylim(-8.0, 17.5)
+    ax_trace.set_ylim(-8.5, 19.5)
     ax_trace.legend(loc="upper center", frameon=True, framealpha=0.95, fontsize=5.6, ncol=3, columnspacing=0.65, handletextpad=0.35)
     ax_trace.grid(True)
 
@@ -290,16 +290,14 @@ def generate_figure2():
     ax_err.set_xlabel("Time [s]")
     ax_err.set_ylabel("Error [$^\\circ$]")
     ax_err.set_title("(b) Register-Angle Estimation Error")
-    ax_err.set_ylim(-5.0, 7.2)
+    ax_err.set_ylim(-5.2, 8.0)
     ax_err.legend(loc="upper center", frameon=True, framealpha=0.95, fontsize=5.6, ncol=3, columnspacing=0.65, handletextpad=0.35)
     ax_err.grid(True)
-    ax_err.set_xlim(0, 2.5)
+    ax_err.set_xlim(0, 1.5)
 
     plt.tight_layout()
-    pdf_path = os.path.join(PAPER_FIGURES_DIR, "fig2_observer_decomposition.pdf")
-    png_path = os.path.join(PAPER_FIGURES_DIR, "fig2_observer_decomposition.png")
+    pdf_path = os.path.join(PAPER_FIGURES_DIR, "fig4_observer_decomposition.pdf")
     plt.savefig(pdf_path)
-    plt.savefig(png_path)
     plt.close()
     print(f"  [SAVED] {pdf_path}")
 
@@ -338,7 +336,7 @@ def generate_figure3():
         "BR": ("#d62728", "D",  0.21),
     }
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(5.8, 2.02), gridspec_kw={"width_ratios": [1.38, 1.0], "wspace": 0.28})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(6.0, 2.45), gridspec_kw={"width_ratios": [1.38, 1.0], "wspace": 0.28})
 
     for leg in legs:
         col, mkr, dx = leg_styles[leg]
@@ -363,7 +361,7 @@ def generate_figure3():
     ax1.set_ylabel("HW $-$ Sim Lag [ms]")
     ax1.set_title("(a) Dynamic Lag (9 Profiles/Calf)", fontsize=8.0)
     ax1.set_xlim(-0.5, 4.5)
-    ax1.set_ylim(15, 146)
+    ax1.set_ylim(15, 160)
     ax1.legend(loc="upper left", ncol=3, frameon=True, framealpha=0.95, fontsize=5.2, columnspacing=0.45, handletextpad=0.25)
     ax1.grid(True)
 
@@ -387,21 +385,19 @@ def generate_figure3():
     ax2.set_ylabel("Mean & Range [ms]")
     ax2.set_title("(b) Per-Calf Summary (ms)", fontsize=8.0)
     ax2.set_xlim(-0.55, 3.55)
-    ax2.set_ylim(-22, 128)
+    ax2.set_ylim(-52, 128)
     ax2.legend(loc="lower right", frameon=True, framealpha=0.94, fontsize=5.6)
     ax2.grid(True)
 
     plt.tight_layout()
     pdf_path = os.path.join(PAPER_FIGURES_DIR, "fig3_h1_cross_domain_lag.pdf")
-    png_path = os.path.join(PAPER_FIGURES_DIR, "fig3_h1_cross_domain_lag.png")
     plt.savefig(pdf_path)
-    plt.savefig(png_path)
     plt.close()
     print(f"  [SAVED] {pdf_path}")
 
 
 # ==============================================================================
-# FIGURE 4 (fig4_hardware_multiseed): 36-Trial Hardware Locomotion Benchmark
+# FIGURE 5 (fig5_hardware_multiseed): 36-Trial Hardware Locomotion Benchmark
 # ==============================================================================
 def generate_figure4():
     print("[FIG 4] Generating 36-Trial Multi-Seed Hardware Locomotion figure...")
@@ -447,11 +443,11 @@ def generate_figure4():
     seed_colors = {42: "#1b9e77", 101: "#d95f02", 2026: "#7570b3", 31415: "#e7298a"}
     seed_markers = {42: "o", 101: "s", 2026: "^", 31415: "D"}
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.8, 1.94), gridspec_kw={"width_ratios": [1.0, 1.34], "wspace": 0.19})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.8, 2.55), gridspec_kw={"width_ratios": [1.0, 1.34], "wspace": 0.19})
 
     # Panel (a): Matched Seed-Level Action Rate ||\Delta a|| across Arms
     x_arms = np.arange(len(arms))
-    offsets = {42: -0.09, 101: -0.03, 2026: 0.03, 31415: 0.09}
+    offsets = {42: -0.15, 101: -0.06, 2026: 0.06, 31415: 0.15}
 
     for s in seeds:
         s_means = []
@@ -460,13 +456,10 @@ def generate_figure4():
             vals = [t["act_rate"] for t in trials if t["arm"] == a and t["seed"] == s]
             s_means.append(np.mean(vals))
             s_sds.append(np.std(vals, ddof=1))
-            # Plot 3 individual trial dots faintly
-            ax1.scatter([idx_a + offsets[s]] * len(vals), vals, color=seed_colors[s],
-                        alpha=0.30, s=14, marker=seed_markers[s], zorder=2)
         ax1.errorbar(
             x_arms + offsets[s], s_means, yerr=s_sds,
             color=seed_colors[s], marker=seed_markers[s], markersize=5.0,
-            linewidth=1.3, elinewidth=1.0, capsize=2.5, alpha=0.9,
+            linewidth=1.3, elinewidth=1.0, capsize=2.5, alpha=0.92,
             label=f"Seed {s}", zorder=4
         )
 
@@ -474,7 +467,7 @@ def generate_figure4():
     arm_means = [np.mean([t["act_rate"] for t in trials if t["arm"] == a]) for a in arms]
     ax1.plot(x_arms, arm_means, color="black", linestyle="--", linewidth=1.8, marker="P",
              markersize=6.5, label="Arm Mean", zorder=5)
-    ax1.annotate("$-29.3\\%$\n(paired $p=0.083$)", xy=(2.0, 0.515), xytext=(2.0, 0.85),
+    ax1.annotate("$-29.3\\%$\n(paired $p=0.083$)", xy=(2.0, 0.515), xytext=(2.12, 0.91),
                  arrowprops=dict(facecolor="black", arrowstyle="->", lw=0.9),
                  fontsize=6.6, fontweight="bold", ha="center",
                  bbox=dict(boxstyle="round,pad=0.18", facecolor="white", edgecolor="lightgray", alpha=0.92))
@@ -483,13 +476,13 @@ def generate_figure4():
     ax1.set_xticklabels(arm_labels, fontsize=7.5)
     ax1.set_ylabel("Policy Action Rate $\\|\\Delta a\\|$")
     ax1.set_title("(a) Seed-Paired Action Rate ($N=4$ Seeds)")
-    ax1.set_xlim(-0.40, 2.48)
-    ax1.set_ylim(0.32, 1.18)
+    ax1.set_xlim(-0.45, 2.55)
+    ax1.set_ylim(0.32, 1.32)
     ax1.legend(loc="upper center", frameon=True, framealpha=0.92, fontsize=6.0, ncol=3, columnspacing=0.65)
     ax1.grid(True)
 
     # Panel (b): Hierarchical Variance Structure in Net Heading Drift
-    # Group by Arm, with 4 seeds per arm showing 3 repeated trials per seed vs between-seed spread
+    # Group by Arm, with 4 seeds per arm showing within-seed SD vs between-seed spread
     group_positions = []
     for idx_a, a in enumerate(arms):
         base_x = idx_a * 1.35
@@ -500,14 +493,11 @@ def generate_figure4():
             m_val = np.mean(vals)
             sd_val = np.std(vals, ddof=1)
             arm_seed_means.append(m_val)
-            # Individual trials (3 executions per checkpoint)
-            ax2.scatter([pos_x] * len(vals), vals, color=seed_colors[s],
-                        marker=seed_markers[s], s=18, alpha=0.55, zorder=3)
             # Within-seed mean +/- SD bar
             ax2.errorbar(pos_x, m_val, yerr=sd_val, fmt="none", ecolor=seed_colors[s],
-                         elinewidth=1.4, capsize=2.5, zorder=4)
+                         elinewidth=1.4, capsize=3.0, zorder=4)
             ax2.scatter([pos_x], [m_val], color=seed_colors[s], marker=seed_markers[s],
-                        edgecolor="black", linewidth=0.6, s=30, zorder=5)
+                        edgecolor="black", linewidth=0.6, s=32, zorder=5)
 
         # Horizontal bar showing arm mean and shaded between-seed SD band
         arm_m = np.mean(arm_seed_means)
@@ -530,23 +520,21 @@ def generate_figure4():
         (2.70, "$2.1\\times$\n($14.6^\\circ$ vs. $6.8^\\circ$)"),
     ]
     for gx, txt in ratios_info:
-        ax2.text(gx, 95.0, txt, ha="center", va="top", fontsize=6.2,
+        ax2.text(gx, 101.0, txt, ha="center", va="top", fontsize=6.2,
                  bbox=dict(boxstyle="round,pad=0.2", facecolor="white", edgecolor="lightgray", alpha=0.92))
 
     ax2.set_xticks(group_positions)
     ax2.set_xticklabels(arm_labels, fontsize=7.5)
     ax2.set_ylabel("Net Heading Drift [$^\\circ$] (17 s)")
     ax2.set_title("(b) Between-Seed vs. Within-Checkpoint Drift")
-    ax2.set_ylim(0, 114)
+    ax2.set_ylim(0, 136)
     ax2.set_xlim(-0.58, 3.28)
     ax2.legend(loc="upper center", frameon=True, framealpha=0.94, fontsize=5.8, ncol=3, columnspacing=0.6)
     ax2.grid(True)
 
     plt.tight_layout()
-    pdf_path = os.path.join(PAPER_FIGURES_DIR, "fig4_hardware_multiseed.pdf")
-    png_path = os.path.join(PAPER_FIGURES_DIR, "fig4_hardware_multiseed.png")
+    pdf_path = os.path.join(PAPER_FIGURES_DIR, "fig5_hardware_multiseed.pdf")
     plt.savefig(pdf_path)
-    plt.savefig(png_path)
     plt.close()
     print(f"  [SAVED] {pdf_path}")
 

@@ -2,13 +2,13 @@
 
 Self-contained laptop-side ROS 2 Jazzy offload suite for running `slam_toolbox`, `nav2_amcl`, `nav2_map_server`, and `rospug_sim` navigation/visualization over Wi-Fi while the Jetson Nano runs only Stage 1 CPG-RL locomotion, Oradar MS200 LiDAR, IMU, and local Stage 2B RL obstacle-avoidance fallback.
 
-Zero files in `/home/chaitanya/rospug_sim_deployment` or `/home/chaitanya/rospug` are modified.
+Zero companion workspace files in `~/rospug_sim_deployment` or `~/rospug` are modified; all offload scripts and configs live cleanly inside `~/rospug-cpg-rl/laptop_nav/`.
 
 ---
 
 ## Architecture & Wire Protocol
 
-- **Jetson Nano (`192.168.149.1`, ROS 1 Melodic, Python 3.6+ in `rl_venv`):**
+- **Jetson Nano (`192.168.149.1`, ROS 1 Melodic, Python 3.6+ in `~/rl_venv`):**
   - [`src/pug_bringup/scripts/pug_wifi_bridge_robot.py`](../src/pug_bringup/scripts/pug_wifi_bridge_robot.py)
   - [`src/pug_bringup/launch/pug_hw_wifi_offload.launch`](../src/pug_bringup/launch/pug_hw_wifi_offload.launch)
   - [`src/pug_bringup/config/laser_filter_slam.yaml`](../src/pug_bringup/config/laser_filter_slam.yaml)
@@ -46,27 +46,27 @@ Zero files in `/home/chaitanya/rospug_sim_deployment` or `/home/chaitanya/rospug
 
 ### 0. Deploy Robot Files to Jetson Nano
 ```bash
-cd /home/chaitanya/rospug-cpg-rl
+cd ~/rospug-cpg-rl
 bash scripts/deploy/sync_to_robot.sh
 ```
 
 ### 1. Start Jetson + Laptop SLAM Stack (Stationary Bench Check)
 On Jetson Nano:
 ```bash
-roslaunch pug_bringup pug_hw_wifi_offload.launch laptop_ip:=192.168.149.98
+roslaunch pug_bringup pug_hw_wifi_offload.launch laptop_ip:=<LAPTOP_IP>
 ```
 *(Or `sensors_only:=true` to run LiDAR + bridge without motors.)*
 
 On Laptop (defaults to `mode:=teleop enable_slam:=true`; sends zero motion until teleop keys are held):
 ```bash
-bash /home/chaitanya/rospug-cpg-rl/laptop_nav/run_hw_offload.sh
+bash ~/rospug-cpg-rl/laptop_nav/run_hw_offload.sh
 ```
 Check in RViz2 that red `/scan_rplidar` wall outlines update cleanly and the terminal log prints `scan=~10Hz imu=~40Hz max_r=...m`.
 
 ### 2. Live 2D SLAM Room Mapping (Hold-to-Move Teleop)
 In a second laptop terminal, start deadman teleop:
 ```bash
-bash /home/chaitanya/rospug-cpg-rl/laptop_nav/run_teleop.sh
+bash ~/rospug-cpg-rl/laptop_nav/run_teleop.sh
 ```
 - **Hold** `W` / `Up` (forward `0.16 m/s`), `A` / `D` (crab L/R), `Q` / `Left` & `E` / `Right` (turn L/R), or combos like `W+Q`.
 - **Release the key (or click away from the teleop window)** $\to$ robot stops immediately (`+`/`-` adjusts walk speed `0.08–0.26 m/s`; `SPACE` forces instant stop; `--terminal` forces terminal-only mode).
@@ -74,15 +74,15 @@ bash /home/chaitanya/rospug-cpg-rl/laptop_nav/run_teleop.sh
 Walk slowly around the room until RViz2 shows a clean closed map, then save it:
 ```bash
 source /opt/ros/jazzy/setup.bash
-ros2 run nav2_map_server map_saver_cli -f /home/chaitanya/rospug-cpg-rl/laptop_nav/maps/room_map
+ros2 run nav2_map_server map_saver_cli -f ~/rospug-cpg-rl/laptop_nav/maps/room_map
 ```
 
 ### 3. Autonomous Navigation on Saved Map (AMCL + Global A*)
 Stop the laptop SLAM terminal (`Ctrl+C`, keep Jetson running) and launch **localization + A* navigation** (`mode:=classical` first, then `mode:=neural`):
 ```bash
-bash /home/chaitanya/rospug-cpg-rl/laptop_nav/run_hw_offload.sh \
+bash ~/rospug-cpg-rl/laptop_nav/run_hw_offload.sh \
     enable_slam:=false enable_localization:=true \
-    map:=/home/chaitanya/rospug-cpg-rl/laptop_nav/maps/room_map.yaml \
+    map:=~/rospug-cpg-rl/laptop_nav/maps/room_map.yaml \
     mode:=classical
 ```
 In RViz2:
@@ -91,9 +91,9 @@ In RViz2:
 
 Switch to Stage 2B neural local obstacle avoidance + global A* with one flag:
 ```bash
-bash /home/chaitanya/rospug-cpg-rl/laptop_nav/run_hw_offload.sh \
+bash ~/rospug-cpg-rl/laptop_nav/run_hw_offload.sh \
     enable_slam:=false enable_localization:=true \
-    map:=/home/chaitanya/rospug-cpg-rl/laptop_nav/maps/room_map.yaml \
+    map:=~/rospug-cpg-rl/laptop_nav/maps/room_map.yaml \
     mode:=neural
 ```
 

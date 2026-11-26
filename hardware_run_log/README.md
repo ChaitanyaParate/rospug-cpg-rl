@@ -1,6 +1,6 @@
 # Hardware Deployment Logs & Analysis
 
-> **Archive notice:** This is a chronological record of past hardware runs. Its diagnoses, parameter values, and proposed fixes are run-specific historical material, not present-day instructions or a live deployment specification. Use the [repository README](../README.md) for navigation, the current node and launch files for runtime behavior, and the training repository's [`README.md`](/home/chaitanya/rospug/README.md) plus each run's saved configuration for training behavior. Do not infer that an archived hypothesis was confirmed merely because a later change followed it.
+> **Archive notice:** This is a chronological record of past hardware runs. Its diagnoses, parameter values, and proposed fixes are run-specific historical material, not present-day instructions or a live deployment specification. For a structured summary of milestones and root-cause bug fixes (`v3`–`v192`), see [`DEBUGGING_CHRONICLE.md`](DEBUGGING_CHRONICLE.md); use the [repository README](../README.md) for current navigation, the node/launch files for runtime behavior, and [`rospug_isaac_lab`](https://github.com/ChaitanyaParate/rospug_isaac_lab) for training configuration. Do not infer that an archived hypothesis was confirmed merely because a later change followed it.
 
 # v68 — New Model Hardware Run (Run 44.3, fresh scratch policy)
 

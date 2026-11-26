@@ -6,8 +6,8 @@ scripts/audit_paper_telemetry.py
 Re-audits the 36-trial hardware locomotion dataset (data/from_robot_raw/)
 and generates:
   1. scripts/results/paper_telemetry_audit.json
-  2. ../paper/figures/fig0_system_architecture.pdf
-  3. ../paper/figures/fig5_actuator_bottleneck_fk.pdf
+  2. ../paper/figures/fig1_system_architecture.pdf
+  3. ../paper/figures/fig6_actuator_bottleneck_fk.pdf
 """
 
 import glob
@@ -258,9 +258,9 @@ def run_telemetry_audit():
 
 def make_system_architecture_figure():
     """Generate clean Fig 0 / Page-1 System Architecture & Signal-Path Diagram."""
-    fig, ax = plt.subplots(figsize=(10.6, 2.28))
+    fig, ax = plt.subplots(figsize=(10.6, 2.58))
     ax.set_xlim(0, 12.2)
-    ax.set_ylim(0.12, 3.72)
+    ax.set_ylim(0.08, 3.80)
     ax.axis("off")
 
     def box(x, y, w, h, title, body, fc="#f4f7fb", ec="#2b5c8f", title_color="#1b3a5c"):
@@ -331,23 +331,21 @@ def make_system_architecture_figure():
     ax.annotate("", xy=(7.55, 2.14), xytext=(6.60, 1.56),
                 arrowprops=dict(arrowstyle="<|-", mutation_scale=9, linewidth=1.0,
                                 linestyle="--", color="#c0392b"))
-    ax.text(7.52, 1.80, "Bench readback only\n(disabled in walking)", ha="left", va="center",
+    ax.text(7.52, 1.85, "Bench readback only\n(disabled in walking)", ha="left", va="center",
             fontsize=6.0, color="#8e2018")
 
     ax.annotate("", xy=(7.86, 0.87), xytext=(8.29, 0.87),
                 arrowprops=dict(arrowstyle="-|>", mutation_scale=9, linewidth=1.05, color="#555555"))
 
-    out_pdf = os.path.join(PAPER_FIG_DIR, "fig0_system_architecture.pdf")
-    out_png = os.path.join(PAPER_FIG_DIR, "fig0_system_architecture.png")
+    out_pdf = os.path.join(PAPER_FIG_DIR, "fig1_system_architecture.pdf")
     fig.savefig(out_pdf)
-    fig.savefig(out_png)
     plt.close(fig)
     print(f"Saved {out_pdf}")
 
 
 def make_bottleneck_and_fk_figure(summary):
     """Generate Fig 5: Policy-vs-PWM Bottleneck & 2-Link Planar FK Foot Loops."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.8, 1.94), gridspec_kw={"width_ratios": [1.05, 1.20], "wspace": 0.19})
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.8, 2.60), gridspec_kw={"width_ratios": [1.05, 1.20], "wspace": 0.19})
 
     legs = ["FR", "FL", "BR", "BL"]
     clamp_arm4 = [summary["arms"]["arm4"]["calf_clamp_pct"][l] for l in legs]
@@ -364,13 +362,13 @@ def make_bottleneck_and_fk_figure(summary):
         ax1.text(x[i], clamp_arm4[i] + 1.8, f"{clamp_arm4[i]:.1f}%", ha="center", va="bottom", fontsize=6.4)
     ax1.set_xticks(x)
     ax1.set_xticklabels(["FR\n[340, 505]", "FL\n[495, 660]", "BR\n[470, 505]", "BL\n[495, 530]"])
-    ax1.set_ylim(0, 146)
+    ax1.set_ylim(0, 166)
     ax1.set_ylabel("Active Walking Steps (%)")
     ax1.set_title(r"(a) Calf Clamp Pinning & $|\Delta\mathrm{PWM}| \leq 1$ Plateaus (36 Trials)")
     ax1.grid(axis="y")
-    ax1.legend(loc="upper left", ncol=2, frameon=True, framealpha=0.95, fontsize=5.8)
+    ax1.legend(loc="upper center", ncol=3, frameon=True, framealpha=0.95, fontsize=5.8, columnspacing=0.9)
     ax1.text(
-        0.50, 0.76,
+        0.50, 0.72,
         r"Policy $\|\Delta a\|$: $-29.3\%$  vs.  Post-clamp $|\Delta\mathrm{PWM}|$: $-1.1\%$",
         transform=ax1.transAxes, ha="center", va="center", fontsize=6.1,
         bbox=dict(boxstyle="round,pad=0.22", facecolor="#fff8e8", edgecolor="#c9933b", lw=0.8)
@@ -389,7 +387,7 @@ def make_bottleneck_and_fk_figure(summary):
 
     ax2.set_xlabel("Sagittal Foot Position $x$ [cm]")
     ax2.set_ylabel("Vertical Foot Position $z$ [cm]")
-    ax2.set_ylim(-14.40, -9.60)
+    ax2.set_ylim(-14.70, -9.15)
     ax2.set_title("(b) Calibration-Based FK Loops: Pre- vs. Post-Clamp (Arm 4)")
     ax2.grid(True)
     ax2.legend(loc="upper right", frameon=True, framealpha=0.95, fontsize=5.9)
@@ -401,10 +399,8 @@ def make_bottleneck_and_fk_figure(summary):
     )
 
     plt.tight_layout()
-    out_pdf = os.path.join(PAPER_FIG_DIR, "fig5_actuator_bottleneck_fk.pdf")
-    out_png = os.path.join(PAPER_FIG_DIR, "fig5_actuator_bottleneck_fk.png")
+    out_pdf = os.path.join(PAPER_FIG_DIR, "fig6_actuator_bottleneck_fk.pdf")
     fig.savefig(out_pdf)
-    fig.savefig(out_png)
     plt.close(fig)
     print(f"Saved {out_pdf}")
 
