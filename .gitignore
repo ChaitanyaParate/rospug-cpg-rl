@@ -1,9 +1,13 @@
-# ── ROS build artifacts ───────────────────────────────────────────────────────
+# ── ROS 1 & ROS 2 build / log artifacts ──────────────────────────────────────
 build/
 devel/
-logs/
 install/
+log/
+logs/
 .catkin_workspace
+*.bag
+*.db3
+*.mcap
 
 # ── Python ────────────────────────────────────────────────────────────────────
 __pycache__/
@@ -13,6 +17,7 @@ __pycache__/
 *.egg-info/
 .eggs/
 *.egg
+*venv*
 
 # ── MuJoCo debug dumps & compiled assets ─────────────────────────────────────
 MJDATA.TXT
@@ -24,45 +29,27 @@ mjmodel.xml
 *.dylib
 *.dll
 
-# ── RL training outputs ───────────────────────────────────────────────────────
+# ── RL training & large model weights ────────────────────────────────────────
 pug_rl/checkpoints/
 pug_rl/envs/
-
 checkpoints/
-*.mp4
-*.chaitanyaparate-Predator-PT315-52.1.0
-# ── Scratch / temp files ──────────────────────────────────────────────────────
-code.txt
-*.tmp
+best/
+src/pug_bringup/scripts/exported/policies/
+src/pug_bringup/scripts/*.bak*
+kaggle_training_setup
+kaggle_training_setup_backup/
+*.pt
+*.npy
 
-# ── Documentation PDFs (large binaries) ──────────────────────────────────────
-*.pdf
-
-# ── Editor / OS ───────────────────────────────────────────────────────────────
+# ── Editor / OS / Scratch / Temp ─────────────────────────────────────────────
 .vscode/
 .idea/
 .DS_Store
 *.swp
 *.swo
-
-# ── Docker ────────────────────────────────────────────────────────────────────
-# (docker-compose.yml IS tracked — remove this line if you want to ignore it)
-# docker-compose.override.yml
-
-# ── Papers / references (optional: remove to track them) ─────────────────────
-papers/
-
-DeepTransition
-
-no_push/
-
-# ── Data, Logs & Datasets ─────────────────────────────────────────────────────
-pug_rl/ve_dataset/
-
-# ── Generated Plots & Media ───────────────────────────────────────────────────
-*.png
-
-# ── Temporary / Scratch Scripts ───────────────────────────────────────────────
+*.tmp
+code.txt
+scratch/
 scratch*.py
 scratch.txt
 exp_*.py
@@ -70,34 +57,38 @@ test_*.py
 verify_*.py
 plot_*.py
 torque_diagnostic*.py
-
 transient_measure.py
+*backup*
+no_push/
+software/
+DeepTransition
 
-# ── Web / Documentation Downloads ─────────────────────────────────────────────
-*.html
-
-# ── Local Model Weights ───────────────────────────────────────────────────────
-best/
-src/pug_bringup/scripts/exported/policies/
-src/pug_bringup/scripts/*.bak*
-
-kaggle_training_setup
-kaggle_training_setup_backup/
-
-*venv*
-
+# ── Papers, Web & Documentation Binaries ─────────────────────────────────────
+papers/
+*.pdf
 *.docx
-# ── DATA/ directory — only track index + small JSON files, not large JSONL/npz/pt ──
+*.html
+*.mp4
+
+# ── Generated Plots & Tracked Doc Figures ────────────────────────────────────
+*.png
+!docs/assets/system_architecture.png
+!docs/assets/lower_limit.png
+!docs/assets/upper_limit.png
+
+# ── Offloaded Laptop SLAM Maps (local room scans) ────────────────────────────
+laptop_nav/maps/*.pgm
+laptop_nav/maps/*.yaml
+laptop_nav/maps/*.data
+laptop_nav/maps/*.posegraph
+!laptop_nav/maps/.gitkeep
+
+# ── Large Datasets & Archived Imposters ──────────────────────────────────────
+pug_rl/ve_dataset/
+ve_data_training/ve_dataset/
+imposters_archive/
 DATA/03_hardware_runs/**/*.jsonl
 DATA/04_open_loop_runs/**/*.jsonl
 DATA/01_actuator_characterisation/actuator_dataset_final_9042steps.json
 DATA/08_legacy_sb3_evals/*.npz
 DATA/06_obs_normaliser/*.npz
-# Keep: README.md, MISSING_DATA.md, hw_characterisation*.json, fourbar*.json, *.csv, *.yaml, *.txt, *.docx
-*backup*
-
-*.pt
-*.npy
-scratch/
-imposters_archive/
-software/

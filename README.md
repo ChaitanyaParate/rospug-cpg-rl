@@ -17,29 +17,7 @@ The ROS Melodic catkin workspace in [`src/`](src/README.md) builds on **[Hiwonde
 
 ## System Architecture
 
-```mermaid
-flowchart LR
-    TRAIN["Isaac Lab (GPU)<br>16-dim PMTG PPO + Stage 2B Nav<br>Exports ONNX Policies"] -->|Deploy to Jetson| JETSON
-
-    subgraph JETSON ["Jetson Nano — Ubuntu 18.04 / ROS Melodic (20 Hz)"]
-        RL["pug_rl_node.py<br>Stage 1 CPG-RL + Software Observer<br>IMU +90° CCW & Yaw Hold"]
-        HL["pug_highlevel_controller.py<br>On-board Stage 2A/2B Nav (3.5 m)"]
-        BR_R["pug_wifi_bridge_robot.py<br>UDP Bridge + Stage 2B RL Fallback"]
-        SERVO["Oradar MS200 + 12x HTS-30HS Bus"]
-        RL <--> SERVO
-        HL -->|/cmd_vel| RL
-        BR_R -->|/cmd_vel| RL
-    end
-
-    subgraph LAPTOP ["Laptop Offload — Ubuntu 24.04 / ROS 2 Jazzy (laptop_nav/)"]
-        BR_L["wifi_bridge_laptop.py<br>Scan Unwrap + Speckle Filter + ZUPT Odom"]
-        SLAM["slam_toolbox (12 m) / AMCL + map_server"]
-        NAV["Global A* / Stage 2B / Hold Teleop"]
-        BR_L --> SLAM --> NAV --> BR_L
-    end
-
-    BR_R <==>|"Wi-Fi Binary UDP (:55001 / :55002)"| BR_L
-```
+![ROSpug System Architecture](docs/assets/system_architecture.png)
 
 | Layer | Location | Platform | Role |
 |---|---|---|---|

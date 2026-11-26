@@ -1,0 +1,23 @@
+ROSpug CPG-RL
+Copyright 2026 Chaitanya Parate
+
+This product is licensed under the Apache License, Version 2.0
+(see LICENSE at the root of this repository).
+
+Third-Party Notices & Attributions
+----------------------------------
+
+1. Upstream ROSpug Packages (src/)
+   The base ROS Melodic packages under src/ are cloned from:
+     https://github.com/Hiwonder/ROSpug
+   Modifications, new CPG-RL runtime nodes, navigation controllers, and
+   Wi-Fi SLAM offload extensions added in this repository are documented in
+   src/README.md.
+
+2. LabelImg (software/labelImg/)
+   Includes third-party software licensed under the MIT License:
+     Copyright (c) 2015-Present Tzutalin
+     Copyright (C) 2013 MIT, Computer Science and Artificial Intelligence Laboratory
+     (Bryan Russell, Antonio Torralba, William T. Freeman)
+   See software/labelImg/LICENSE for the full license text.
+
