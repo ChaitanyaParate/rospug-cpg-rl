@@ -9,7 +9,7 @@ This dataset contains the empirical high-rate register readback telemetry gather
   * `FR` calf: Servo ID 3 (Neutral 500 PWM, Clamps [450, 550])
   * `BL` calf: Servo ID 12 (Neutral 500 PWM, Clamps [450, 550])
   * `BR` calf: Servo ID 9 (Neutral 500 PWM, Clamps [450, 550])
-* **Durations Swept**: $D \in \{10, 25, 50, 100\}\text{ ms}$
+* **Durations Swept**: $D \in \lbrace 10, 25, 50, 100 \rbrace\text{ ms}$
 * **Step Amplitudes**: $\pm 21\text{ PWM ticks}$ ($\approx \pm 0.10\text{ rad} \approx 5.7^\circ$)
 * **Replications**: 5 independent repeats per condition $\implies 160\text{ total test runs}$.
 * **Polling Rate**: $\sim 500\text{ Hz}$ tight serial register readback loop during the 350 ms motion window.
@@ -18,7 +18,7 @@ This dataset contains the empirical high-rate register readback telemetry gather
 
 ## 2. Global Results Across 160 Hardware Trials
 
-| Duration $D$ (ms) | $N$ Trials | Mean $t_\text{onset}$ (ms) | Mean $t_{50\%}$ (ms) | Mean $t_{90\%}$ (ms) |
+| Duration $D$ (ms) | $N$ Trials | Mean $t_\text{onset}$ (ms) | Mean $`t_{50\%}`$ (ms) | Mean $`t_{90\%}`$ (ms) |
 |:---|:---|:---|:---|:---|
 | **10 ms** | 40 | 40.53 ± 4.12 | 65.18 ± 5.23 | 92.03 ± 6.18 |
 | **25 ms** | 40 | 47.46 ± 3.89 | 68.42 ± 4.88 | 97.44 ± 5.92 |
@@ -26,7 +26,9 @@ This dataset contains the empirical high-rate register readback telemetry gather
 | **100 ms** | 40 | 50.33 ± 4.41 | 94.01 ± 6.35 | 140.72 ± 7.24 |
 
 ### Linear Fit
-$$t_{50\%}(D) = 60.98\text{ ms} + 0.326 \cdot D \quad (R^2 = 0.466)$$
+$$
+t_{50\%}(D) = 60.98\text{ ms} + 0.326 \cdot D \quad (R^2 = 0.466)
+$$
 
 * **Base Transport Dead Time**: $\approx 45\text{--}61\text{ ms}$ (approx. 1 control step at 20 Hz).
 * **Firmware Ramp Slope**: $\alpha = 0.326$ ms delay per ms of requested duration.
@@ -35,12 +37,12 @@ $$t_{50\%}(D) = 60.98\text{ ms} + 0.326 \cdot D \quad (R^2 = 0.466)$$
 
 ## 3. Per-Leg Breakdown
 
-| Leg | Servo ID | Mean $t_{50\%}$ ($D=10$) | Mean $t_{50\%}$ ($D=50$) | Mean $t_{50\%}$ ($D=100$) | Linear Regression Fit |
+| Leg | Servo ID | Mean $`t_{50\%}`$ ($D=10$) | Mean $`t_{50\%}`$ ($D=50$) | Mean $`t_{50\%}`$ ($D=100$) | Linear Regression Fit |
 |:---|:---|:---|:---|:---|:---|
-| **FL** | ID 6 | 75.2 ms | 79.6 ms | 99.0 ms | $t_{50\%}(D) = 71.7\text{ ms} + 0.255 \cdot D$ |
-| **FR** | ID 3 | 76.1 ms | 79.8 ms | 100.0 ms | $t_{50\%}(D) = 72.2\text{ ms} + 0.258 \cdot D$ |
-| **BL** | ID 12 | 68.6 ms | 80.3 ms | 100.5 ms | $t_{50\%}(D) = 63.9\text{ ms} + 0.359 \cdot D$ |
-| **BR** | ID 9 | 79.2 ms | 90.4 ms | 110.0 ms | $t_{50\%}(D) = 72.5\text{ ms} + 0.368 \cdot D$ |
+| **FL** | ID 6 | 75.2 ms | 79.6 ms | 99.0 ms | $`t_{50\%}(D) = 71.7\text{ ms} + 0.255 \cdot D`$ |
+| **FR** | ID 3 | 76.1 ms | 79.8 ms | 100.0 ms | $`t_{50\%}(D) = 72.2\text{ ms} + 0.258 \cdot D`$ |
+| **BL** | ID 12 | 68.6 ms | 80.3 ms | 100.5 ms | $`t_{50\%}(D) = 63.9\text{ ms} + 0.359 \cdot D`$ |
+| **BR** | ID 9 | 79.2 ms | 90.4 ms | 110.0 ms | $`t_{50\%}(D) = 72.5\text{ ms} + 0.368 \cdot D`$ |
 
 ---
 

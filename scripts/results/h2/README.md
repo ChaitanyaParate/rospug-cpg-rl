@@ -17,10 +17,10 @@ Evaluated across 5 held-out trajectories per calf (1.0-Hz and 3.0-Hz sinusoids a
 
 | Calf Joint | Nominal 40 ms MAE ($^\circ$) | Tuned 1st-Order MAE ($^\circ$) | Nom + 1Del (50 ms) MAE ($^\circ$) | Model C (2nd-Order) MAE ($^\circ$) | Red. vs Nominal | Red. vs Tuned 1st |
 |:---|:---:|:---:|:---:|:---:|:---:|:---:|
-| **Front-Left (FL)** | $1.851^\circ$ | $1.432^\circ$ | $0.961^\circ$ | **$0.907^\circ$** | **$-51.0\%$** | **$-36.7\%$** |
-| **Front-Right (FR)** | $1.850^\circ$ | $1.292^\circ$ | $0.715^\circ$ | **$0.719^\circ$** | **$-61.1\%$** | **$-44.4\%$** |
-| **Back-Left (BL)** | $1.922^\circ$ | $1.350^\circ$ | $0.921^\circ$ | **$0.916^\circ$** | **$-52.3\%$** | **$-32.1\%$** |
-| **Back-Right (BR)** | $2.447^\circ$ | $1.710^\circ$ | $1.180^\circ$ | **$0.804^\circ$** | **$-67.1\%$** | **$-52.9\%$** |
+| **Front-Left (FL)** | $1.851^\circ$ | $1.432^\circ$ | $0.961^\circ$ | **$0.907^\circ$** | **-51.0%** | **-36.7%** |
+| **Front-Right (FR)** | $1.850^\circ$ | $1.292^\circ$ | $0.715^\circ$ | **$0.719^\circ$** | **-61.1%** | **-44.4%** |
+| **Back-Left (BL)** | $1.922^\circ$ | $1.350^\circ$ | $0.921^\circ$ | **$0.916^\circ$** | **-52.3%** | **-32.1%** |
+| **Back-Right (BR)** | $2.447^\circ$ | $1.710^\circ$ | $1.180^\circ$ | **$0.804^\circ$** | **-67.1%** | **-52.9%** |
 
 ---
 

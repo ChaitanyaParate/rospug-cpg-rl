@@ -72,7 +72,7 @@ ssh hiwonder@192.168.149.1 "sudo systemctl stop pug_bringup.service; sudo killal
 | [`h2_calibrate_observer.py`](benchmarks/h2_calibrate_observer.py) | 5-fold cross-validation across Models A–D on calibration set; selects & freezes winning Model C. | Dev PC (Python / SciPy) | `results/h2/` |
 | [`h2_evaluate_held_out.py`](benchmarks/h2_evaluate_held_out.py) | Single-pass evaluation of frozen observer on held-out test data vs nominal & randomized baselines. | Dev PC (Python / SciPy) | `results/h2/` |
 | [`h2_evaluate_fair_baselines.py`](benchmarks/h2_evaluate_fair_baselines.py) | 4-way multi-baseline comparison (Nominal 40ms, Tuned 1st, Tuned Delay, 2nd-Order LTI) across all 4 legs. | Dev PC (Python / SciPy) | `results/h2/h2_fair_baselines_evaluation_results.json` |
-| [`analyze_h2_timing_and_shifts.py`](benchmarks/analyze_h2_timing_and_shifts.py) | Monotonic sample-period jitter & discrete sample shift sensitivity diagnostic ($\{-2, -1, 0, +1, +2\}$). | Dev PC (Python / SciPy) | `results/h2/h2_timing_and_shifts_analysis.json` |
+| [`analyze_h2_timing_and_shifts.py`](benchmarks/analyze_h2_timing_and_shifts.py) | Monotonic sample-period jitter & discrete sample shift sensitivity diagnostic ($\lbrace -2, -1, 0, +1, +2 \rbrace$). | Dev PC (Python / SciPy) | `results/h2/h2_timing_and_shifts_analysis.json` |
 | [`h3_trial_manager.py`](benchmarks/h3_trial_manager.py) | Interactive headless trial manager for 12 walking trials (3 min walking / 9 min total session time). | Host / Robot over SSH | `results/h3/h3_locomotion_trials.jsonl` |
 | [`h3_statistical_analysis.py`](benchmarks/h3_statistical_analysis.py) | Full $2 \times 2$ factorial ANCOVA partialing out battery voltage decay as a continuous covariate. | Dev PC (Python / SciPy) | `results/h3/` |
 

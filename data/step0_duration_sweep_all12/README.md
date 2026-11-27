@@ -25,7 +25,9 @@ This dataset provides the definitive whole-body empirical characterization of ac
 
 2. **Duration-Proportional Ramp Slope ($\alpha \approx 0.35$):**
    Software move duration $D$ does not produce a 1:1 displacement delay. Instead, the firmware internal velocity ramp contributes $\alpha \approx 0.35 \times D$ to the 50% response time:
-   $$t_{50\%}(D) = 58.95\text{ ms} + 0.350 \cdot D \quad (R^2 = 0.454)$$
+   $$
+t_{50\%}(D) = 58.95\text{ ms} + 0.350 \cdot D \quad (R^2 = 0.454)
+$$
    Under the hybrid latency classification, $\alpha = 0.350$ falls into **Branch 3 (Hybrid Decomposition: $0.2 \le \alpha < 0.4$)**:
    $$\text{Total Delay} = \underbrace{45\text{--}50\text{ ms}}_{\text{Transport Dead Time (1 control step)}} + \underbrace{0.35 \times D}_{\text{Firmware Ramp}}$$
 
@@ -61,7 +63,7 @@ Each JSONL record contains:
 
 ### 3.1 Response Times by Commanded Duration (All 12 Servos)
 
-| Commanded $D$ (ms) | $N$ Trials | Mean Onset $t_\text{onset}$ (ms) | Mean 50% Rise $t_{50\%}$ (ms) | Mean 90% Settling $t_{90\%}$ (ms) |
+| Commanded $D$ (ms) | $N$ Trials | Mean Onset $t_\text{onset}$ (ms) | Mean 50% Rise $`t_{50\%}`$ (ms) | Mean 90% Settling $`t_{90\%}`$ (ms) |
 | :---: | :---: | :---: | :---: | :---: |
 | **10 ms** | 120 | $38.83 \pm 6.12$ | $64.26 \pm 8.41$ | $94.75 \pm 14.20$ |
 | **25 ms** | 120 | $40.93 \pm 6.84$ | $66.18 \pm 8.95$ | $96.40 \pm 15.11$ |
@@ -99,5 +101,5 @@ Each JSONL record contains:
 ## 4. Methodological Significance
 
 1. **Resolves the Priority P1 Audit:** The premise that the 50 ms offset represents physical communication transport delay is empirically grounded across all 12 servos. At nominal $D = 50\text{ ms}$, the true physical motion onset delay is $45.68\text{ ms}$, matching the discrete 1-control-step delay modeling used in Arm 3 and Arm 4.
-2. **Rejection of the Pure Firmware Ramp Hypothesis:** The hypothesis that the observed delay is solely a software move-duration parameter ($\alpha \ge 0.4$) is refuted. Base dead time accounts for over $60\%$ of total response time.
+2. **Rejection of the Pure Firmware Ramp Hypothesis:** The hypothesis that the observed delay is solely a software move-duration parameter ($\alpha \ge 0.4$) is refuted. Base dead time accounts for over 60% of total response time.
 3. **Justification of Arm 3 Delay Invariance:** Because all 12 joints share the identical $\sim 58\text{ ms}$ dead time, injecting a uniform 1-step ($50\text{ ms}$) delay buffer into Isaac Lab accurately reflects the whole-body physical transport reality.

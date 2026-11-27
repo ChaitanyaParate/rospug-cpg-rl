@@ -9,7 +9,7 @@ Complete index of empirical datasets, actuator characterization sweeps, multi-se
 | Benchmark Campaign | Sample Size & Protocol | Verified Empirical Result | Primary Artifact |
 |---|---|---|---|
 | **36-Trial Multi-Seed Locomotion (`§03`)** | 4 seeds × 3 arms × 3 physical repeats (`20.0 s` runway, steps `61..400`) | **0 falls / recoveries** across all 36 trials; `6.17–6.30 ms` loop time; Arm 4 action rate `-29.3%` (`0.487 ± 0.071` vs. `0.689 ± 0.148`, paired $p=0.083$) | [`data/from_robot_raw/`](../data/from_robot_raw/) |
-| **Step 0 Whole-Body Duration Sweep (`§10`)** | $N=480$ physical step trials across all 12 servos ($D \in \{10, 25, 50, 100\}$ ms) | $t_{50\%}(D) = 58.95 + 0.350 \cdot D\text{ ms}$ ($R^2 = 0.454$); uniform $t_0$ within $\pm 1.2\text{ ms}$; grouped bootstrap 95% CI $[0.328, 0.374]$ | [`data/step0_duration_sweep_all12/`](../data/step0_duration_sweep_all12/README.md) |
+| **Step 0 Whole-Body Duration Sweep (`§10`)** | $N=480$ physical step trials across all 12 servos ($D \in \lbrace 10, 25, 50, 100 \rbrace$ ms) | $`t_{50\%}(D) = 58.95 + 0.350 \cdot D\text{ ms}`$ ($R^2 = 0.454$); uniform $t_0$ within $\pm 1.2\text{ ms}$; grouped bootstrap 95% CI $[0.328, 0.374]$ | [`data/step0_duration_sweep_all12/`](../data/step0_duration_sweep_all12/README.md) |
 | **H1 Cross-Domain Actuator Lag (`§09`)** | $N=44$ matched physical/Isaac Lab calf records across FL, FR, BL, BR | Dynamic pooled mean lag $+62.4\text{ ms}$ (FL $+54.32$, FR $+55.79$, BL $+56.99$, BR $+82.55\text{ ms}$) | [`scripts/h1_benchmark/`](../scripts/h1_benchmark/) |
 | **H2 Held-Out Observer Calibration (`§09`)** | 5-fold CV + 5 held-out profiles/calf (commit `4026b01`) | 1-sample `50 ms` shift yields `48.1%–61.4%` MAE reduction; per-calf Model C `51.0%–67.1%`; deployed shared observer `50.6%–62.1%` ($\omega_n=22.492, \zeta=0.889$) | [`scripts/results/h2/`](../scripts/results/h2/README.md) |
 | **Multi-Seed Simulation Retraining (`§05`)** | 16 Isaac Lab runs (4 seeds × 4 arms, 3,000 iterations/run) | Arm 4 achieves lowest straight-line yaw rate ($0.2083 \pm 0.0130\text{ rad/s}$) & highest forward velocity reward ($4.756 \pm 0.122$), total return $902.8 \pm 26.3$ vs. $907.9 \pm 19.8$ (Arm 1) | `05_training_runs/` |
@@ -41,7 +41,7 @@ DATA/
 ## Canonical Physical Locomotion Dataset (`data/from_robot_raw/`)
 
 The primary physical hardware locomotion dataset resides in [`data/from_robot_raw/`](../data/from_robot_raw/):
-- **36 physical JSONL logs:** 3 arms × 4 independent training seeds ($s \in \{42, 101, 2026, 31415\}$) × 3 repeated physical executions per arm/seed ($N=12$ trials per arm).
+- **36 physical JSONL logs:** 3 arms × 4 independent training seeds ($s \in \lbrace 42, 101, 2026, 31415 \rbrace$) × 3 repeated physical executions per arm/seed ($N=12$ trials per arm).
 - **Protocol:** Standardized `20.0 s` runway execution (`400` policy steps at `20 Hz`, nominal `4.0 m` displacement on a `5.0 m` rubber runway).
 - **Active Evaluation Window:** Steady-state steps `61..400` (`17.0 s`, `340` steps), excluding the initial `3.0 s` acceleration ramp.
 - **Reliability:** `0` falls, `0` stalls, and `0` emergency recovery triggers across all 36 executions.
@@ -104,7 +104,7 @@ Values are sample mean $\pm$ sample SD across all 12 physical executions per arm
 | **Pitch Fluctuation SD (°)** | $1.92 \pm 0.11$ | $1.98 \pm 0.22$ | $2.00 \pm 0.15$ |
 | **Yaw Drift Rate (°/s)** | $2.07 \pm 1.02$ | $2.18 \pm 0.61$ | $3.05 \pm 0.85$ |
 | **Net Heading Drift (°)** | $+35.13 \pm 17.40$ | $+37.11 \pm 10.42$ | $+51.77 \pm 14.44$ |
-| **Action Rate $\|\Delta a\|$** | $0.685 \pm 0.140$ | $0.689 \pm 0.135$ | $\mathbf{0.487 \pm 0.067}$ |
+| **Action Rate $\lVert\Delta a\rVert$** | $0.685 \pm 0.140$ | $0.689 \pm 0.135$ | $\mathbf{0.487 \pm 0.067}$ |
 | **ORT Inference (ms)** | $0.34 \pm 0.03$ | $0.35 \pm 0.05$ | $0.33 \pm 0.02$ |
 | **Control Loop Time (ms)** | $6.17 \pm 0.11$ | $6.25 \pm 0.14$ | $6.30 \pm 0.07$ |
 
@@ -114,7 +114,7 @@ Values are sample mean $\pm$ sample SD across all 12 physical executions per arm
 
 Values are sample mean $\pm$ within-seed sample SD across 3 repeated physical executions per seed ($\text{ddof}=1$):
 
-| Arm | Seed | Roll RMS (°) | Peak Roll (°) | Net Drift (°) | Action Rate $\|\Delta a\|$ |
+| Arm | Seed | Roll RMS (°) | Peak Roll (°) | Net Drift (°) | Action Rate $\lVert\Delta a\rVert$ |
 |---|:---:|:---:|:---:|:---:|:---:|
 | **Arm 1** | 42 | $3.18 \pm 0.52$ | $6.62 \pm 0.82$ | $+49.9 \pm 5.6$ | $0.854 \pm 0.044$ |
 | **Arm 1** | 101 | $3.41 \pm 0.83$ | $6.55 \pm 1.00$ | $+31.9 \pm 4.3$ | $0.633 \pm 0.036$ |
@@ -133,7 +133,7 @@ Values are sample mean $\pm$ within-seed sample SD across 3 repeated physical ex
 $$s_{\text{all}}^2 = \frac{\sum_{j=1}^4 (n-1) s_j^2 + \sum_{j=1}^4 n (\bar{x}_j - \bar{x})^2}{N-1} = \frac{\sum_{j=1}^4 2 s_j^2 + \sum_{j=1}^4 3(\bar{x}_j - \bar{x})^2}{11}$$
 
 #### Statistical Highlights
-1. **Action Rate Smoothing:** Under matched `50 ms` simulation delay, the calibrated 2nd-order observer reduces seed-level action rate $\|\Delta a\|$ by `29.3%` (`0.487 ± 0.071` vs. `0.689 ± 0.148`; paired $t$-test $p = 0.083$, Welch $t$-test $p = 0.064$).
+1. **Action Rate Smoothing:** Under matched `50 ms` simulation delay, the calibrated 2nd-order observer reduces seed-level action rate $\lVert\Delta a\rVert$ by `29.3%` (`0.487 ± 0.071` vs. `0.689 ± 0.148`; paired $t$-test $p = 0.083$, Welch $t$-test $p = 0.064$).
 2. **Heading & Attitude Comparisons:** Across the 4 seeds, Arm 4 shows a `+39.9%` higher heading drift rate (`3.05 ± 0.85°/s` vs. `2.18 ± 0.61°/s`; paired $p = 0.222$), while Roll RMS (paired $p = 0.528$, Arm 1 vs. Arm 3 $p = 0.854$) and Pitch RMS (paired $p = 0.697$) remain consistent across arms.
 3. **Hierarchical Variance Structure:** Within-checkpoint repeatability ($\sigma_{\text{within}} \in [6.1^\circ, 6.8^\circ]$) is consistently smaller than between-seed variation ($\sigma_{\text{between}} \in [9.6^\circ, 18.4^\circ]$), with variance ratios of `3.0×` (Arm 1), `1.4×` (Arm 3), and `2.1×` (Arm 4), underscoring the value of multi-seed hardware evaluation.
 4. **Power Scaling:** At the observed paired standard deviations ($s_d = 0.6889^\circ$ for Roll RMS; $s_d = 19.0385^\circ$ for net heading drift), detecting small effects of $\delta = 0.25^\circ$ in Roll RMS and $\delta = 15.0^\circ$ in heading drift would scale to $N \approx 62$ and $N \approx 15$ seeds respectively.
@@ -200,11 +200,11 @@ Earlier developmental telemetry logs chronicle the systematic diagnosis and reso
 
 | Artifact | Description |
 |---|---|
-| [`data/step0_duration_sweep_all12/`](../data/step0_duration_sweep_all12/README.md) | `480` physical step-response JSONL files across all 12 servos ($D \in \{10, 25, 50, 100\}\text{ ms}$, bidirectional, 5 repeats) |
+| [`data/step0_duration_sweep_all12/`](../data/step0_duration_sweep_all12/README.md) | `480` physical step-response JSONL files across all 12 servos ($D \in \lbrace 10, 25, 50, 100 \rbrace\text{ ms}$, bidirectional, 5 repeats) |
 | `step0_clustered_uncertainty.json` | Cluster-robust sandwich SE (`df=11`) and grouped bootstrap ($B=10{,}000$) results |
-| `scripts/paper/analyze_step0_duration_sweep.py` | Automated extraction of $t_\text{onset}$, $t_{50\%}$, $t_{90\%}$, and linear regressions |
+| `scripts/paper/analyze_step0_duration_sweep.py` | Automated extraction of $t_\text{onset}$, $`t_{50\%}`$, $`t_{90\%}`$, and linear regressions |
 
-- **Step Amplitude & Regression:** Commanded as $\pm 21$ PWM ticks ($\approx \pm 0.088\text{ rad}$ under the $240^\circ$ servo scale); global regression $t_{50\%}(D) = 58.95\text{ ms} + 0.350 \cdot D$ ($R^2 = 0.454$).
+- **Step Amplitude & Regression:** Commanded as $\pm 21$ PWM ticks ($\approx \pm 0.088\text{ rad}$ under the $240^\circ$ servo scale); global regression $`t_{50\%}(D) = 58.95\text{ ms} + 0.350 \cdot D`$ ($R^2 = 0.454$).
 - **Joint-Group Uniformity:** Intercept $t_0$ is consistent across all three joint groups within $\pm 1.2\text{ ms}$ (`59.10 ms` calves, `59.96 ms` thighs, `57.78 ms` hips).
 - **Clustered Uncertainty:** Grouped bootstrap 95% CI on slope $\alpha$: $[0.328, 0.374]$ (intercept 95% CI $[56.5, 61.8]\text{ ms}$), placing the servo bus firmly in a **hybrid delay regime** ($0.2 \le \alpha < 0.4$) rather than pure wire delay ($\alpha=0$) or pure velocity ramp ($\alpha=0.5$).
 
@@ -219,7 +219,7 @@ Hardware telemetry records in this study capture:
 3. Full runway geometry (`5.0 m` rubber mat, `20.0 s` execution window, steady-state steps `61..400`), cooldown cadence (`60 s`), and sensor polling state (`servo_readback_poll.enabled: False`).
 
 ### Experimental Scope
-- **Actuator Sensing Modalities:** Bench and H1/H2 register feedback comes from internal potentiometer readback (`physical_serial_readback`), characterizing electromechanical bus + servo dynamics cleanly without ground reaction loads; loaded stance-phase effects are separately quantified in the matched-voltage load and 8-trial ABBA suites in [`data/mitigation_suite/`](../data/mitigation_suite/matched_voltage_summary.json) (`+27.65 ms` shift in $t_{50\%}$, $p=0.015$).
+- **Actuator Sensing Modalities:** Bench and H1/H2 register feedback comes from internal potentiometer readback (`physical_serial_readback`), characterizing electromechanical bus + servo dynamics cleanly without ground reaction loads; loaded stance-phase effects are separately quantified in the matched-voltage load and 8-trial ABBA suites in [`data/mitigation_suite/`](../data/mitigation_suite/matched_voltage_summary.json) (`+27.65 ms` shift in $`t_{50\%}`$, $p=0.015$).
 - **Factorial Block Ordering & Mitigation Follow-Up:** The 36-trial campaign used fixed interleaved blocks (`[Arm 1 -> Arm 3 -> Arm 4]`), isolating within-seed vs. between-seed variance; unclipped post-clamp symmetry and ordering effects are subsequently evaluated in the randomized/ABBA mitigation suite (`docs/HARDWARE_BENCHMARKS.md`).
 
 ### Planned Hardware & Experimental Extensions (Future Work)

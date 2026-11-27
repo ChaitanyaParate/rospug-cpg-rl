@@ -41,8 +41,11 @@ Across 5-fold cross-validation ([`scripts/benchmarks/h2_calibrate_observer.py`](
 
 ## 2. Step 0: Whole-Body Move-Duration & Timing Sweep (`N = 480` Trials)
 
-Across all **12 servos** ($D \in \{10, 25, 50, 100\}\text{ ms}$, commanded as $\pm 21\text{ PWM} \approx \pm 0.088\text{ rad}$, 5 repeats/direction, dataset in [`data/step0_duration_sweep_all12/`](../data/step0_duration_sweep_all12/README.md)):
-$$t_{50\%}(D) = 58.95\,\text{ms} + 0.350 \cdot D \quad (R^2 = 0.454)$$
+Across all **12 servos** ($D \in \lbrace 10, 25, 50, 100 \rbrace\text{ ms}$, commanded as $\pm 21\text{ PWM} \approx \pm 0.088\text{ rad}$, 5 repeats/direction, dataset in [`data/step0_duration_sweep_all12/`](../data/step0_duration_sweep_all12/README.md)):
+
+$$
+t_{50\%}(D) = 58.95\,\text{ms} + 0.350 \cdot D \quad (R^2 = 0.454)
+$$
 
 | Joint Group | $N$ Trials | Base Intercept $t_0$ (ms) | Ramp Slope $\alpha$ | $R^2$ | Mechanical Coupling |
 |:---|:---:|:---:|:---:|:---:|:---|
@@ -58,7 +61,7 @@ $$t_{50\%}(D) = 58.95\,\text{ms} + 0.350 \cdot D \quad (R^2 = 0.454)$$
 
 ## 3. Multi-Seed Closed-Loop Hardware Locomotion Benchmark (`N = 36` Trials)
 
-Executed across **4 training seeds** ($s \in \{42, 101, 2026, 31415\}$) $\times$ **3 configurations** $\times$ **3 repeats** ($N=12$/arm, 36 `.jsonl` logs in [`data/from_robot_raw/`](../data/from_robot_raw/)) on a 5.0 m rubber runway (`20.0 s` = `400` steps @ `20 Hz`, steady-state window steps `61–400`, commanded $v_x = 0.20\text{ m/s}$, $V_\text{pack} \ge 12.0\text{ V}$).
+Executed across **4 training seeds** ($s \in \lbrace 42, 101, 2026, 31415 \rbrace$) $\times$ **3 configurations** $\times$ **3 repeats** ($N=12$/arm, 36 `.jsonl` logs in [`data/from_robot_raw/`](../data/from_robot_raw/)) on a 5.0 m rubber runway (`20.0 s` = `400` steps @ `20 Hz`, steady-state window steps `61–400`, commanded $v_x = 0.20\text{ m/s}$, $V_\text{pack} \ge 12.0\text{ V}$).
 
 - **Outcome:** All 36 trials completed with **0 falls / 0 recoveries**.
 - **Disclosed Confound (Fixed Block Ordering):** Interleaved blocks always ran in fixed order ($\text{Arm 1} \to \text{Arm 3} \to \text{Arm 4}$), giving Arm 4 slightly lower start voltage (`12.20 -> 12.16 -> 12.12 V`) and cumulative thermal warming.
@@ -78,12 +81,12 @@ Executed across **4 training seeds** ($s \in \{42, 101, 2026, 31415\}$) $\times$
 | **Pitch Fluctuation SD ($^\circ$)** | $1.92 \pm 0.11$ | $1.98 \pm 0.22$ | $2.00 \pm 0.15$ |
 | **Yaw Drift Rate ($^\circ$/s)** | $2.07 \pm 1.02$ | $2.18 \pm 0.61$ | $3.05 \pm 0.85$ |
 | **Net Heading Drift ($^\circ$)** | $+35.13 \pm 17.40$ | $+37.11 \pm 10.42$ | $+51.77 \pm 14.44$ |
-| **Action Rate $\|\Delta a\|$** | $0.685 \pm 0.140$ | $0.689 \pm 0.135$ | $\mathbf{0.487 \pm 0.067}$ |
+| **Action Rate $\lVert\Delta a\rVert$** | $0.685 \pm 0.140$ | $0.689 \pm 0.135$ | $\mathbf{0.487 \pm 0.067}$ |
 | **ORT / Total Loop Time** | `0.34 / 6.17 ms` | `0.35 / 6.25 ms` | `0.33 / 6.30 ms` |
 
 ### Table VI — Seed-Level Breakdown (Mean $\pm$ SD across $n=3$ repeats, $ddof=1$)
 
-| Arm | Seed | Roll RMS ($^\circ$) | Peak Roll ($^\circ$) | Net Drift ($^\circ$) | Action Rate $\|\Delta a\|$ |
+| Arm | Seed | Roll RMS ($^\circ$) | Peak Roll ($^\circ$) | Net Drift ($^\circ$) | Action Rate $\lVert\Delta a\rVert$ |
 |:---|:---:|:---:|:---:|:---:|:---:|
 | **Arm 1** | 42    | $3.18 \pm 0.52$ | $6.62 \pm 0.82$ | $+49.9 \pm 5.6$ | $0.854 \pm 0.044$ |
 | **Arm 1** | 101   | $3.41 \pm 0.83$ | $6.55 \pm 1.00$ | $+31.9 \pm 4.3$ | $0.633 \pm 0.036$ |
@@ -112,18 +115,18 @@ Executed across **4 training seeds** ($s \in \{42, 101, 2026, 31415\}$) $\times$
    - Legacy rear calf clamps (`BR [470, 505]`, `BL [495, 530]`) pinned rear calves on **83.6%–85.8%** of active walking steps (front: `56.8%–58.4%`), attenuating Arm 4's `-29.3%` policy action-rate reduction down to **-1.1%** in hardware servo `|ΔPWM|` (`4.939 -> 4.884`).
    - Pre-clamp observer feeding created `3.43°–4.79°` MAE against post-clamp commands and compressed rear 2-link planar FK foot lift from `2.51–2.54 cm` to `1.20–1.30 cm`.
 2. **Matched-Voltage `in_air` vs. `on_ground_standing` Characterization ([`matched_voltage_summary.json`](../data/mitigation_suite/matched_voltage_summary.json)):**
-   - At matched battery pack voltage (`12.14–12.19 V` unloaded vs. `12.02–12.30 V` standing), Step-0 motion onset $t_\text{first}$ is load-invariant (`45.29` vs. `44.66 ms`, $p=0.892$), whereas 50% rise time $t_{50\%}$ increases by **`+27.65 ms`** (`77.42 -> 105.07 ms`, Welch $p=0.015$) and interleaved 40 Hz periodic lag increases by **`+36.81 ± 21.32 ms`** (`101.75 -> 138.56 ms`; `BR: 108.5 -> 173.0 ms`).
+   - At matched battery pack voltage (`12.14–12.19 V` unloaded vs. `12.02–12.30 V` standing), Step-0 motion onset $t_\text{first}$ is load-invariant (`45.29` vs. `44.66 ms`, $p=0.892$), whereas 50% rise time $`t_{50\%}`$ increases by **`+27.65 ms`** (`77.42 -> 105.07 ms`, Welch $p=0.015$) and interleaved 40 Hz periodic lag increases by **`+36.81 ± 21.32 ms`** (`101.75 -> 138.56 ms`; `BR: 108.5 -> 173.0 ms`).
 3. **Counterbalanced 8-Trial ABBA Runway Validation ([`runway_abba_summary.json`](../data/mitigation_suite/runway_abba_summary.json)):**
    - Re-evaluated Arm 3 vs. Arm 4 across all 4 seeds (`~observer_use_post_clamp=True`, unclipped rear swing `BR [345, 536]` / `BL [464, 620]`, `trot_duty_factor=0.60`, zeroed yaw trims, matched start voltage $p=0.566$).
    - Rear pinning dropped to `55.96%–56.62%`, rear FK foot excursion recovered to `2.55–2.63 cm`, and observer-vs.-post-clamp MAE dropped to `1.14°–1.24°` (Arm 3) / `2.35°–2.52°` (Arm 4), confirming no statistically significant Arm 3 vs. Arm 4 difference ($p \ge 0.44$ across all metrics).
 
    | Metric (Steps 61–400, $N=4$ Seeds) | Arm 3 (`nominal_1st_order`) | Arm 4 (`calibrated_2nd_order`) | Δ (%) | Paired $p$ |
    |:---|:---:|:---:|:---:|:---:|
-   | **Action Rate $\|\Delta a\|$** | $0.718 \pm 0.129$ | $0.672 \pm 0.132$ | $-6.42\%$ | $0.569$ |
-   | **All-12 $\|\Delta\mathrm{PWM}\|$ (PWM/step)** | $5.502 \pm 0.401$ | $5.760 \pm 0.460$ | $+4.70\%$ | $0.442$ |
-   | **Roll RMS ($^\circ$)** | $6.888 \pm 0.442$ | $6.845 \pm 0.675$ | $-0.63\%$ | $0.920$ |
-   | **Pitch RMS ($^\circ$)** | $12.359 \pm 0.743$ | $12.068 \pm 1.475$ | $-2.35\%$ | $0.772$ |
-   | **$\|\text{Net Yaw}\|$ ($^\circ$)** | $16.18 \pm 6.52$ | $26.60 \pm 31.97$ | $+64.4\%$ | $0.617$ |
+   | **Action Rate $\lVert\Delta a\rVert$** | $0.718 \pm 0.129$ | $0.672 \pm 0.132$ | -6.42% | $0.569$ |
+   | **All-12 $\lVert\Delta\mathrm{PWM}\rVert$ (PWM/step)** | $5.502 \pm 0.401$ | $5.760 \pm 0.460$ | +4.70% | $0.442$ |
+   | **Roll RMS ($^\circ$)** | $6.888 \pm 0.442$ | $6.845 \pm 0.675$ | -0.63% | $0.920$ |
+   | **Pitch RMS ($^\circ$)** | $12.359 \pm 0.743$ | $12.068 \pm 1.475$ | -2.35% | $0.772$ |
+   | **$\lVert\text{Net Yaw}\rVert$ ($^\circ$)** | $16.18 \pm 6.52$ | $26.60 \pm 31.97$ | +64.4% | $0.617$ |
 
 ---
 
