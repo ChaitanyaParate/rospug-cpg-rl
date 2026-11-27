@@ -3,7 +3,7 @@
 This document consolidates the empirical hardware benchmarks, statistical analyses, and post-audit mitigation experiments supporting the hardware study on actuator lag, four-bar linkage compliance, and software observer calibration on the **Hiwonder ROSpug** quadruped.
 
 > **Companion Evidence & Audit Indices:**
-> - Dataset Index & Claim Boundaries: [`DATA/README.md`](../DATA/README.md) & [`DATA/MISSING_DATA.md`](../DATA/MISSING_DATA.md)
+> - Dataset Index & Experimental Scope: [`DATA/README.md`](../DATA/README.md)
 > - Experimental Protocol Suite: [`scripts/README.md`](../scripts/README.md)
 > - H2 Cross-Validation Report & Reconciliation: [`scripts/results/h2/README.md`](../scripts/results/h2/README.md) & [`observer_reconciliation_summary.json`](../scripts/results/h2/observer_reconciliation_summary.json)
 
@@ -24,7 +24,7 @@ Physical telemetry revealed this 40 ms filter underestimates physical phase lag 
 Across 5-fold cross-validation ([`scripts/benchmarks/h2_calibrate_observer.py`](../scripts/benchmarks/h2_calibrate_observer.py)) and single-pass held-out evaluation ([`scripts/benchmarks/h2_evaluate_held_out.py`](../scripts/benchmarks/h2_evaluate_held_out.py)):
 
 1. **Dominant Factor (50 ms Discrete Shift):** Adding a 1-sample (`50 ms`) discrete shift to the nominal 40 ms filter accounts for **48.1%–61.4%** of baseline MAE reduction across all four calves (post-shift time constants collapse to `38.7 ms` FL, `45.0 ms` FR, `39.6 ms` BL).
-2. **2nd-Order Continuous Model & Held-Out Wilcoxon Test ($p = 0.03125$, $n = 5$/calf):**
+2. **2nd-Order Continuous Model & Held-Out Evaluation ($n = 5$ profiles/calf):**
    $$H(s) = \frac{\omega_n^2}{s^2 + 2\zeta\omega_n s + \omega_n^2}, \qquad \omega_n = 22.492\text{ rad/s},\ \zeta = 0.889$$
    - **Front-Left (FL):** $1.851^\circ \to 0.915^\circ$ MAE (**50.6% reduction**)
    - **Front-Right (FR):** $1.850^\circ \to 0.702^\circ$ MAE (**62.1% reduction**)

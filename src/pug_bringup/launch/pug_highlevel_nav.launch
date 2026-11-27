@@ -85,7 +85,7 @@
     <param name="neural_clear_vy_deadband"  value="0.08"/>
     <param name="neural_clear_yaw_deadband" value="0.25"/>
     <param name="sidestep_vy"         value="0.08"/>
-    <param name="max_vx"              value="0.22"/>
+    <param name="max_vx"              value="0.20"/>
     <param name="max_vy"              value="0.08"/>
     <param name="max_yaw_rate"        value="0.35"/>
   </node>

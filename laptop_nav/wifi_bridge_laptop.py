@@ -14,12 +14,15 @@ Publishes with RELIABLE + VOLATILE QoS to match unmodified rospug_sim/navigation
 
 from __future__ import annotations
 
+import errno
+import fcntl
 import math
 import os
 import signal
 import socket
 import struct
 import sys
+import tempfile
 import time
 from typing import Optional, Sequence
 
@@ -48,6 +51,56 @@ MAGIC_SCAN = b"PSCN"
 MAGIC_CMD = b"PCMD"
 
 FLAG_ESTOP = 1
+
+
+class BridgeInstanceLockError(RuntimeError):
+    """Raised when another wifi_bridge_laptop.py instance already holds rx_port."""
+
+
+def acquire_instance_lock(rx_port: int, lock_dir: Optional[str] = None) -> tuple[object, str]:
+    """Acquire an exclusive non-blocking lock file for rx_port so dual bridges cannot run together."""
+    base_dir = lock_dir or tempfile.gettempdir()
+    lock_path = os.path.join(base_dir, f"rospug_wifi_bridge_laptop_{int(rx_port)}.lock")
+    fp = open(lock_path, "a+", encoding="utf-8")
+    try:
+        fcntl.flock(fp.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if isinstance(exc, BlockingIOError) or exc.errno in (errno.EAGAIN, errno.EACCES):
+            existing_pid = "unknown"
+            try:
+                fp.seek(0)
+                content = fp.read().strip()
+                if content:
+                    existing_pid = content
+            except OSError:
+                pass
+            fp.close()
+            raise BridgeInstanceLockError(
+                f"Another wifi_bridge_laptop.py (PID {existing_pid}) is already using rx_port {int(rx_port)}. "
+                "Stop the previous SLAM/navigation terminal first."
+            ) from exc
+        fp.close()
+        raise
+
+    fp.seek(0)
+    fp.truncate(0)
+    fp.write(f"{os.getpid()}\n")
+    fp.flush()
+    return fp, lock_path
+
+
+def release_instance_lock(fp: Optional[object]) -> None:
+    """Release and close an instance lock file handle without unlinking the shared lock path."""
+    if fp is None:
+        return
+    try:
+        fcntl.flock(fp.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+    try:
+        fp.close()
+    except OSError:
+        pass
 
 
 def wrap_to_pi(angle: float) -> float:
@@ -292,6 +345,9 @@ if HAS_ROS2:
 
             self.robot_ip = str(self.get_parameter("robot_ip").value)
             self.rx_port = int(self.get_parameter("rx_port").value)
+            self._instance_lock_fp = None
+            self._instance_lock_path = ""
+            self._instance_lock_fp, self._instance_lock_path = acquire_instance_lock(self.rx_port)
             self.tx_port = int(self.get_parameter("tx_port").value)
             self.cmd_tx_hz = float(self.get_parameter("cmd_tx_hz").value)
             self.cmd_vel_timeout_s = float(self.get_parameter("cmd_vel_timeout_s").value)
@@ -573,13 +629,21 @@ if HAS_ROS2:
                 self._tx_sock.close()
             except OSError:
                 pass
+            release_instance_lock(self._instance_lock_fp)
+            self._instance_lock_fp = None
 
 
 def main(args=None):
     if not HAS_ROS2:
         raise RuntimeError("rclpy is not available; source ROS 2 Jazzy setup.bash first.")
     rclpy.init(args=args)
-    node = WifiBridgeLaptopNode()
+    try:
+        node = WifiBridgeLaptopNode()
+    except BridgeInstanceLockError as exc:
+        print(f"[wifi_bridge_laptop] FATAL: {exc}", file=sys.stderr)
+        if rclpy.ok():
+            rclpy.shutdown()
+        sys.exit(1)
 
     def _handle_sig(_signum, _frame):
         raise KeyboardInterrupt()

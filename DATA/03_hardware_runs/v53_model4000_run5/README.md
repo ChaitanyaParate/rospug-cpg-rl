@@ -45,7 +45,7 @@ Calf boost reduction (1.65 → 1.30) reduced knee pressing frequency from 39.0% 
 
 ## Fix Applied (Retraining Required)
 
-Two new reward terms added to [`pug_env.py`](file:///home/chaitanya/rospug-cpg-rl/pug_rl/pug_env.py):
+Two new reward terms added to [`pug_env.py`](../../../pug_rl/pug_env.py):
 
 ### `W_YAW_RATE = -3.0` — Yaw rate penalty
 ```

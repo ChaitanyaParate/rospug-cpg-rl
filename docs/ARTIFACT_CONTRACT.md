@@ -1,4 +1,4 @@
-# ROSPug Training & Deployment Artifact Contract (RSS 2027)
+# ROSpug Training & Deployment Artifact Contract
 
 **Version:** 1.0.0  
 **Effective Date:** 2026-10-28  

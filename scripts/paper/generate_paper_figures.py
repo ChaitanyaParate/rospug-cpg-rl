@@ -9,6 +9,7 @@ for the RSS 2027 quadruped locomotion manuscript:
   - Figure 3 (fig3_h1_cross_domain_lag): H1 Cross-Domain Actuator Lag (9 dynamic profiles per calf)
   - Figure 4 (fig4_observer_decomposition): Observer tracking with command delay and per-calf second-order model
   - Figure 5 (fig5_hardware_multiseed): 36-Trial Multi-Seed Hardware Locomotion Benchmark
+  - Figure 7 (fig7_stage2_phase_load): Stage-2 Deployment-Phase Reversal & Matched-Voltage Load Isolation
 """
 
 import os
@@ -539,6 +540,158 @@ def generate_figure4():
     print(f"  [SAVED] {pdf_path}")
 
 
+# ==============================================================================
+# FIGURE 7 (fig7_stage2_phase_load): Stage-2 Phase Reversal & Load Isolation
+# ==============================================================================
+def generate_figure7():
+    print("[FIG 7] Generating Stage-2 Phase Reversal & Matched-Voltage Load figure...")
+    wave_dir = os.path.join(PROJECT_ROOT, "data", "mitigation_suite", "in_air", "waves")
+    summary_path = os.path.join(PROJECT_ROOT, "data", "mitigation_suite", "matched_voltage_summary.json")
+    if not os.path.isdir(wave_dir) or not os.path.exists(summary_path):
+        print(f"  Warning: Stage-2 files not found under {PROJECT_ROOT}/data/mitigation_suite")
+        return
+
+    dt = 0.05
+    alpha = dt / (0.04 + dt)
+    wn, zeta = 22.492, 0.889
+    c = 2.0 / dt
+    d = c**2 + 2.0 * zeta * wn * c + wn**2
+    b0, b1, b2 = wn**2 / d, 2.0 * wn**2 / d, wn**2 / d
+    a1, a2 = (2.0 * wn**2 - 2.0 * c**2) / d, (c**2 - 2.0 * zeta * wn * c + wn**2) / d
+
+    legs = ["FL", "FR", "BL", "BR"]
+    nom_14, sh_14, nom_50, sh_50 = [], [], [], []
+    for leg in legs:
+        files = sorted(glob.glob(os.path.join(wave_dir, f"*_{leg}_calf_*.jsonl")))
+        m_n14, m_s14, m_n50, m_s50 = [], [], [], []
+        for fp in files:
+            with open(fp, "r") as f:
+                rows = [json.loads(l) for l in f if not json.loads(l).get("_type")]
+            t_cmd = np.array([r["t_sec"] for r in rows])
+            u = np.rad2deg(np.array([r["u_cmd_rad"] for r in rows]))
+            q1 = np.rad2deg(np.array([r["q_meas_rad"] for r in rows]))
+            q2 = np.rad2deg(np.array([r["q_meas2_rad"] for r in rows]))
+            t1 = t_cmd + np.array([r["t_read1_rel_ms"] / 1000.0 for r in rows])
+            t2 = t_cmd + np.array([r["t_read2_rel_ms"] / 1000.0 for r in rows])
+
+            obs_n = np.zeros_like(u)
+            obs_s = np.zeros_like(u)
+            for k in range(len(u)):
+                obs_n[k] = u[0] if k == 0 else (1.0 - alpha) * obs_n[k - 1] + alpha * u[k]
+                if k == 0:
+                    obs_s[k] = u[0]
+                elif k == 1:
+                    obs_s[k] = u[1]
+                else:
+                    obs_s[k] = b0 * u[k] + b1 * u[k - 1] + b2 * u[k - 2] - a1 * obs_s[k - 1] - a2 * obs_s[k - 2]
+
+            m_n14.append(np.mean(np.abs(q1[5:] - obs_n[5:])))
+            m_s14.append(np.mean(np.abs(q1[5:] - obs_s[5:])))
+            t_all = np.concatenate([t1, t2])
+            q_all = np.concatenate([q1, q2])
+            order = np.argsort(t_all)
+            q_at_tk = np.interp(t_cmd[5:], t_all[order], q_all[order])
+            m_n50.append(np.mean(np.abs(q_at_tk - obs_n[4:-1])))
+            m_s50.append(np.mean(np.abs(q_at_tk - obs_s[4:-1])))
+
+        nom_14.append(float(np.mean(m_n14)))
+        sh_14.append(float(np.mean(m_s14)))
+        nom_50.append(float(np.mean(m_n50)))
+        sh_50.append(float(np.mean(m_s50)))
+
+    with open(summary_path, "r") as f:
+        mv = json.load(f)
+    s0 = mv["step0_d50_comparison"]
+    wc = mv["waves_comparison"]
+
+    air_means = [
+        s0["in_air"]["pooled"]["t_first_ms"]["mean"],
+        s0["in_air"]["pooled"]["t_50_ms"]["mean"],
+        wc["in_air"]["pooled_periodic_lag_interleaved_40hz_ms"],
+    ]
+    air_sds = [
+        s0["in_air"]["pooled"]["t_first_ms"]["sd"],
+        s0["in_air"]["pooled"]["t_50_ms"]["sd"],
+        0.0,
+    ]
+    gnd_means = [
+        s0["on_ground_standing"]["pooled"]["t_first_ms"]["mean"],
+        s0["on_ground_standing"]["pooled"]["t_50_ms"]["mean"],
+        wc["on_ground_standing"]["pooled_periodic_lag_interleaved_40hz_ms"],
+    ]
+    gnd_sds = [
+        s0["on_ground_standing"]["pooled"]["t_first_ms"]["sd"],
+        s0["on_ground_standing"]["pooled"]["t_50_ms"]["sd"],
+        0.0,
+    ]
+
+    fig, (ax1, ax2) = plt.subplots(
+        1, 2, figsize=(6.5, 2.50), gridspec_kw={"width_ratios": [1.22, 1.0], "wspace": 0.28}
+    )
+
+    # Panel (a): Bench (+14 ms) vs Deploy (+50 ms) MAE Reversal
+    x = np.arange(len(legs))
+    w = 0.18
+    ax1.bar(x - 1.5 * w, nom_14, width=w, color="#f4a582", edgecolor="#b2182b", linewidth=0.7, label="Nom. (+14 ms)")
+    ax1.bar(x - 0.5 * w, sh_14, width=w, color="#a6dba0", edgecolor="#1b7837", linewidth=0.7, label="Shared (+14 ms)")
+    ax1.bar(x + 0.5 * w, nom_50, width=w, color="#d95f02", edgecolor="black", linewidth=0.6, label="Nom. (+50 ms)")
+    ax1.bar(x + 1.5 * w, sh_50, width=w, color="#1b9e77", edgecolor="black", linewidth=0.6, label="Shared (+50 ms)")
+
+    ax1.axhline(3.0, color="#444444", linestyle="--", linewidth=1.0)
+    ax1.text(3.42, 2.86, r"$3^\circ$ min. linkage play", ha="right", va="top", fontsize=5.8, color="#333333")
+    ax1.text(
+        0.50, 0.56,
+        r"At $+50\,$ms: Nom. beats Shared (FL, FR, BL)",
+        transform=ax1.transAxes, ha="center", va="center", fontsize=5.5,
+        bbox=dict(boxstyle="round,pad=0.18", facecolor="#fff8e8", edgecolor="#c9933b", lw=0.7)
+    )
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(legs, fontsize=7.5)
+    ax1.set_xlabel("Calf Joint")
+    ax1.set_ylabel("Register MAE [$^\\circ$]")
+    ax1.set_title("(a) 40-Hz Bench (+14) vs. Deploy (+50 ms)", fontsize=8.0)
+    ax1.set_xlim(-0.52, 3.52)
+    ax1.set_ylim(0, 4.40)
+    ax1.legend(loc="upper center", ncol=2, frameon=True, framealpha=0.94, fontsize=5.5, columnspacing=0.8)
+    ax1.grid(True, axis="y")
+
+    # Panel (b): Matched-Voltage Standing Load Isolation
+    xb = np.arange(3)
+    wb = 0.34
+    ax2.bar(xb - wb / 2, air_means, width=wb,
+            color="#4c72b0", edgecolor="black", linewidth=0.6, label="In-air (unloaded)")
+    ax2.bar(xb + wb / 2, gnd_means, width=wb,
+            color="#dd8452", edgecolor="black", linewidth=0.6, label="Standing (loaded)")
+    ax2.errorbar(xb[:2] - wb / 2, air_means[:2], yerr=air_sds[:2], fmt="none",
+                 capsize=2.5, elinewidth=1.0, ecolor="#333333")
+    ax2.errorbar(xb[:2] + wb / 2, gnd_means[:2], yerr=gnd_sds[:2], fmt="none",
+                 capsize=2.5, elinewidth=1.0, ecolor="#333333")
+
+    annots = [
+        (0, 75, r"$\Delta=-0.6\,$ms" + "\n" + r"($p=0.892$)"),
+        (1, 171, r"$+27.7\,$ms$^*$" + "\n" + r"($p=0.015$)"),
+        (2, 146, r"$+36.8\,$ms" + "\n(descriptive)"),
+    ]
+    for xi, yi, txt in annots:
+        ax2.text(xi, yi, txt, ha="center", va="bottom", fontsize=5.7, fontweight="bold")
+
+    ax2.set_xticks(xb)
+    ax2.set_xticklabels([r"Step 0 $t_{\mathrm{first}}$", r"Step 0 $t_{50\%}^*$", "40-Hz Lag"], fontsize=6.9)
+    ax2.set_xlabel("Timing Metric (12.0–12.3 V)")
+    ax2.set_ylabel("Latency [ms]")
+    ax2.set_title("(b) Matched-Voltage Load Isolation", fontsize=8.0)
+    ax2.set_xlim(-0.55, 2.55)
+    ax2.set_ylim(0, 248)
+    ax2.legend(loc="upper center", ncol=2, frameon=True, framealpha=0.94, fontsize=5.6, columnspacing=0.8)
+    ax2.grid(True, axis="y")
+
+    plt.tight_layout()
+    pdf_path = os.path.join(PAPER_FIGURES_DIR, "fig7_stage2_phase_load.pdf")
+    plt.savefig(pdf_path)
+    plt.close()
+    print(f"  [SAVED] {pdf_path}")
+
+
 if __name__ == "__main__":
     print("=" * 75)
     print("  Generating Publication Figures")
@@ -548,6 +701,7 @@ if __name__ == "__main__":
     generate_figure2()
     generate_figure3()
     generate_figure4()
+    generate_figure7()
     print("=" * 75)
     print("  ALL FIGURES GENERATED SUCCESSFULLY!")
     print("=" * 75)

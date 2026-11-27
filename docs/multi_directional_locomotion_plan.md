@@ -3,7 +3,7 @@
 > **Target Platform**: Hiwonder ROSpug (12-DOF Quadruped, 12× HTS-30HS Servos, Jetson Nano, Ubuntu 18.04 / ROS Melodic, NVIDIA Isaac Lab PhysX 5)  
 > **Author**: Antigravity Pair Programmer  
 > **Date**: October 19, 2026  
-> **Baseline Checkpoint**: Golden Model [`model_1000.pt`](file:///home/chaitanya/rospug/logs/rsl_rl/rospug_cpg_rl/2026-10-16_11-34-38/model_1000.pt)  
+> **Baseline Checkpoint**: Reference checkpoint `model_1000.pt` (from `rospug_isaac_lab`)  
 > **Hardware Status**: Run v137 validated (59.09s continuous trot, 0 recovery aborts, -0.067°/s yaw drift, 0.0% thigh and rear-calf stance saturation)  
 > **Theoretical Foundation**: Policies Modulating Trajectory Generators (PMTG, Iscen et al. 2018), `legged_gym` Task Reward Kernels (Rudin et al. 2022 / ETH Zürich RSL), and Non-Holonomic Legged Reactive Avoidance.
 
@@ -89,10 +89,10 @@ At low speed or in-place pivot ($v_{\text{norm}} \to 0$), the duty factor increa
 
 ---
 
-## 4. Isaac Lab Simulation Architecture ([`rospug`](file:///home/chaitanya/rospug))
+## 4. Isaac Lab Simulation Architecture ([`rospug_isaac_lab`](https://github.com/ChaitanyaParate/rospug_isaac_lab))
 
 ### 4.1 Multi-Modal Command Sampling (`rospug_env.py`)
-In [`rospug_env.py`](file:///home/chaitanya/rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env.py#L986-L1002), we re-structure `_reset_idx()` with a 5-component distribution across 4,096 parallel environments:
+In `rospug_env.py` (`_reset_idx`), we re-structure `_reset_idx()` with a 5-component distribution across 4,096 parallel environments:
 
 ```python
 if self.num_envs >= 100:
@@ -133,7 +133,7 @@ if self.num_envs >= 100:
 ```
 
 ### 4.2 Decoupled Task Reward Formulation (`rospug_env.py`)
-In [`compute_rewards()`](file:///home/chaitanya/rospug/source/rospug/rospug/tasks/direct/rospug/rospug_env.py#L1100-L1235), the task rewards and symmetry constraints are reformulated using standard `legged_gym` Gaussian kernels:
+In `compute_rewards()` (`rospug_env.py`), the task rewards and symmetry constraints are reformulated using standard `legged_gym` Gaussian kernels:
 
 ```python
 # 1. Commanded straight condition
@@ -210,10 +210,10 @@ graph TD
 
 ---
 
-## 6. Hardware Deployment Node Overhaul ([`rospug-cpg-rl`](file:///home/chaitanya/rospug-cpg-rl))
+## 6. Hardware Deployment Node Overhaul (`rospug-cpg-rl`)
 
 ### 6.1 ROS `/cmd_vel` Subscriber & Slew-Rate Limiter
-In [`src/pug_bringup/scripts/pug_rl_node.py`](file:///home/chaitanya/rospug-cpg-rl/src/pug_bringup/scripts/pug_rl_node.py):
+In [`src/pug_bringup/scripts/pug_rl_node.py`](../src/pug_bringup/scripts/pug_rl_node.py):
 
 ```python
 # 1. Subscriber setup in __init__

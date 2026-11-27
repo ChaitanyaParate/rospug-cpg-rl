@@ -1,4 +1,4 @@
-# Step 0 Duration Sweep Telemetry Dataset (RSS 2027)
+# Step 0 Duration Sweep Telemetry Dataset
 
 ## 1. Overview
 This dataset contains the empirical high-rate register readback telemetry gathered from the physical ROSpug quadruped robot on **27 October 2026** to resolve the **Move Duration & Software Ramp Confound**.
@@ -44,7 +44,7 @@ $$t_{50\%}(D) = 60.98\text{ ms} + 0.326 \cdot D \quad (R^2 = 0.466)$$
 
 ---
 
-## 4. Key Scientific Findings & Decision for Sim-to-Real (RSS 2027)
+## 4. Key Scientific Findings & Decision for Sim-to-Real
 
 1. **Unavoidable Transport Dead Time Confirmed**:
    Across all 4 legs, no joint begins moving before $t \approx 40\text{--}48\text{ ms}$. This empirically confirms an unavoidable **1-sample ($\sim 45\text{ ms}$) serial transport and buffer dead time** between host command dispatch and physical motor movement.

@@ -1,7 +1,6 @@
 # ROSpug H1–H3 Experimental Benchmark & Analysis Suite
 
-> **Target Venue:** Robotics: Science and Systems (RSS 2027)  
-> **Target Paper:** [`diagnosing_and_mitigating_sim_to_real_failures_in_low_cost_servo_actuated_quadruped_locomotion.tex`](file:///home/chaitanya/paper/diagnosing_and_mitigating_sim_to_real_failures_in_low_cost_servo_actuated_quadruped_locomotion.tex)  
+> **Manuscript:** *Diagnosing and Characterizing Actuator Latency and Estimation Mismatch in Low-Cost Servo-Actuated Quadruped Locomotion*  
 > **Master Protocol:** [`H1_H3_IMPLEMENTATION_PLAN.md`](benchmarks/H1_H3_IMPLEMENTATION_PLAN.md)  
 > **Hardware Target:** Hiwonder ROSpug (NVIDIA Jetson Nano Developer Kit, 12-DOF Bus-Servo Quadruped)
 
@@ -26,8 +25,8 @@ The development environment operates in a **Dual-Network Architecture** allowing
 |                                      DUAL-NETWORK TOPOLOGY                                        |
 +---------------------------------------------------------------------------------------------------+
 |  [Host PC / Dev Machine]                                                                           |
-|    ├── enp4s0 (Ethernet): 172.18.43.153/22  --> Campus Gateway (172.18.40.1) [INTERNET ONLINE]    |
-|    └── wlo1   (Wi-Fi):    192.168.149.98/24 --> Robot Hotspot HW-6622A019   [ROBOT CONTROL]      |
+|    ├── enp4s0 (Ethernet): <HOST_LAN_IP>      --> <LAN_GATEWAY>               [INTERNET ONLINE]    |
+|    └── wlo1   (Wi-Fi):    192.168.149.98/24 --> Robot Hotspot <ROBOT_AP_SSID>  [ROBOT CONTROL]      |
 |                                                     │                                             |
 |                                                     ▼                                             |
 |  [Hiwonder ROSpug - Jetson Nano]                                                                  |
@@ -37,7 +36,7 @@ The development environment operates in a **Dual-Network Architecture** allowing
 
 ### 2.1 Connecting to the Robot
 
-1. **Verify Wi-Fi Link:** Ensure your laptop Wi-Fi is connected to SSID `HW-6622A019` (password: `hiwonder`).
+1. **Verify Wi-Fi Link:** Ensure your laptop Wi-Fi is connected to the robot hotspot SSID (`<ROBOT_AP_SSID>`).
 2. **Verify Internet Link:** Ensure your laptop Ethernet cable is plugged into your campus/lab LAN port.
 3. **Check Routing & Ping:**
    ```bash
@@ -109,7 +108,7 @@ scripts/
     ├── optical/                        # Optical validation JSON and plots
     ├── h1/                             # H1 TOST equivalence statistics & Bode plots
     ├── h2/                             # Validated H2 output artifacts
-    │   ├── README.md                   # Full H2 empirical report & reviewer resolutions
+    │   ├── README.md                   # Full H2 empirical report & held-out tables
     │   ├── calibrated_observer_params.json          # Primary frozen Model C parameters
     │   ├── h2_cross_validation_selection.png        # 5-fold CV selection bar chart
     │   ├── h2_held_out_evaluation_results.json      # Single-pass held-out test report
@@ -166,7 +165,7 @@ flowchart TD
 ## 5. Detailed Step-by-Step Instructions
 
 ### Step 1: Pre-Flight Optical Validation (1 Run, 20 Seconds)
-* **Goal:** Prove to RSS reviewers that the 3rd-order linkage polynomial accurately matches physical shank angle so that all subsequent 132 sweeps can run via pure serial readback without cameras.
+* **Goal:** Verify that the 3rd-order linkage polynomial accurately matches physical shank angle so that all subsequent 132 sweeps can run via pure serial readback without cameras.
 * **Command:**
   ```bash
   python3 scripts/benchmarks/validate_optical_vs_readback.py --leg FL
@@ -218,24 +217,21 @@ flowchart TD
   # 2. Single-pass evaluation on Held-Out Test Set (1.0 Hz, 3.0 Hz + Gait Replay):
   python3 scripts/benchmarks/h2_evaluate_held_out.py --leg FL --joint calf
   ```
-* **Statistical Criterion & Verification Status:** Evaluates frozen calibrated observer against nominal (40 ms) and domain-randomized baselines via paired Wilcoxon signed-rank tests ($p < 0.05$). **Status: VERIFIED & SUPPORTED ACROSS ALL 4 LEGS ($p = 0.03125$ for all legs)**.
+* **Held-Out Evaluation Scope:** Evaluates the unshifted 2nd-order Model C and deployed FL-derived shared observer ($\omega_n = 22.492\text{ rad/s}, \zeta = 0.889$, `50.6%–62.1%` MAE reduction) against nominal 40-ms and tuned 1st-order baselines across 5 held-out trajectories per calf.
 
 #### 4-Leg Held-Out Validation Summary (Table II Multi-Baseline)
 
-| Leg | Winning Model | Fitted Parameters | Nominal 40ms MAE | Tuned 1st-Order MAE | Calibrated Model C MAE | Error Red. vs Nom | Error Red. vs T1 | Wilcoxon $p$-value |
-|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
-| **FL** | **Model C** (2nd-Order LTI) | $\omega_n = 22.00\text{ rad/s}$, $\zeta = 0.920$ ($\tau_\text{eff} = 83.6\text{ ms}$) | $1.851^\circ$ | $1.432^\circ$ | **$0.923^\circ$** | **50.1%** | **35.6%** | **$p = 0.03125$** |
-| **FR** | **Model C** (2nd-Order LTI) | $\omega_n = 17.26\text{ rad/s}$, $\zeta = 0.759$ ($\tau_\text{eff} = 87.9\text{ ms}$) | $1.850^\circ$ | $1.292^\circ$ | **$0.720^\circ$** | **61.1%** | **44.2%** | **$p = 0.03125$** |
-| **BL** | **Model C** (2nd-Order LTI) | $\omega_n = 22.00\text{ rad/s}$, $\zeta = 0.935$ ($\tau_\text{eff} = 85.0\text{ ms}$) | $1.922^\circ$ | $1.350^\circ$ | **$0.918^\circ$** | **52.2%** | **32.0%** | **$p = 0.03125$** |
-| **BR** | **Model C** (2nd-Order LTI) | $\omega_n = 13.66\text{ rad/s}$, $\zeta = 0.648$ ($\tau_\text{eff} = 94.9\text{ ms}$) | $2.447^\circ$ | $1.710^\circ$ | **$0.804^\circ$** | **67.1%** | **53.0%** | **$p = 0.03125$** |
+| Leg | Winning Model | Fitted Parameters | Nominal 40ms MAE | Tuned 1st-Order MAE | Calibrated Model C MAE | Error Red. vs Nom | Error Red. vs T1 |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| **FL** | **Model C** (2nd-Order LTI) | $\omega_n = 19.78\text{ rad/s}$, $\zeta = 0.829$ ($\tau_\text{eff} = 83.8\text{ ms}$) | $1.851^\circ$ | $1.432^\circ$ | **$0.907^\circ$** | **-51.0%** | **-36.7%** |
+| **FR** | **Model C** (2nd-Order LTI) | $\omega_n = 17.35\text{ rad/s}$, $\zeta = 0.763$ ($\tau_\text{eff} = 87.9\text{ ms}$) | $1.850^\circ$ | $1.292^\circ$ | **$0.719^\circ$** | **-61.1%** | **-44.4%** |
+| **BL** | **Model C** (2nd-Order LTI) | $\omega_n = 21.05\text{ rad/s}$, $\zeta = 0.895$ ($\tau_\text{eff} = 85.1\text{ ms}$) | $1.922^\circ$ | $1.350^\circ$ | **$0.916^\circ$** | **-52.3%** | **-32.1%** |
+| **BR** | **Model C** (2nd-Order LTI) | $\omega_n = 13.68\text{ rad/s}$, $\zeta = 0.649$ ($\tau_\text{eff} = 94.9\text{ ms}$) | $2.447^\circ$ | $1.710^\circ$ | **$0.804^\circ$** | **-67.1%** | **-52.9%** |
 
 *All 44 hardware telemetry files carry explicit provenance (`"execution_mode": "physical_serial_readback"`, `"mock_enabled": false`) and monotonic nanosecond timestamps in [`scripts/h1_benchmark/`](h1_benchmark/). Full multi-baseline comparisons, discrete sample shift tests ($\Delta t = 50.00 \pm 0.88\text{ ms}$), and artifacts are located in [`scripts/results/h2/`](results/h2/).*
 
-#### Physical Closed-Loop Locomotion Verification (Hardware Run v153)
-The calibrated 2nd-order observer was deployed directly to the physical robot in **v153** ([`hardware_run_log/v153_cpg_only_2nd_order/README.md`](../hardware_run_log/v153_cpg_only_2nd_order/README.md)):
-* **88.2% Reduction in Heading Drift:** Mean yaw drift rate dropped from $+0.93^\circ/\text{s} \to \mathbf{-0.11^\circ/\text{s}}$.
-* **21.6% Reduction in Yaw Oscillation:** Yaw rate standard deviation fell from $17.02^\circ/\text{s} \to \mathbf{13.34^\circ/\text{s}}$.
-* **40.0% Reduction in Severe Touchdown Shocks:** Foot-slamming acceleration spikes ($>15\text{ m/s}^2$) fell from $10 \to \mathbf{6}$.
+#### Closed-Loop Multi-Seed & Mitigation Runway Benchmarks
+For full statistical evaluation of observer consistency on physical locomotion, see the canonical **36-trial multi-seed hardware benchmark** (`data/from_robot_raw/`) and **8-trial counterbalanced ABBA runway suite** in [`docs/HARDWARE_BENCHMARKS.md`](../docs/HARDWARE_BENCHMARKS.md).
 
 ---
 

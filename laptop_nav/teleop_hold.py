@@ -4,8 +4,9 @@
 teleop_hold.py -- Hold-to-Move ("Deadman") Keyboard Teleop for ROSpug (ROS 2 Jazzy)
 ===================================================================================
 Publishes /cmd_vel at 20 Hz (RELIABLE + VOLATILE QoS) ONLY while movement keys
-are actively held down. Releasing keys (or clicking outside the teleop window)
-immediately returns /cmd_vel to [0.0, 0.0, 0.0] so the robot stops.
+are actively held down, followed by a brief 0.5 s zero-velocity stop burst on release
+(or when Space/X/S is pressed). While idle, stays silent so autonomous navigation
+nodes are never overridden.
 
 Primary UI: compact Tkinter window using OS KeyPress/KeyRelease events with
 45 ms X11 auto-repeat debouncing (zero stutter while holding, instant stop on lift).
@@ -69,7 +70,13 @@ class HoldKeyState:
         self.speed_vy = max(0.02, min(0.08, float(speed_vy)))
         self.speed_wz = max(0.10, min(0.45, float(speed_wz)))
         self.held: set[str] = set()
+        self._stop_burst_ticks: int = 0
         self._lock = threading.Lock()
+
+    def arm_stop_burst(self, ticks: int = 10) -> None:
+        """Arm a short zero-velocity burst so releasing keys or hitting Stop brakes cleanly."""
+        with self._lock:
+            self._stop_burst_ticks = max(self._stop_burst_ticks, int(ticks))
 
     def press(self, raw_key: str) -> Optional[str]:
         k = normalize_key(raw_key)
@@ -87,6 +94,7 @@ class HoldKeyState:
                 self.held.discard("q")
                 self.held.discard("e")
                 self.held.add(k)
+                self._stop_burst_ticks = max(self._stop_burst_ticks, 10)
                 return "stop"
             if k in self.MOVE_KEYS:
                 self.held.add(k)
@@ -100,28 +108,48 @@ class HoldKeyState:
 
     def clear(self) -> None:
         with self._lock:
+            if self.held:
+                self._stop_burst_ticks = max(self._stop_burst_ticks, 10)
             self.held.clear()
+
+    def _compute_unlocked(self) -> tuple[float, float, float, list[str]]:
+        held_sorted = sorted(self.held)
+        if not self.held or "space" in self.held or "x" in self.held or "s" in self.held:
+            return 0.0, 0.0, 0.0, held_sorted
+
+        vx = self.speed_vx if "w" in self.held else 0.0
+        vy = 0.0
+        if "a" in self.held and "d" not in self.held:
+            vy = self.speed_vy
+        elif "d" in self.held and "a" not in self.held:
+            vy = -self.speed_vy
+
+        wz = 0.0
+        if "q" in self.held and "e" not in self.held:
+            wz = self.speed_wz
+        elif "e" in self.held and "q" not in self.held:
+            wz = -self.speed_wz
+
+        return float(vx), float(vy), float(wz), held_sorted
 
     def compute_cmd(self) -> tuple[float, float, float, list[str]]:
         with self._lock:
-            held_sorted = sorted(self.held)
-            if not self.held or "space" in self.held or "x" in self.held or "s" in self.held:
-                return 0.0, 0.0, 0.0, held_sorted
+            return self._compute_unlocked()
 
-            vx = self.speed_vx if "w" in self.held else 0.0
-            vy = 0.0
-            if "a" in self.held and "d" not in self.held:
-                vy = self.speed_vy
-            elif "d" in self.held and "a" not in self.held:
-                vy = -self.speed_vy
-
-            wz = 0.0
-            if "q" in self.held and "e" not in self.held:
-                wz = self.speed_wz
-            elif "e" in self.held and "q" not in self.held:
-                wz = -self.speed_wz
-
-            return float(vx), float(vy), float(wz), held_sorted
+    def next_publish_cmd(self, stop_burst_ticks: int = 10) -> Optional[tuple[float, float, float]]:
+        """Return velocity command while active or stopping, else None when idle."""
+        with self._lock:
+            if "space" in self.held or "x" in self.held or "s" in self.held:
+                self._stop_burst_ticks = max(self._stop_burst_ticks, int(stop_burst_ticks))
+                return 0.0, 0.0, 0.0
+            vx, vy, wz, _ = self._compute_unlocked()
+            if abs(vx) > 1e-4 or abs(vy) > 1e-4 or abs(wz) > 1e-4:
+                self._stop_burst_ticks = max(self._stop_burst_ticks, int(stop_burst_ticks))
+                return vx, vy, wz
+            if self._stop_burst_ticks > 0:
+                self._stop_burst_ticks -= 1
+                return 0.0, 0.0, 0.0
+            return None
 
 
 if HAS_ROS2:
@@ -130,6 +158,7 @@ if HAS_ROS2:
         def __init__(self, key_state: HoldKeyState, rate_hz: float = 20.0):
             super().__init__("rospug_hold_teleop")
             self.key_state = key_state
+            self._stop_burst_ticks = max(5, int(round(0.5 * max(rate_hz, 5.0))))
             qos = QoSProfile(
                 reliability=ReliabilityPolicy.RELIABLE,
                 durability=DurabilityPolicy.VOLATILE,
@@ -138,9 +167,21 @@ if HAS_ROS2:
             )
             self.pub = self.create_publisher(Twist, "/cmd_vel", qos)
             self.timer = self.create_timer(1.0 / max(rate_hz, 5.0), self._tick)
+            self._pub_check_timer = self.create_timer(1.0, self._check_other_publishers)
+
+        def _check_other_publishers(self):
+            self._pub_check_timer.cancel()
+            if self.count_publishers("/cmd_vel") > 1:
+                self.get_logger().info(
+                    "Another /cmd_vel publisher is active (e.g., autonomous navigation); "
+                    "teleop stays silent while idle and only overrides while keys are held."
+                )
 
         def _tick(self):
-            vx, vy, wz, _ = self.key_state.compute_cmd()
+            cmd = self.key_state.next_publish_cmd(stop_burst_ticks=self._stop_burst_ticks)
+            if cmd is None:
+                return
+            vx, vy, wz = cmd
             msg = Twist()
             msg.linear.x = vx
             msg.linear.y = vy
@@ -308,6 +349,7 @@ def _run_terminal_ui(key_state: HoldKeyState, stop_event: threading.Event) -> No
                     key_state.press(k)
                 elif k in ("space", "x", "s"):
                     key_state.clear()
+                    key_state.arm_stop_burst(10)
                     active_key = None
                     repeat_seen = False
                 elif k in ("w", "a", "d", "q", "e"):

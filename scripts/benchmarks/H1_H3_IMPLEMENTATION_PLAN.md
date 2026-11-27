@@ -34,7 +34,7 @@ This implementation plan establishes a statistically powered, mathematically sou
 ```
 
 ### 2.1 Hybrid Ground Truth Measurement Protocol
-To eliminate tedious video recording, manual phone file transfers, and audio buzzer post-processing across 132 runs while preserving uncompromising RSS 2027 scientific rigor:
+To eliminate tedious video recording, manual phone file transfers, and audio buzzer post-processing across 132 runs while preserving strict scientific rigor:
 
 - **Stage 1: Pre-Flight Optical-to-Readback Ground-Truth Calibration (1 Run, 20 Seconds):**
   - **Setup:** A standard USB webcam is connected directly to the PC running Python, pointing at the suspended FL leg with 3 ArUco markers (chassis reference, thigh axis, and lower shank axis).
@@ -126,7 +126,7 @@ flowchart TD
 - **Secondary Metrics:** Signed bias ($^\circ$) and MAE ($^\circ$) reported as exploratory with Benjamini-Hochberg FDR correction ($q = 0.05$).
 
 ### 3.2 Exact Simulation Code Path Synchronization
-- The simulation benchmark script directly imports `rospug_env.py` and `rospug_env_cfg.py` from `/home/chaitanya/rospug`.
+- The simulation benchmark script imports `rospug_env.py` and `rospug_env_cfg.py` from the companion `rospug_isaac_lab` workspace.
 - Executes the exact training environment code path:
   - Control decimation: 6 at $dt = 1/120\text{ s}$ ($50\text{ ms}$ step).
   - Latency randomization buffer: `ctrl_delay_range_ms = (25.0, 50.0)` sampled on reset.

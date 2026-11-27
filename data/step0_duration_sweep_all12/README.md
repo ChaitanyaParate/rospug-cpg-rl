@@ -1,6 +1,6 @@
 # Step 0: Whole-Body Move Duration & Latency Sweep Dataset (All 12 Servos)
 
-> **Dataset Path:** `/home/chaitanya/rospug-cpg-rl/data/step0_duration_sweep_all12/`  
+> **Dataset Path:** `data/step0_duration_sweep_all12/`  
 > **Date Collected:** 2026-10-29  
 > **Hardware:** Hiwonder ROSpug Quadruped Robot (Jetson Nano + STM32 Core Board via `/dev/rrc`)  
 > **Battery Voltage:** 12,405 mV (Start) $\to$ 12,110 mV (End)  
@@ -26,7 +26,7 @@ This dataset provides the definitive whole-body empirical characterization of ac
 2. **Duration-Proportional Ramp Slope ($\alpha \approx 0.35$):**
    Software move duration $D$ does not produce a 1:1 displacement delay. Instead, the firmware internal velocity ramp contributes $\alpha \approx 0.35 \times D$ to the 50% response time:
    $$t_{50\%}(D) = 58.95\text{ ms} + 0.350 \cdot D \quad (R^2 = 0.454)$$
-   Under the decision tree of the RSS 2027 Pre-Run Checklist, $\alpha = 0.350$ falls into **Branch 3 (Hybrid Decomposition: $0.2 \le \alpha < 0.4$)**:
+   Under the hybrid latency classification, $\alpha = 0.350$ falls into **Branch 3 (Hybrid Decomposition: $0.2 \le \alpha < 0.4$)**:
    $$\text{Total Delay} = \underbrace{45\text{--}50\text{ ms}}_{\text{Transport Dead Time (1 control step)}} + \underbrace{0.35 \times D}_{\text{Firmware Ramp}}$$
 
 3. **Settling Time at Nominal Control ($D = 50\text{ ms}$):**
@@ -96,7 +96,7 @@ Each JSONL record contains:
 
 ---
 
-## 4. Methodological Significance for RSS 2027
+## 4. Methodological Significance
 
 1. **Resolves the Priority P1 Audit:** The premise that the 50 ms offset represents physical communication transport delay is empirically grounded across all 12 servos. At nominal $D = 50\text{ ms}$, the true physical motion onset delay is $45.68\text{ ms}$, matching the discrete 1-control-step delay modeling used in Arm 3 and Arm 4.
 2. **Rejection of the Pure Firmware Ramp Hypothesis:** The hypothesis that the observed delay is solely a software move-duration parameter ($\alpha \ge 0.4$) is refuted. Base dead time accounts for over $60\%$ of total response time.
