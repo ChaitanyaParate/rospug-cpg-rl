@@ -321,8 +321,6 @@ IMU_ACCEL_NOISE_STD    = [0.238,    0.033,    0.162]
 # Note: Y accel bias of 0.589 m/s² is anomalously large — investigate before using
 ```
 
-```
-
 ---
 
 ## Section 9 — Actuator Specifications vs. Simulation Limits

@@ -23,7 +23,7 @@ Run v151 evaluated an aggressive locomotion parameter configuration aimed at hig
 | :--- | :---: | :---: | :--- |
 | **Duration** | **32.80 s** (656 steps) | 59.09 s (1,170 steps) | Continuous walk, stopped by operator |
 | **Recovery Aborts** | **0** | 0 | Flawless gate pass |
-| **Forward Command ($v_x$)** | **$0.25\text{ m/s}$** | $0.20\text{ m/s}$ | $+25\%$ higher target speed |
+| **Forward Command ($v_x$)** | **$0.25\text{ m/s}$** | $0.20\text{ m/s}$ | +25% higher target speed |
 | **Duty Factor ($d_f$)** | **$0.65$** | $0.60$ | Compressed swing phase ($438\text{ ms}$ vs $500\text{ ms}$) |
 | **Front / Rear Swing Limit** | **$0.20\text{ rad}$ / $0.14\text{ rad}$** | $0.24\text{ rad}$ / $0.28\text{ rad}$ | Significant front vs rear swing asymmetry |
 | **Roll Attitude** | **$+7.81^\circ \pm 2.39^\circ$** | $+7.68^\circ \pm 2.56^\circ$ | High rightward roll tilt |
@@ -41,13 +41,13 @@ Run v151 evaluated an aggressive locomotion parameter configuration aimed at hig
    - Setting `trot_duty_factor:=0.65` compressed the swing phase from $500\text{ ms}$ ($10$ control steps) to **$438\text{ ms}$ ($8.75$ control steps)**.
    - Squeezing liftoff, forward excursion, and ground touchdown into under $440\text{ ms}$ forced the servos to drive downward at $>288^\circ/\text{s}$, slamming the feet into the floor with high kinetic energy.
 2. **Moving Too Much (Violent Chassis Sway):**
-   - Setting `cmd_vx:=0.25` drove policy thigh amplitude up from $0.155\text{ rad}$ to **$0.195\text{ rad}$ ($+26\%$)** and calf amplitude to **$0.995\text{ rad}$ ($+36\%$)**.
+   - Setting `cmd_vx:=0.25` drove policy thigh amplitude up from $0.155\text{ rad}$ to **$0.195\text{ rad}$ (+26%)** and calf amplitude to **$0.995\text{ rad}$ (+36%)**.
    - These oversized strokes induced excessive whole-body momentum and pitch swings of $>20^\circ$ peak-to-peak.
 3. **Front Part Higher Than Rear Part:**
-   - `calf_swing_limit_front` was set to $0.20\text{ rad}$, whereas `calf_swing_limit_rear` defaulted to $0.14\text{ rad}$. The rear legs were restricted to $30\%$ less lift, causing the rear to sag and drag while the front rode high.
+   - `calf_swing_limit_front` was set to $0.20\text{ rad}$, whereas `calf_swing_limit_rear` defaulted to $0.14\text{ rad}$. The rear legs were restricted to 30% less lift, causing the rear to sag and drag while the front rode high.
    - Rear calves had $40\text{ PWM}$ downward ground clearance (`[460, 540]`) while front calves had only $20\text{ PWM}$ (`[480, 520]`), causing asymmetric vertical support.
 4. **Calf Clamp Saturation Exceeding 90%:**
-   - Over $60\%$ of active walking steps were spent hard-clamped at the software limits (FR at $520$, FL at $480$, BR at $540$, BL at $460$).
+   - Over 60% of active walking steps were spent hard-clamped at the software limits (FR at $520$, FL at $480$, BR at $540$, BL at $460$).
 
 ---
 

@@ -22,7 +22,7 @@ To definitively isolate whether the degradation observed in **v155 (Arm 4)** was
 ### Key Conclusions:
 1. **Arm 3 + Nominal Observer is the Optimal System Configuration:**
    * **Lowest Heading Oscillation in the Campaign:** The 1.61 Hz yaw resonance dropped to **$43.84$** (lower than v154 baseline's $45.87$ and nearly half of v155's $83.89$).
-   * **Superior Diagonal Symmetry:** Thigh diagonal asymmetry reached an all-time low of **$0.026^\circ$** ($0.00045\text{ rad}$), representing a $34.6\%$ improvement over the v154 baseline ($0.039^\circ$).
+   * **Superior Diagonal Symmetry:** Thigh diagonal asymmetry reached an all-time low of **$0.026^\circ$** ($0.00045\text{ rad}$), representing a 34.6% improvement over the v154 baseline ($0.039^\circ$).
    * **Lowest Rotational Energy:** Yaw gyro RMS fell to **$0.270\text{ rad/s}$** (vs $0.287\text{ rad/s}$ in v154 and $0.330\text{ rad/s}$ in v155).
    * **Rock-Solid Stride Consistency:** Thigh amplitude variance dropped to $\sigma = 0.0091\text{ rad}$ (sub-1% variation across 800 steps).
 
@@ -58,7 +58,7 @@ To definitively isolate whether the degradation observed in **v155 (Arm 4)** was
 ### 3.1 Resolving the Arm 4 Dilemma
 The results of v156 definitively resolve the question raised by v154 vs v155:
 * **The 50 ms Plant Latency Matching is Highly Effective:** When the policy is trained against the measured physical transport dead time ($50\text{ ms}$), it learns accurate swing phase anticipation, resulting in superior diagonal symmetry ($0.026^\circ$), minimal impact shocks ($2$ events), and the lowest overall gyro noise ($0.270\text{ rad/s}$).
-* **The 2nd-Order Observer Introduces Closed-Loop Phase-Margin Erosion:** Even on Arm 3, switching to the 2nd-order observer increased 1.61 Hz yaw oscillations by **$+38.1\%$** and introduced significant chassis sag ($2.1^\circ$ worse pitch, $2.1^\circ$ worse roll). This is caused by the 1-step delayed synthetic velocity feedback peaking at $t = 50\text{ ms}$ instead of $t = 0\text{ ms}$, creating underdamped hunting around the CPG clock.
+* **The 2nd-Order Observer Introduces Closed-Loop Phase-Margin Erosion:** Even on Arm 3, switching to the 2nd-order observer increased 1.61 Hz yaw oscillations by **+38.1%** and introduced significant chassis sag ($2.1^\circ$ worse pitch, $2.1^\circ$ worse roll). This is caused by the 1-step delayed synthetic velocity feedback peaking at $t = 50\text{ ms}$ instead of $t = 0\text{ ms}$, creating underdamped hunting around the CPG clock.
 
 ### 3.2 Actuator Trajectories under Arm 3
 Under `nominal_1st_order`:

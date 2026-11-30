@@ -33,5 +33,5 @@ Run v146 evaluated whether elevated roll compensation (`k_roll = 0.40`) could su
      - Right hips (FR/BR) pulled inward ($\approx 511\text{ PWM}$ on FR, $488\text{ PWM}$ on BR).
    - This lateral leverage created a clockwise restoring moment that decreased the net leftward yaw drift from $+0.0319\text{ rad/s}$ down to $+0.0236\text{ rad/s}$.
 2. **Structural Limits of Pure Hip Compensation:**
-   - Although the yaw drift dropped by $26\%$, body roll remained pinned at $+6.73^\circ$ due to the static asymmetric chassis mass distribution.
+   - Although the yaw drift dropped by 26%, body roll remained pinned at $+6.73^\circ$ due to the static asymmetric chassis mass distribution.
    - Pushing `k_roll` higher increased lateral foot scuffing without completely eliminating the left turn.

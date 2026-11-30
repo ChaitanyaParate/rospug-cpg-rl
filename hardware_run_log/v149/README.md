@@ -20,7 +20,7 @@
 | **Roll Attitude** | **$+5.64^\circ \pm 1.86^\circ$** | **$+5.77^\circ \pm 1.90^\circ$** | $+6.63^\circ \pm 2.31^\circ$ |
 | **Pitch Attitude** | **$+1.12^\circ \pm 3.60^\circ$** | **$+1.20^\circ \pm 3.50^\circ$** | $-1.11^\circ \pm 3.83^\circ$ |
 | **Yaw Rate (Gyro Z)** | **$+0.0328\text{ rad/s}$ ($+1.88^\circ/\text{s}$)** | **$+0.0281\text{ rad/s}$ ($+1.61^\circ/\text{s}$)** | **$+0.0461\text{ rad/s}$ ($+2.64^\circ/\text{s}$)** |
-| **Net Drift Reduction** | **$-29\%$ reduction** | **$-39\%$ reduction** | Baseline |
+| **Net Drift Reduction** | **-29% reduction** | **-39% reduction** | Baseline |
 | **Thigh Forward Disp** | FR: $+29.2$, FL: $+16.0$<br>BR: $+19.9$, BL: $+25.0$ | FR: $+28.9$, FL: $+16.5$<br>BR: $+20.8$, BL: $+24.2$ | FR: $+23.8$, FL: $+21.6$<br>BR: $+14.6$, BL: $+30.4$ |
 | **Accel Spikes > 15 m/s²** | **20 (max 24.8 m/s²)** | **21 (max 23.5 m/s²)** | 14 (max 24.8 m/s²) |
 
@@ -29,7 +29,7 @@
 ## 2. Key Diagnostic Findings
 
 1. **Polarity Fix Confirmed:**
-   - Correcting the left-side thigh steering sign immediately reduced the counter-clockwise yaw drift by $29\%\text{--}39\%$ (from $+2.64^\circ/\text{s}$ down to $+1.61^\circ\text{--}+1.88^\circ/\text{s}$).
+   - Correcting the left-side thigh steering sign immediately reduced the counter-clockwise yaw drift by 29%–39% (from $+2.64^\circ/\text{s}$ down to $+1.61^\circ\text{--}+1.88^\circ/\text{s}$).
    - The steering logic successfully pushed right-side legs forward ($+29\text{ PWM}$ on FR) and pulled left-side legs backward ($+16\text{ PWM}$ on FL) to generate a corrective clockwise yaw torque.
 2. **Gain Saturation Plateau:**
    - Doubling the feedback gain from $k_\text{yaw} = 0.40$ to $k_\text{yaw} = 0.80$ produced only an incremental $0.27^\circ/\text{s}$ improvement.

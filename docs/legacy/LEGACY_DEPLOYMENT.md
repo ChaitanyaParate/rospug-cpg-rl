@@ -2,6 +2,10 @@
 
 > **Note**: This documentation is preserved for historical and research purposes. The active architecture uses PMTG absolute amplitude control. See the main README.
 
+<details>
+<summary>Legacy Direct Node Invocation</summary>
+
+```bash
 # Direct node invocation (old SB3 .zip model, 50 Hz, recurrent LSTM)
 cd ~/pug/src/pug_bringup/scripts
 ~/rl_venv/bin/python pug_rl_node.py \

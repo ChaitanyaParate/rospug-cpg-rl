@@ -39,7 +39,9 @@ Under the **PMTG (Policies Modulating Trajectory Generators)** paradigm:
    - Calf amplitude $A_{\text{calf}} \in [0.40, 1.55]\text{ rad}$ (step height and ground clearance)
    - Thigh offset $\delta_{\text{thigh}} \in [0.0, 0.20]\text{ rad}$ (body center-of-mass pitch adjustment)
 3. **Action Composition**: The target joint angles combine the CPG base trajectory and policy modulation:
-   $$\mathbf{u}_{\text{target}} = \text{TG}(\boldsymbol{\theta}_{\text{CPG}}, \mathbf{a}_t) + \mathbf{u}_{\text{kinematic\_bias}}$$
+   $$
+   \mathbf{u}_{\text{target}} = \text{TG}(\boldsymbol{\theta}_{\text{CPG}}, \mathbf{a}_t) + \mathbf{u}_{\text{kinematic\_bias}}
+   $$
 
 ### 2.2 Biomechanics of Backward Quadruped Trotting
 A common misconception is that backward walking requires running the CPG in reverse time ($dt < 0$) or reversing footfall sequence. Biomechanical studies of quadrupeds (canines, felines, and equines) establish:
@@ -73,7 +75,9 @@ $$v_{x, i}^{\text{eff}} = v_x^{\text{cmd}} + \text{sign}_{\text{side}}(i) \cdot 
 $$\text{sign}_{\text{side}}(\text{LF, LB}) = -1, \qquad \text{sign}_{\text{side}}(\text{RF, RB}) = +1$$
 
 The thigh target becomes:
-$$\text{ctrl}_{\text{thigh}, i} = \text{ts}_i \cdot \left( \text{dir}_{x, i} \cdot \text{curr\_thigh\_amp}_i \cdot \theta_{\text{thigh}, i} + \text{curr\_thigh\_offset}_i \right)$$
+$$
+\text{ctrl}_{\text{thigh}, i} = \text{ts}_i \cdot \left( \text{dir}_{x, i} \cdot \text{curr\_thigh\_amp}_i \cdot \theta_{\text{thigh}, i} + \text{curr\_thigh\_offset}_i \right)
+$$
 
 **Behavioral Characteristics**:
 - When $v_x^{\text{cmd}} = +0.20, \omega_z^{\text{cmd}} = 0$: $\text{dir}_{x} \approx +1.0$ (standard forward trot).
@@ -83,7 +87,9 @@ $$\text{ctrl}_{\text{thigh}, i} = \text{ts}_i \cdot \left( \text{dir}_{x, i} \cd
 ### 3.2 Dynamic Duty Factor & Ground Overlap Schedule
 The calibrated 4-leg support overlap schedule from Run v137 is generalized for absolute velocity:
 $$v_{\text{norm}} = \sqrt{(v_x^{\text{cmd}})^2 + \left(\frac{W}{2}\omega_z^{\text{cmd}}\right)^2}$$
-$$\text{duty\_factor} = \text{clamp}\left(0.60 - 0.10 \cdot (v_{\text{norm}} - 0.20), \, 0.52, \, 0.75\right)$$
+$$
+\text{duty\_factor} = \text{clamp}\left(0.60 - 0.10 \cdot (v_{\text{norm}} - 0.20), \, 0.52, \, 0.75\right)
+$$
 
 At low speed or in-place pivot ($v_{\text{norm}} \to 0$), the duty factor increases to $\approx 0.65\text{--}0.70$, increasing the 4-leg support phase duration ($> 75\text{ ms}$) to maximize balance stability.
 

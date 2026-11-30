@@ -22,11 +22,11 @@ Arm 4 incorporates both proposed sim-to-real mitigations:
 ### The Sim-to-Real Divergence:
 In Isaac Lab simulation, Arm 4 achieved the **highest reward of all Phase 2 training runs** ($1005.30$ vs $913.13$ for Arm 1 baseline). However, on physical hardware, **v155 was qualitatively and quantitatively inferior to v154 (Arm 1 baseline)**:
 
-* **Severe Body Yaw Waddling:** Gyro Z oscillation amplitude at the stride impact frequency ($1.61\text{ Hz}$) increased by **$+82.9\%$** ($45.87 \to 83.89$), resulting in pronounced periodic heading wobble.
-* **Increased Rotational Energy:** Gyro Z RMS rate increased by **$+14.7\%$** ($0.287\text{ rad/s} \to 0.330\text{ rad/s}$).
-* **Elevated Action Chatter:** Step-to-step raw policy action jitter $\|\Delta a_k\|$ increased by **$+18.3\%$** ($0.1066 \to 0.1261$).
+* **Severe Body Yaw Waddling:** Gyro Z oscillation amplitude at the stride impact frequency ($1.61\text{ Hz}$) increased by **+82.9%** ($45.87 \to 83.89$), resulting in pronounced periodic heading wobble.
+* **Increased Rotational Energy:** Gyro Z RMS rate increased by **+14.7%** ($0.287\text{ rad/s} \to 0.330\text{ rad/s}$).
+* **Elevated Action Chatter:** Step-to-step raw policy action jitter $\lVert\Delta a_k\rVert$ increased by **+18.3%** ($0.1066 \to 0.1261$).
 * **Aggressive Hip Hunting:** Peak hip corrective stroke nearly doubled to **$0.086\text{ rad}$** (vs $0.047\text{ rad}$ in v154), with the Right-Front hip showing twice the variance ($\sigma = 0.026\text{ rad}$ vs $0.013\text{ rad}$).
-* **Degraded Gait Symmetry:** Thigh diagonal asymmetry error worsened by **$+60.1\%$** ($0.039^\circ \to 0.063^\circ$).
+* **Degraded Gait Symmetry:** Thigh diagonal asymmetry error worsened by **+60.1%** ($0.039^\circ \to 0.063^\circ$).
 
 ---
 
@@ -38,7 +38,7 @@ In Isaac Lab simulation, Arm 4 achieved the **highest reward of all Phase 2 trai
 | **Yaw Oscillation @ 1.61 Hz** | **45.87** | **83.89** | **+82.9%** | Severe rhythmic body waddle during trot |
 | **Gyro Z RMS** | **0.287 rad/s** | **0.330 rad/s** | **+14.7%** | Elevated heading instability |
 | **Peak Gyro Y** | **0.927 rad/s** | **1.057 rad/s** | **+14.0%** | Higher sagittal pitch kick on impact |
-| **Action Jitter (Mean $\|\Delta a_k\|$)** | **0.1066** | **0.1261** | **+18.3%** | Policy hunting / higher command twitchiness |
+| **Action Jitter (Mean $\lVert\Delta a_k\rVert$)** | **0.1066** | **0.1261** | **+18.3%** | Policy hunting / higher command twitchiness |
 | **Max Hip Signed Action** | **0.047 rad** | **0.086 rad** | **+83.0%** | Overly aggressive lateral foot placement |
 | **RF Hip Action Variance ($\sigma$)** | **0.013 rad** | **0.026 rad** | **+100.0%** | Asymmetric, noisy right-side hip hunting |
 | **Thigh Amplitude Variance ($\sigma$)** | **0.012 rad** | **0.019 rad** | **+58.3%** | Stride-to-stride inconsistency |

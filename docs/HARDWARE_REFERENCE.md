@@ -61,7 +61,7 @@ Calibrated per-leg mechanical end-stop envelopes (relative to neutral with 30-PW
 |---|---|---|
 | Sequential 12-servo Python poll | `20.1 ms/servo` (`~241 ms` total) | Exceeds 50 ms budget $\to$ software observer used during RL |
 | Motion onset dead time ($t_\text{onset}$) | `38.8–47.4 ms` (`45.7 ms` mean @ $D=50\text{ ms}$) | Uniform across joint groups |
-| 50% rise time $t_{50\%}(D)$ (whole-body) | `58.95 + 0.350 * D` ms | 90% settling at `D=50 ms`: `107.5 ± 16.9 ms` |
+| 50% rise time $`t_{50\%}(D)`$ (whole-body) | `58.95 + 0.350 * D` ms | 90% settling at `D=50 ms`: `107.5 ± 16.9 ms` |
 | Servo `-3 dB` Bode bandwidth | `5.5 Hz` | Shared across hips, thighs, calves |
 | Four-bar external output play (calves) | `0.052–0.087 rad` (`3–5°`) | ~250× internal servo gear slop (`0.00147 rad`) |
 | Cubic polynomial calf MAE | `0.0157 rad` (`0.90°`) | Static check MAE `0.666°` |

@@ -87,8 +87,8 @@ To eliminate tedious video recording, manual phone file transfers, and audio buz
 - **Focal Joint Pair:** Front-Left (FL) leg only (Thigh ID 5, Calf ID 6) as the primary characterization arm; Front-Right (FR) leg tested on a reduced 4-run subset to verify bilateral symmetry.
 - **Corrected Stance Loading:**
   - Robot mass: $m = 1.65\text{ kg}$, total weight $W = 16.18\text{ N}$.
-  - 4-leg stance load: $25\% \times 16.18\text{ N} = \mathbf{4.05\text{ N}}$ (mass equivalent $\approx 413\text{ g}$).
-  - 2-leg trot stance load: $50\% \times 16.18\text{ N} = \mathbf{8.09\text{ N}}$ (mass equivalent $\approx 825\text{ g}$).
+  - 4-leg stance load: $`25\% \times 16.18\text{ N} = \mathbf{4.05\text{ N}}`$ (mass equivalent $\approx 413\text{ g}$).
+  - 2-leg trot stance load: $`50\% \times 16.18\text{ N} = \mathbf{8.09\text{ N}}`$ (mass equivalent $\approx 825\text{ g}$).
 - **Profile Inventory per Joint (11 Profiles):**
   - Frequencies: $0.5, 1.5\text{ Hz}$ (Train/Cal) and $1.0, 3.0\text{ Hz}$ (Held-out Test) $\times$ 2 amplitudes ($0.08, 0.12\text{ rad}$) = 8 profiles.
   - Step responses: $+0.10\text{ rad}, -0.10\text{ rad}$ = 2 profiles.

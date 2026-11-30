@@ -21,7 +21,7 @@ Arm 1 represents the standard baseline without explicit plant latency matching o
 * **Smooth, Level Locomotion:** Pitch stayed remarkably level at $-0.49^\circ \pm 1.85^\circ$ with a gentle mean roll of $+4.26^\circ \pm 1.82^\circ$.
 * **Low Heading Oscillation:** Gyro Z oscillation amplitude at the stride impact frequency ($1.61\text{ Hz}$, 2 steps/stride @ 0.8 Hz) was tightly bounded at **$45.87$**.
 * **High Diagonal Symmetry:** Thigh diagonal asymmetry error between support pairs was pristine at **$0.039^\circ$** ($0.0007\text{ rad}$).
-* **Smooth Policy Actions:** Step-to-step raw action jitter $\|\Delta a_k\|$ averaged **$0.1066$**, with maximum hip deviations capped at $0.047\text{ rad}$.
+* **Smooth Policy Actions:** Step-to-step raw action jitter $\lVert\Delta a_k\rVert$ averaged **$0.1066$**, with maximum hip deviations capped at $0.047\text{ rad}$.
 * **Zero Recovery Triggers:** 0 safety recoveries across all 608 control steps.
 
 ---
@@ -37,11 +37,11 @@ Arm 1 represents the standard baseline without explicit plant latency matching o
 | **Pitch Attitude ($\mu \pm \sigma$)** | **$-0.49^\circ \pm 1.85^\circ$** | Near-zero sagittal tilt, $[-5.06^\circ, +3.79^\circ]$ |
 | **Angular Velocity RMS ($g_x, g_y, g_z$)** | **$0.287, 0.313, 0.287\text{ rad/s}$** | Balanced spatial rotational energy |
 | **Gyro Z FFT Peak @ 1.61 Hz** | **45.87** | Yaw impact resonance during trot |
-| **Action Jitter (Mean $\|\Delta a_k\|$)** | **0.1066** | Policy smoothness metric |
+| **Action Jitter (Mean $\lVert\Delta a_k\rVert$)** | **0.1066** | Policy smoothness metric |
 | **Hip Signed Action ($\mu_{|\cdot|}, \max$)** | **$0.014\text{ rad}, 0.047\text{ rad}$** | Symmetric, tight lateral leg strokes |
 | **Thigh Amplitude ($\mu \pm \sigma$)** | **$0.188 \pm 0.012\text{ rad}$** | Consistent stride depth |
 | **Calf Amplitude ($\mu$)** | **$0.390\text{ rad}$** | $[0.347, 0.437\text{ rad}]$ dynamic range |
-| **Thigh Diagonal Asymmetry** | **$0.039^\circ$** | $\|LF - RB\|$ and $\|LB - RF\|$ |
+| **Thigh Diagonal Asymmetry** | **$0.039^\circ$** | $\lVertLF - RB\rVert$ and $\lVertLB - RF\rVert$ |
 | **Mean PWM Delta per Step** | **4.49 ticks** | Maximum single-step delta: 24.0 ticks |
 | **Severe Foot Shocks ($>15\text{ m/s}^2$)** | **6 events** | Peak linear shock: $16.89\text{ m/s}^2$ |
 

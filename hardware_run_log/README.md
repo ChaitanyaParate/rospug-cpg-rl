@@ -300,7 +300,7 @@ Run `v49` deployed the **Run 36** policy (`2026-09-03_15-24-57/model_3500.pt`), 
 * **⚠️ Rear Calf Servo Stall:** ID 9 (BR_cal) and ID 12 (BL_cal) show serious tracking failures. BR_cal had 24 stall events (max 12 consecutive), with 42.3% of steps lagging >5°. BL_cal had 11 stall events and 32.1% lag. All other servos are acceptable. Likely caused by large `BACK_CALF_AMP` combined with the 25 Hz bus ceiling.
 * **Control Loop:** Achieved ~20.9 Hz (median 40ms step gap), consistent with the bus throughput ceiling documented since v45.
 
-Hardware run log: [`hardware_run_log/v49/README.md`](hardware_run_log/v49/README.md)
+Hardware run log: [`v49/README.md`](v49/README.md)
 
 ### v50: Hardware Mitigation Test (Run 36 Policy)
 Run `v50` tested physical mitigations for the v49 calf stalls: `HW_CALF_SCALE = 0.85`, `THIGH_DELTA_SCALE = 0.20`, and heavier EMA smoothing on the rear calves.
@@ -310,21 +310,21 @@ Run `v50` tested physical mitigations for the v49 calf stalls: `HW_CALF_SCALE = 
 * **Visual Issue 2 (BR "Bending" / Stall):** `rb delta_thigh` saturated at `-1.0` 91% of the time. The calf servo (BR_cal) experienced 20 stall events. At peak stance, it failed to track the 25.7° command jump at the 25 Hz bus rate, causing a tracking error of >140 PWM and making the leg appear to bend deeply.
 * **Next Steps:** Hardware limits reduced further for `v51` (`THIGH_DELTA_SCALE=0.15`, `HW_CALF_SCALE=0.70`). Training environment simulation bounds patched to match, and an L2 action penalty proposed for the next retraining run to prevent saturation.
 
-Hardware run log: [`hardware_run_log/v50/README.md`](hardware_run_log/v50/README.md)
+Hardware run log: [`v50/README.md`](v50/README.md)
 
 ### v51: Control Loop Stability & Four-bar Linkage Backlash
 Run `v51` continued testing on the Run 37 / model 4000 policy. The velocity command was ramped from 0.005 to 0.2 m/s.
 * **Key Outcome:** ⚠️ **Recovery gate fired 3 times** triggered by STM32 bus-chatter (IMU spikes up to 140 rad/s), not physical falls. Run lasted 33.5 s (791 steps) at 23.6 Hz.
 * **Tracking Error:** The average absolute PWM tracking error was 22 counts (~5.3°). Max tracking error hit 119 counts. This is consistent with the `DATA/02_fourbar_linkage/` measured physical backlash limits on the real linkage.
 
-Hardware run log: [`hardware_run_log/v51/README.md`](hardware_run_log/v51/README.md)
+Hardware run log: [`v51/README.md`](v51/README.md)
 
 ### v52: Spinning Exploits & Rear Knee Ground Contact
 Run `v52` deployed modified scales to fix the previous saturation issues: `HIP_DELTA_SCALE` lowered to `0.20`, `THIGH_DELTA_SCALE` to `0.12`. `HW_CALF_SCALE` was raised to `0.78`.
 * **Issue 1: Still Circles (Unresolved):** Even with clamped scale, the rear left/right hips saturated at −1.0 in >80% of steps. The policy effectively steered continuously to one side.
 * **Issue 2: Rear-Right Knee Drag:** `rb_calf cmd_hw` maxed out at +0.634 rad during swing phase, causing the back-right knee to strike the ground. Root cause isolated to a positive `CALF_SIGN['rb']` interacting with an oversized 1.65× boost to the rear trot calf amplitude.
 
-Hardware run log: [`DATA/03_hardware_runs/v52_model4000_run4/README.md`](DATA/03_hardware_runs/v52_model4000_run4/README.md)
+Hardware run log: [`../DATA/03_hardware_runs/v52_model4000_run4/README.md`](../DATA/03_hardware_runs/v52_model4000_run4/README.md)
 
 ### v53: Software Fixes for Circling and Knee Drag (Requires Retraining)
 Run `v53` applied two runtime software fixes on top of the model_4000 run:
@@ -332,7 +332,7 @@ Run `v53` applied two runtime software fixes on top of the model_4000 run:
 * **Knee Drag Fix:** Reduced the rear trot calf boost from `1.65` to `1.30`. Knee pressing decreased from 39% of steps to 9.8%. Visually acceptable.
 * **Conclusion & Isaac Lab Fix:** The circular spinning exploit cannot be solved in deployment code alone. The Isaac Lab training environment (`rospug_env.py`) has been updated with two new rewards (`W_YAW_RATE = -3.0` and `W_HIP_ASYM = -0.5`) to strictly penalize continuous non-commanded yaw rate (which wasn't being penalized enough by heading drift alone) and left-vs-right hip asymmetry. Retraining is now required.
 
-Hardware run log: [`DATA/03_hardware_runs/v53_model4000_run5/README.md`](DATA/03_hardware_runs/v53_model4000_run5/README.md)
+Hardware run log: [`../DATA/03_hardware_runs/v53_model4000_run5/README.md`](../DATA/03_hardware_runs/v53_model4000_run5/README.md)
 
 > ⚠️ **obs_stats.npz note:** The `obs_stats.npz` for the model_4000 checkpoint was manually extracted from the `.pt` checkpoint after the run, as `play.py` does not automatically export it. See the [Observation Normaliser](#observation-normaliser-obs_statsnpz) section above for the regeneration procedure. Dims 1 and 2 (`vy`, `yaw_rate`) have zero variance — safe for straight-line walking but OOD if non-zero lateral/heading commands are used.
 
@@ -342,7 +342,7 @@ Run `v54` deployed the model_4000 policy (with v53 hip cap and knee fixes). Dura
 * **Recovery pattern:** Every recovery triggered exactly when `gyro_mag` crossed the 80 rad/s threshold — not from a real fall. The chassis was stable throughout (|pitch|<2°, |roll|<2°).
 * **Fix queued:** Add a 3-sample per-axis **median filter** (`_ingest_gyro()`) in `pug_rl_node.py` to kill single-step impulse spikes at the ingestion point, before either the policy obs or recovery gate sees the value.
 
-Hardware run log: [`hardware_run_log/v54/README.md`](hardware_run_log/v54/README.md)
+Hardware run log: [`v54/README.md`](v54/README.md)
 
 ### v55: Gyro Median Filter Applied — New Root Cause Found (Servo Desync)
 Run `v55` added the `_ingest_gyro()` 3-sample per-axis median filter and raised the recovery gyro threshold from 80→200 rad/s. Duration: 50s, 7 recovery events.
@@ -354,7 +354,7 @@ Run `v55` added the `_ingest_gyro()` 3-sample per-axis median filter and raised 
   3. Added a per-step **hip action rate-limiter** (`MAX_HIP_DELTA=0.25/step`) to prevent step-to-step CPG jumps.
 * **Conclusion:** Deployment-side mitigations are insufficient. The policy must be retrained with stronger hip regularization.
 
-Hardware run log: [`hardware_run_log/v55/README.md`](hardware_run_log/v55/README.md)
+Hardware run log: [`v55/README.md`](v55/README.md)
 
 ### v56: Hip Cap + Rate-Limiter — Still Degrading (Requires Retraining)
 Run `v56` deployed the v55 fixes. Duration: 43s, 6 recovery events (similar rate).
@@ -365,7 +365,7 @@ Run `v56` deployed the v55 fixes. Duration: 43s, 6 recovery events (similar rate
   - These are logged to TensorBoard as `rew/action_l2_hip` and `rew/action_rate_hip` for monitoring.
 * **Retraining required.** Next hardware run will use the retrained policy.
 
-Hardware run log: [`hardware_run_log/v56/README.md`](hardware_run_log/v56/README.md)
+Hardware run log: [`v56/README.md`](v56/README.md)
 
 ### v57: New Model (Run 43) — Circles Due to RF Calf Tracking Asymmetry
 
@@ -402,14 +402,14 @@ CPG phase symmetry was confirmed perfect in both runs (`LF+RB hip θ ≈ 0`, `LB
 
 * **Conclusion:** The oscillatory hip saturation penalty (Run 43) succeeded in reducing hip step-reversals (318 → 85 steps with `hip-delta > 1.5`) but the policy compensated by increasing thigh saturation (24% → 46% of steps with `|thigh| ≥ 0.9`). The mechanical asymmetry of RF calf is the proximate cause of circling and must be corrected at deployment; the reward changes target the policy's compensation behaviour.
 
-Hardware run log: [`hardware_run_log/v57/README.md`](hardware_run_log/v57/README.md)
+Hardware run log: [`v57/README.md`](v57/README.md)
 
 ### v58 & v59: Persistent Asymmetry and Circling
 - **Observation:** In `v58`, the robot moved well initially but then movement degraded and the robot circled. In `v59`, the back right leg and front left leg lost synchronization, and the robot continued to circle.
 - **Root Cause:** Log analysis confirmed that the base CPG output remained perfectly symmetric (LF/RB oscillators identical), meaning the RL policy was the active agent driving the asymmetry. The policy struggled to maintain stable movement using the 8-dim residual control scheme (where it output deltas added to hardcoded `AMP` constants). The hardcoded calf multipliers and clipping logic further complicated the sim-to-real gap.
 - **Conclusion:** The residual action space was insufficient for stable locomotion. A structural change to the action space was required.
 
-Hardware run logs: [`hardware_run_log/v58/README.md`](hardware_run_log/v58/README.md)
+Hardware run logs: [`v58/README.md`](v58/README.md)
 
 ### v60: PMTG Architecture — First Successful Run ✅
 
@@ -443,7 +443,7 @@ Thigh amplitudes settled in `[0.14, 0.26]` rad — well within the `[0.06, 0.35]
 - Left-side servos (S3/S6/S9) have higher PWM spans (~115 counts) vs right side (~90 counts). Worth monitoring.
 - 5 recovery events at 2000 iterations; expected to reduce significantly by 5000+ iterations.
 
-Hardware run log: [`hardware_run_log/v60/README.md`](hardware_run_log/v60/README.md)
+Hardware run log: [`v60/README.md`](v60/README.md)
 
 ---
 
@@ -482,7 +482,7 @@ Deploys the hybrid **Kinematic CPG Prior + Symmetry-Regularized Residual RL Arch
 
 ### [v158: Feedforward Forward-Scaled Steering Trim Calibration](v158_dynamic_key/)
 * **Objective:** Eliminate natural mechanical CCW chassis yaw moment during forward trot ($v_x = 0.20\text{ m/s}$).
-* **Formulation:** $\omega_z^{\text{eff}} = \omega_z^{\text{cmd}} + \omega_{\text{yaw\_trim}} \cdot \text{clip}(v_x^{\text{cmd}} / v_{x,\text{nom}}, 0.0, 1.4)$.
+* **Formulation:** $`\omega_z^{\text{eff}} = \omega_z^{\text{cmd}} + \omega_{\text{yaw\_trim}} \cdot \text{clip}(v_x^{\text{cmd}} / v_{x,\text{nom}}, 0.0, 1.4)`$.
 * **5.0m Runway Evaluation Results:**
   - `yaw_trim = -0.06`: net $\omega_z = +0.0205\text{ rad/s}$ ($+1.18^\circ/\text{s}$ drift, $+25.1^\circ$ heading error over 21.4s).
   - `yaw_trim = -0.08`: net $\omega_z = +0.0051\text{ rad/s}$ ($+0.29^\circ/\text{s}$ drift, $+6.5^\circ$ heading error over 22.2s).

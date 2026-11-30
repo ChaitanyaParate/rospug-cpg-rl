@@ -46,7 +46,9 @@ DATA/05_step0_characterisation/
 
 **Global regression across all 12 servos:**
 
-$$t_{50\%}(D) = 58.95\,\text{ms} + 0.350 \cdot D \quad (R^2 = 0.454)$$
+$$
+t_{50\%}(D) = 58.95\,\text{ms} + 0.350 \cdot D \quad (R^2 = 0.454)
+$$
 
 | Metric | Value |
 |--------|-------|
