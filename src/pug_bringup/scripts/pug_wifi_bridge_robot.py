@@ -274,7 +274,10 @@ class Stage2BLocalAvoidance:
         max_vx=0.22,
         max_vy=0.08,
         max_yaw_rate=0.35,
-        cmd_ema_alpha=0.65,
+        cmd_ema_alpha=0.78,
+        vx_deadband_u=0.10,
+        vy_deadband_u=0.18,
+        wz_deadband_u=0.15,
         stop_dist=0.22,
         lidar_max_dist=3.5,
         neural_clear_dist=0.65,
@@ -287,6 +290,9 @@ class Stage2BLocalAvoidance:
         self.max_vy = float(max_vy)
         self.max_yaw_rate = float(max_yaw_rate)
         self.cmd_ema_alpha = float(cmd_ema_alpha)
+        self.vx_deadband_u = float(vx_deadband_u)
+        self.vy_deadband_u = float(vy_deadband_u)
+        self.wz_deadband_u = float(wz_deadband_u)
         self.stop_dist = float(stop_dist)
         self.lidar_max_dist = float(lidar_max_dist)
         self.neural_clear_dist = float(neural_clear_dist)
@@ -384,25 +390,29 @@ class Stage2BLocalAvoidance:
         action_logits = np.asarray(ort_outs[0], dtype=np.float32).squeeze()
 
         d_front = min_front * self.lidar_max_dist
-        d_left = min_left * self.lidar_max_dist
-        d_right = min_right * self.lidar_max_dist
 
-        min_vx = 0.12 if d_front >= 0.50 else 0.0
-        raw_vx = min_vx + 0.5 * (math.tanh(float(action_logits[0])) + 1.0) * (self.max_vx - min_vx)
-        raw_vy = math.tanh(float(action_logits[1])) * self.max_vy
-        raw_wz = math.tanh(float(action_logits[2])) * self.max_yaw_rate
+        u_vx = 0.5 * (math.tanh(float(action_logits[0])) + 1.0)
+        s_vx = max(0.0, min(1.0, (u_vx - self.vx_deadband_u) / (1.0 - self.vx_deadband_u)))
 
-        if (
-            d_front > self.neural_clear_dist
-            and d_left > self.neural_clear_dist
-            and d_right > self.neural_clear_dist
-        ):
-            raw_vy = _apply_deadband(raw_vy, self.neural_clear_vy_deadband)
-            raw_wz = _apply_deadband(raw_wz, self.neural_clear_yaw_deadband)
+        u_vy = math.tanh(float(action_logits[1]))
+        s_vy = (1.0 if u_vy >= 0.0 else -1.0) * max(
+            0.0, min(1.0, (abs(u_vy) - self.vy_deadband_u) / (1.0 - self.vy_deadband_u))
+        )
+
+        u_wz = math.tanh(float(action_logits[2]))
+        s_wz = (1.0 if u_wz >= 0.0 else -1.0) * max(
+            0.0, min(1.0, (abs(u_wz) - self.wz_deadband_u) / (1.0 - self.wz_deadband_u))
+        )
+
+        raw_vx = s_vx * self.max_vx
+        raw_vy = s_vy * self.max_vy
+        raw_wz = s_wz * self.max_yaw_rate
 
         turn_ratio = abs(raw_wz) / max(self.max_yaw_rate, 1e-4)
         vx_cap = self.max_vx * (1.0 - 0.45 * turn_ratio)
-        eff_vx = min(raw_vx, vx_cap)
+        front_scale = max(0.0, min(1.0, (d_front - 0.42) / (0.65 - 0.42)))
+        front_vx_cap = self.max_vx * front_scale
+        eff_vx = min(raw_vx, vx_cap, front_vx_cap)
 
         alpha = self.cmd_ema_alpha
         new_vx = alpha * eff_vx + (1.0 - alpha) * float(self.current_cmd[0])
@@ -565,7 +575,10 @@ class PugWifiBridgeRobotNode:
             max_vx=float(rospy.get_param("~max_vx", 0.22)),
             max_vy=float(rospy.get_param("~max_vy", 0.08)),
             max_yaw_rate=float(rospy.get_param("~max_yaw_rate", 0.35)),
-            cmd_ema_alpha=float(rospy.get_param("~cmd_ema_alpha", 0.65)),
+            cmd_ema_alpha=float(rospy.get_param("~cmd_ema_alpha", 0.78)),
+            vx_deadband_u=float(rospy.get_param("~vx_deadband_u", 0.10)),
+            vy_deadband_u=float(rospy.get_param("~vy_deadband_u", 0.18)),
+            wz_deadband_u=float(rospy.get_param("~wz_deadband_u", 0.15)),
             stop_dist=float(rospy.get_param("~stop_dist", 0.22)),
             lidar_max_dist=float(rospy.get_param("~lidar_max_dist", 3.5)),
             neural_clear_dist=float(rospy.get_param("~neural_clear_dist", 0.65)),
