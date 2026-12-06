@@ -12,11 +12,15 @@ The ROS Melodic catkin workspace in [`src/`](src/README.md) builds on **[Hiwonde
 ## Hardware Demo
 
 ### Static Obstacle Avoidance (Physical Robot — Side-by-Side)
-<!-- For an inline GitHub video player, drag media/rospug_static_obstacle_sbs.mp4 into the GitHub web editor and paste its https://github.com/user-attachments/assets/... URL here -->
+
+https://github.com/user-attachments/assets/0488bebd-1bfb-402b-896a-e83ae64246fb
+
 [▶ Watch Static Obstacle Avoidance Hardware Demo (`1:31`, MP4)](media/rospug_static_obstacle_sbs.mp4)
 
 ### Dynamic Obstacle Avoidance (Physical Robot — Side-by-Side)
-<!-- For an inline GitHub video player, drag media/rospug_dynamic_obstacle_sbs.mp4 into the GitHub web editor and paste its https://github.com/user-attachments/assets/... URL here -->
+
+https://github.com/user-attachments/assets/bb8de735-d4a2-4e0b-ac16-96393ebb4e17
+
 [▶ Watch Dynamic Obstacle Avoidance Hardware Demo (`1:31`, MP4)](media/rospug_dynamic_obstacle_sbs.mp4)
 
 ---
