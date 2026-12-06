@@ -11,11 +11,13 @@ The ROS Melodic catkin workspace in [`src/`](src/README.md) builds on **[Hiwonde
 
 ## Hardware Demo
 
-> **Video Coming Soon:** Placeholder for physical ROSpug hardware demonstration video covering (1) **Sim-to-Real Low-Level Joint Control** (`20 Hz` CPG-RL straight-line & yaw-stabilized locomotion) and (2) **High-Level Dynamic Obstacle Detection & Avoidance** (`4 Hz` LiDAR navigation + `10 Hz` safety reflexes).
->
-> <!-- Replace the placeholder below with a GitHub-hosted .mp4 drag-and-drop URL or a clickable YouTube thumbnail:
-> [![ROSpug Sim-to-Real Hardware Demo](https://img.youtube.com/vi/VIDEO_ID/maxresdefault.jpg)](https://youtu.be/VIDEO_ID)
-> -->
+### Static Obstacle Avoidance (Physical Robot — Side-by-Side)
+<!-- For an inline GitHub video player, drag media/rospug_static_obstacle_sbs.mp4 into the GitHub web editor and paste its https://github.com/user-attachments/assets/... URL here -->
+[▶ Watch Static Obstacle Avoidance Hardware Demo (`1:31`, MP4)](media/rospug_static_obstacle_sbs.mp4)
+
+### Dynamic Obstacle Avoidance (Physical Robot — Side-by-Side)
+<!-- For an inline GitHub video player, drag media/rospug_dynamic_obstacle_sbs.mp4 into the GitHub web editor and paste its https://github.com/user-attachments/assets/... URL here -->
+[▶ Watch Dynamic Obstacle Avoidance Hardware Demo (`1:31`, MP4)](media/rospug_dynamic_obstacle_sbs.mp4)
 
 ---
 
@@ -148,6 +150,7 @@ rospug-cpg-rl/
 ├── DATA/                                  # Curated paper datasets, run archives & timing analysis scripts
 ├── hardware_run_log/                      # Chronological development runs & bug analyses (v3 to v192)
 ├── docs/                                  # Deep-dive docs, ONNX contracts, architecture figures & legacy archives
+├── media/                                 # Physical hardware demo videos (static & dynamic obstacle avoidance)
 ├── isaac_sim_assets/                      # Physics-calibrated URDF (pug.urdf) & STL meshes for Isaac Sim
 ├── ve_data_training/                      # SYNLOCO-VE MLP velocity estimator training & ONNX export
 └── pug_rl/                                # Archived MuJoCo / Stable-Baselines3 prototype stack

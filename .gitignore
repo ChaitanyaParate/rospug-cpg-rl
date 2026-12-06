@@ -69,6 +69,8 @@ papers/
 *.docx
 *.html
 *.mp4
+!media/rospug_static_obstacle_sbs.mp4
+!media/rospug_dynamic_obstacle_sbs.mp4
 
 # ── Generated Plots & Tracked Doc Figures ────────────────────────────────────
 *.png
